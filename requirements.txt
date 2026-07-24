@@ -1,0 +1,3 @@
+# ForgeBoard P1 uses Python stdlib + system yt-dlp CLI only.
+# Optional: pytest for running tests/ with pytest runner
+# pytest>=8.0

@@ -1,0 +1,65 @@
+# ForgeBoard · 本地健身训练看板
+
+综合 **训练记录 / 计划 / 回顾** 的本地 Web App。数据存 `data/store.json`，可导出 `workout.md`。
+
+## 依赖
+
+- Python 3.10+
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp)（解析 YouTube）
+
+```bash
+brew install yt-dlp   # 若尚未安装
+```
+
+无需 pip 安装 Web 框架（stdlib `http.server`）。
+
+## 快速开始
+
+```bash
+cd ~/dailyfit
+
+# 首次：从三个 playlist 生成计划（需网络）
+python3 scripts/seed_store.py
+
+# 启动
+python3 -m app.server
+# 浏览器打开 http://127.0.0.1:8765
+```
+
+## 功能（P1）
+
+| 能力 | 说明 |
+| --- | --- |
+| 双轨排期 | Track B（Level Up→HIIT Hard）与 Track A（FORGE）隔天交替 |
+| 当天休息 | 不消耗队列，后续顺延 |
+| 改主课 / 加练 | 粘贴 YouTube 单集链接 |
+| 片库导入 | Playlist / 单集解析，勾选后接到 Track 或仅入库 |
+| 回顾 | 近 12 周 **次数 + 总时长**（视频 duration，标题分钟兜底） |
+| 导出 | 写入项目根目录 `workout.md` |
+
+## 测试
+
+```bash
+python3 -c "
+from tests.test_schedule import *
+from tests.test_keywords import *
+test_alternate_b_then_a()
+test_rest_does_not_consume_queue()
+test_override_video()
+test_extras_do_not_consume()
+test_day_label()
+test_keywords_strip_comeback_series()
+test_forge_lower_body()
+print('OK')
+"
+```
+
+## 文档
+
+- 实现计划：`docs/plans/2026-07-24-forgeboard-p1.md`
+- UI 原型（静态）：`mockup/dashboard.html`
+
+## 数据
+
+- `data/store.json` — 真相源（library / tracks / days）
+- 日历由 `app/schedule.py` 根据 tracks + 休息/覆盖 **推导**

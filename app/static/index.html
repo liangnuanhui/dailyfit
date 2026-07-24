@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ForgeBoard · 训练综合看板</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <style>
+    .toast {
+      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      background: #1c1f16; border: 1px solid rgba(214,243,74,.4); color: #e8ecd2;
+      padding: 10px 16px; border-radius: 999px; font-size: 13px; z-index: 100;
+      box-shadow: 0 10px 40px rgba(0,0,0,.4); display: none;
+    }
+    .toast.show { display: block; animation: fade .2s ease; }
+    .loading { opacity: .55; pointer-events: none; }
+    .parse-list label { cursor: pointer; }
+    .field { margin-bottom: 10px; }
+    .field input, .field textarea {
+      width: 100%; border-radius: 10px; border: 1px solid rgba(232,236,210,.18);
+      background: #0e0f0c; color: #e8ecd2; padding: 10px 12px; font: 13px "IBM Plex Sans", sans-serif;
+    }
+    code { font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="app" id="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">FB</div>
+        <div class="brand-text">
+          <strong>FORGEBOARD</strong>
+          <span>Training OS</span>
+        </div>
+      </div>
+      <nav class="nav" id="nav">
+        <button class="active" data-view="today" type="button"><span class="ico">◎</span> 今日</button>
+        <button data-view="plan" type="button"><span class="ico">▦</span> 计划</button>
+        <button data-view="log" type="button"><span class="ico">☰</span> 记录</button>
+        <button data-view="review" type="button"><span class="ico">◈</span> 回顾</button>
+        <button data-view="library" type="button"><span class="ico">＋</span> 片库</button>
+      </nav>
+      <div class="sidebar-foot">
+        <strong>本地应用</strong><br />
+        数据：<code>data/store.json</code><br />
+        导出：<code>workout.md</code>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="proto-banner">
+        <span><b>ForgeBoard P1</b> · 休息 / 改视频 / 加练 / 完成 · 双轨排期 · 次数+时长回顾</span>
+        <span id="banner-today">—</span>
+      </div>
+
+      <section class="view active" id="view-today"></section>
+      <section class="view" id="view-plan"></section>
+      <section class="view" id="view-log"></section>
+      <section class="view" id="view-review"></section>
+      <section class="view" id="view-library"></section>
+    </main>
+  </div>
+
+  <div class="overlay" id="overlay"></div>
+  <aside class="drawer" id="drawer" aria-hidden="true"></aside>
+  <div class="toast" id="toast"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

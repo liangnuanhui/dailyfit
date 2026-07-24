@@ -1,0 +1,1327 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ForgeBoard · 训练综合看板（UI 原型）</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0e0f0c;
+      --bg-elev: #171912;
+      --bg-card: #1c1f16;
+      --bg-soft: #24281c;
+      --line: rgba(232, 236, 210, 0.1);
+      --line-strong: rgba(232, 236, 210, 0.18);
+      --text: #e8ecd2;
+      --muted: #9aa38a;
+      --faint: #6b735c;
+      --acid: #d6f34a;
+      --acid-dim: rgba(214, 243, 74, 0.14);
+      --ember: #ff7a45;
+      --ember-dim: rgba(255, 122, 69, 0.15);
+      --sky: #7ec8ff;
+      --ok: #6ee7a8;
+      --rest: #8b93a7;
+      --radius: 14px;
+      --shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+      --font-display: "Barlow Condensed", system-ui, sans-serif;
+      --font-body: "IBM Plex Sans", system-ui, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      font-family: var(--font-body);
+      color: var(--text);
+      background:
+        radial-gradient(1000px 500px at 10% -10%, rgba(214, 243, 74, 0.08), transparent 55%),
+        radial-gradient(800px 420px at 100% 0%, rgba(255, 122, 69, 0.07), transparent 50%),
+        var(--bg);
+      min-height: 100vh;
+    }
+
+    /* grain */
+    body::before {
+      content: "";
+      pointer-events: none;
+      position: fixed;
+      inset: 0;
+      opacity: 0.04;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+      z-index: 999;
+    }
+
+    .app {
+      display: grid;
+      grid-template-columns: 220px 1fr;
+      min-height: 100vh;
+    }
+
+    /* Sidebar */
+    .sidebar {
+      border-right: 1px solid var(--line);
+      background: linear-gradient(180deg, #12140f 0%, #0e0f0c 100%);
+      padding: 22px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 28px;
+      position: sticky;
+      top: 0;
+      height: 100vh;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 4px 8px;
+    }
+    .brand-mark {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: linear-gradient(145deg, var(--acid), #9bc41e);
+      color: #111;
+      font-family: var(--font-display);
+      font-weight: 800;
+      font-size: 18px;
+      display: grid;
+      place-items: center;
+      letter-spacing: 0.02em;
+    }
+    .brand-text strong {
+      display: block;
+      font-family: var(--font-display);
+      font-size: 22px;
+      letter-spacing: 0.04em;
+      line-height: 1;
+    }
+    .brand-text span {
+      font-size: 11px;
+      color: var(--muted);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .nav { display: flex; flex-direction: column; gap: 4px; }
+    .nav button {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      text-align: left;
+      padding: 12px 14px;
+      border-radius: 10px;
+      font: 500 14px/1.2 var(--font-body);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      transition: 0.15s ease;
+    }
+    .nav button:hover { background: var(--bg-soft); color: var(--text); }
+    .nav button.active {
+      background: var(--acid-dim);
+      color: var(--acid);
+      box-shadow: inset 0 0 0 1px rgba(214, 243, 74, 0.25);
+    }
+    .nav .ico { width: 18px; opacity: 0.9; }
+
+    .sidebar-foot {
+      margin-top: auto;
+      padding: 14px;
+      border-radius: 12px;
+      background: var(--bg-card);
+      border: 1px solid var(--line);
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+    .sidebar-foot strong { color: var(--acid); font-weight: 600; }
+
+    /* Main */
+    .main {
+      padding: 22px 28px 40px;
+      max-width: 1280px;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 22px;
+    }
+    .topbar h1 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: clamp(32px, 4vw, 44px);
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      line-height: 0.95;
+    }
+    .topbar p {
+      margin: 8px 0 0;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    .top-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+    .btn {
+      appearance: none;
+      border: 1px solid var(--line-strong);
+      background: var(--bg-card);
+      color: var(--text);
+      border-radius: 999px;
+      padding: 10px 16px;
+      font: 500 13px/1 var(--font-body);
+      cursor: pointer;
+      transition: 0.15s ease;
+    }
+    .btn:hover { border-color: var(--muted); }
+    .btn.primary {
+      background: var(--acid);
+      color: #14160d;
+      border-color: transparent;
+      font-weight: 600;
+    }
+    .btn.primary:hover { filter: brightness(1.05); }
+    .btn.ghost { background: transparent; }
+    .btn.danger {
+      background: var(--ember-dim);
+      border-color: rgba(255, 122, 69, 0.35);
+      color: #ffb090;
+    }
+
+    .view { display: none; animation: fade 0.25s ease; }
+    .view.active { display: block; }
+    @keyframes fade {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: none; }
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1.4fr 1fr;
+      gap: 16px;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+    }
+    .stack { display: flex; flex-direction: column; gap: 16px; }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 18px;
+      box-shadow: var(--shadow);
+    }
+    .card h2, .card h3 {
+      margin: 0 0 12px;
+      font-family: var(--font-display);
+      letter-spacing: 0.04em;
+      font-weight: 700;
+    }
+    .card h2 { font-size: 22px; }
+    .card h3 { font-size: 18px; color: var(--muted); font-weight: 600; }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .card-head h2, .card-head h3 { margin: 0; }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    .pill.acid { background: var(--acid-dim); color: var(--acid); }
+    .pill.ember { background: var(--ember-dim); color: #ffb090; }
+    .pill.rest { background: rgba(139, 147, 167, 0.18); color: #c4cad8; }
+    .pill.ok { background: rgba(110, 231, 168, 0.12); color: var(--ok); }
+    .pill.sky { background: rgba(126, 200, 255, 0.12); color: var(--sky); }
+
+    /* Today hero */
+    .hero {
+      position: relative;
+      overflow: hidden;
+      background:
+        linear-gradient(135deg, rgba(214, 243, 74, 0.12), transparent 45%),
+        linear-gradient(320deg, rgba(255, 122, 69, 0.1), transparent 40%),
+        var(--bg-card);
+    }
+    .hero::after {
+      content: "TODAY";
+      position: absolute;
+      right: -8px;
+      top: -18px;
+      font-family: var(--font-display);
+      font-size: 120px;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      color: rgba(232, 236, 210, 0.035);
+      line-height: 1;
+      pointer-events: none;
+    }
+    .hero-date {
+      font-family: var(--font-display);
+      font-size: 48px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      line-height: 1;
+      margin: 6px 0 14px;
+    }
+    .main-session {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 16px;
+      align-items: start;
+      padding: 16px;
+      border-radius: 12px;
+      background: rgba(0, 0, 0, 0.28);
+      border: 1px solid var(--line);
+    }
+    .main-session .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .main-session h4 {
+      margin: 0 0 6px;
+      font-size: 18px;
+      font-weight: 600;
+    }
+    .main-session p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .kw {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 12px;
+    }
+    .kw span {
+      font-size: 12px;
+      padding: 4px 8px;
+      border-radius: 6px;
+      background: var(--bg-soft);
+      color: var(--muted);
+      border: 1px solid var(--line);
+    }
+    .session-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 120px;
+    }
+    .session-actions .btn { width: 100%; justify-content: center; text-align: center; }
+
+    .extras {
+      margin-top: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .extra-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(126, 200, 255, 0.06);
+      border: 1px dashed rgba(126, 200, 255, 0.28);
+      font-size: 13px;
+    }
+    .extra-row span { color: var(--sky); font-weight: 500; }
+
+    /* Stats strip */
+    .stat {
+      padding: 14px 16px;
+      border-radius: 12px;
+      background: var(--bg-elev);
+      border: 1px solid var(--line);
+    }
+    .stat .label {
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--faint);
+      margin-bottom: 6px;
+    }
+    .stat .value {
+      font-family: var(--font-display);
+      font-size: 32px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      line-height: 1;
+    }
+    .stat .sub { margin-top: 6px; font-size: 12px; color: var(--muted); }
+
+    /* Tracks */
+    .track {
+      padding: 14px;
+      border-radius: 12px;
+      background: var(--bg-elev);
+      border: 1px solid var(--line);
+      margin-bottom: 10px;
+    }
+    .track:last-child { margin-bottom: 0; }
+    .track-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 8px;
+    }
+    .track-top strong { font-size: 14px; }
+    .track-top span { font-size: 12px; color: var(--muted); }
+    .bar {
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      overflow: hidden;
+    }
+    .bar > i {
+      display: block;
+      height: 100%;
+      border-radius: inherit;
+      background: linear-gradient(90deg, var(--acid), #a8d623);
+    }
+    .bar.ember > i { background: linear-gradient(90deg, var(--ember), #ffb070); }
+    .bar.sky > i { background: linear-gradient(90deg, var(--sky), #4aa3e0); }
+
+    /* Calendar */
+    .cal-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+    .cal-toolbar .month {
+      font-family: var(--font-display);
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+    .cal-grid {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 8px;
+    }
+    .cal-dow {
+      text-align: center;
+      font-size: 11px;
+      color: var(--faint);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      padding-bottom: 4px;
+    }
+    .day-cell {
+      min-height: 92px;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      background: var(--bg-elev);
+      padding: 8px;
+      cursor: pointer;
+      transition: 0.15s ease;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      text-align: left;
+      color: inherit;
+      font: inherit;
+    }
+    .day-cell:hover {
+      border-color: rgba(214, 243, 74, 0.35);
+      transform: translateY(-1px);
+    }
+    .day-cell.muted { opacity: 0.35; pointer-events: none; }
+    .day-cell.today { box-shadow: inset 0 0 0 1px rgba(214, 243, 74, 0.45); }
+    .day-cell.rest {
+      background: rgba(139, 147, 167, 0.08);
+      border-style: dashed;
+    }
+    .day-cell.done { background: rgba(110, 231, 168, 0.06); }
+    .day-num {
+      font-family: var(--font-display);
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+    .day-tag {
+      font-size: 11px;
+      line-height: 1.3;
+      color: var(--muted);
+    }
+    .day-tag b { color: var(--text); font-weight: 600; }
+    .dot-row { display: flex; gap: 4px; margin-top: auto; }
+    .dot {
+      width: 6px; height: 6px; border-radius: 50%;
+      background: var(--acid);
+    }
+    .dot.extra { background: var(--sky); }
+    .dot.rest { background: var(--rest); }
+
+    /* Timeline / records */
+    .timeline { display: flex; flex-direction: column; gap: 0; }
+    .tl-item {
+      display: grid;
+      grid-template-columns: 88px 16px 1fr;
+      gap: 12px;
+      padding: 12px 0;
+    }
+    .tl-date {
+      font-family: var(--font-display);
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--muted);
+      padding-top: 2px;
+    }
+    .tl-rail {
+      position: relative;
+      display: flex;
+      justify-content: center;
+    }
+    .tl-rail::before {
+      content: "";
+      position: absolute;
+      top: 0; bottom: -12px;
+      width: 2px;
+      background: var(--line-strong);
+    }
+    .tl-item:last-child .tl-rail::before { bottom: 50%; }
+    .tl-dot {
+      width: 12px; height: 12px;
+      border-radius: 50%;
+      background: var(--acid);
+      box-shadow: 0 0 0 4px var(--acid-dim);
+      position: relative;
+      z-index: 1;
+      margin-top: 4px;
+    }
+    .tl-dot.rest { background: var(--rest); box-shadow: 0 0 0 4px rgba(139,147,167,.2); }
+    .tl-body {
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: var(--bg-elev);
+      border: 1px solid var(--line);
+    }
+    .tl-body strong { display: block; margin-bottom: 4px; }
+    .tl-body p { margin: 0; font-size: 13px; color: var(--muted); }
+
+    /* Review charts (fake) */
+    .bars-chart {
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      gap: 8px;
+      align-items: end;
+      height: 140px;
+      margin-top: 8px;
+    }
+    .bars-chart .col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      height: 100%;
+      justify-content: flex-end;
+    }
+    .bars-chart .col b {
+      width: 100%;
+      border-radius: 6px 6px 2px 2px;
+      background: linear-gradient(180deg, var(--acid), rgba(214,243,74,.25));
+      min-height: 8px;
+    }
+    .bars-chart .col span {
+      font-size: 10px;
+      color: var(--faint);
+    }
+
+    /* Dual metric week chart: count + duration */
+    .week-dual-chart {
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      gap: 8px;
+      align-items: end;
+      height: 168px;
+      margin-top: 4px;
+      padding-bottom: 2px;
+    }
+    .week-dual-chart .col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+      height: 100%;
+      min-width: 0;
+    }
+    .week-dual-chart .pair {
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      gap: 3px;
+      width: 100%;
+      height: 100%;
+    }
+    .week-dual-chart .bar-count,
+    .week-dual-chart .bar-dur {
+      width: 42%;
+      max-width: 14px;
+      border-radius: 5px 5px 2px 2px;
+      min-height: 6px;
+      cursor: default;
+      transition: filter 0.15s ease;
+    }
+    .week-dual-chart .bar-count {
+      background: linear-gradient(180deg, var(--acid), rgba(214, 243, 74, 0.28));
+    }
+    .week-dual-chart .bar-dur {
+      background: linear-gradient(180deg, var(--sky), rgba(126, 200, 255, 0.25));
+    }
+    .week-dual-chart .col:hover .bar-count,
+    .week-dual-chart .col:hover .bar-dur {
+      filter: brightness(1.12);
+    }
+    .week-dual-chart .col span {
+      font-size: 10px;
+      color: var(--faint);
+      letter-spacing: 0.02em;
+    }
+    .week-dual-totals {
+      display: flex;
+      gap: 10px;
+      margin-top: 14px;
+      flex-wrap: wrap;
+    }
+
+    .tag-cloud {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .tag-cloud span {
+      padding: 8px 12px;
+      border-radius: 999px;
+      background: var(--bg-elev);
+      border: 1px solid var(--line);
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .tag-cloud span em {
+      font-style: normal;
+      color: var(--acid);
+      font-weight: 600;
+      margin-left: 6px;
+    }
+
+    /* Import strip */
+    .import-box {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .import-box input {
+      flex: 1;
+      min-width: 220px;
+      border-radius: 999px;
+      border: 1px solid var(--line-strong);
+      background: var(--bg);
+      color: var(--text);
+      padding: 12px 16px;
+      font: 400 13px var(--font-body);
+      outline: none;
+    }
+    .import-box input:focus {
+      border-color: rgba(214, 243, 74, 0.5);
+    }
+
+    /* Drawer */
+    .overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.55);
+      opacity: 0;
+      pointer-events: none;
+      transition: 0.2s ease;
+      z-index: 40;
+    }
+    .overlay.open { opacity: 1; pointer-events: auto; }
+    .drawer {
+      position: fixed;
+      top: 0; right: 0; bottom: 0;
+      width: min(420px, 100%);
+      background: #141610;
+      border-left: 1px solid var(--line-strong);
+      box-shadow: var(--shadow);
+      transform: translateX(100%);
+      transition: 0.25s ease;
+      z-index: 50;
+      padding: 22px;
+      overflow: auto;
+    }
+    .drawer.open { transform: none; }
+    .drawer h2 {
+      margin: 0 0 4px;
+      font-family: var(--font-display);
+      font-size: 32px;
+      letter-spacing: 0.03em;
+    }
+    .drawer .sub { color: var(--muted); font-size: 13px; margin-bottom: 18px; }
+    .drawer section { margin-bottom: 18px; }
+    .drawer section h3 {
+      margin: 0 0 10px;
+      font-size: 12px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--faint);
+    }
+    .action-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .action-grid .btn { border-radius: 12px; padding: 14px 12px; }
+    .note {
+      font-size: 12px;
+      color: var(--faint);
+      line-height: 1.5;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--bg-soft);
+      border: 1px solid var(--line);
+    }
+
+    .proto-banner {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      margin: -22px -28px 18px;
+      padding: 10px 28px;
+      background: linear-gradient(90deg, rgba(214,243,74,0.16), rgba(255,122,69,0.12));
+      border-bottom: 1px solid var(--line);
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .proto-banner b { color: var(--acid); }
+
+    @media (max-width: 980px) {
+      .app { grid-template-columns: 1fr; }
+      .sidebar {
+        height: auto;
+        position: relative;
+        border-right: 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .nav { flex-direction: row; flex-wrap: wrap; }
+      .sidebar-foot { display: none; }
+      .grid-2, .grid-3 { grid-template-columns: 1fr; }
+      .main-session { grid-template-columns: 1fr; }
+      .session-actions { flex-direction: row; flex-wrap: wrap; }
+      .session-actions .btn { width: auto; }
+      .cal-grid { gap: 4px; }
+      .day-cell { min-height: 72px; padding: 6px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">FB</div>
+        <div class="brand-text">
+          <strong>FORGEBOARD</strong>
+          <span>Training OS</span>
+        </div>
+      </div>
+      <nav class="nav" id="nav">
+        <button class="active" data-view="today" type="button">
+          <span class="ico">◎</span> 今日
+        </button>
+        <button data-view="plan" type="button">
+          <span class="ico">▦</span> 计划
+        </button>
+        <button data-view="log" type="button">
+          <span class="ico">☰</span> 记录
+        </button>
+        <button data-view="review" type="button">
+          <span class="ico">◈</span> 回顾
+        </button>
+        <button data-view="library" type="button">
+          <span class="ico">＋</span> 片库
+        </button>
+      </nav>
+      <div class="sidebar-foot">
+        <strong>UI 原型</strong><br />
+        演示：训练记录 · 计划 · 回顾看板。<br />
+        点击日历格子可打开「当天操作」面板。
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="proto-banner">
+        <span><b>原型预览</b> · 数据为示意，交互可点切换 Tab / 打开日面板</span>
+        <span>对应能力：休息 · 改视频 · 加练 · 导入 playlist</span>
+      </div>
+
+      <!-- TODAY -->
+      <section class="view active" id="view-today">
+        <div class="topbar">
+          <div>
+            <h1>今日训练</h1>
+            <p>主课来自 Track 规则；可休息、改视频、加练，不打乱整表。</p>
+          </div>
+          <div class="top-actions">
+            <button class="btn ghost" type="button" onclick="openDrawer('today')">当天详情</button>
+            <button class="btn primary" type="button">标记完成</button>
+          </div>
+        </div>
+
+        <div class="stack">
+          <div class="grid-3">
+            <div class="stat">
+              <div class="label">本周完成</div>
+              <div class="value">3<span style="font-size:18px;color:var(--muted)">/5</span></div>
+              <div class="sub">连续训练 2 天</div>
+            </div>
+            <div class="stat">
+              <div class="label">计划进度</div>
+              <div class="value">12%</div>
+              <div class="sub">57 节剩余 · 至 9/20</div>
+            </div>
+            <div class="stat">
+              <div class="label">本月加练</div>
+              <div class="value" style="color:var(--sky)">4</div>
+              <div class="sub">不计入 A/B 进度</div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card hero">
+              <div class="card-head">
+                <h2>主课</h2>
+                <span class="pill acid">Track B · Level Up</span>
+              </div>
+              <div class="hero-date">7月24日 · 周五</div>
+              <div class="main-session">
+                <div>
+                  <div class="meta">
+                    <span class="pill acid">计划中</span>
+                    <span class="pill sky">35 min</span>
+                  </div>
+                  <h4>Level Up Day 8 · HIIT Home Workout</h4>
+                  <p>https://www.youtube.com/watch?v=EfYbelxNKfQ…</p>
+                  <div class="kw">
+                    <span>hiit</span><span>有氧</span><span>全身</span>
+                  </div>
+                </div>
+                <div class="session-actions">
+                  <button class="btn primary" type="button">开始 / 打开</button>
+                  <button class="btn" type="button" onclick="openDrawer('today')">改视频</button>
+                  <button class="btn danger" type="button" onclick="openDrawer('today')">今天休息</button>
+                </div>
+              </div>
+              <div class="extras">
+                <div class="extra-row">
+                  <span>＋ 加练（示意）核心 10min</span>
+                  <button class="btn ghost" type="button" style="padding:6px 10px">移除</button>
+                </div>
+                <button class="btn" type="button" onclick="openDrawer('today')" style="align-self:flex-start">＋ 添加加练</button>
+              </div>
+            </div>
+
+            <div class="stack">
+              <div class="card">
+                <div class="card-head">
+                  <h3>Tracks 进度</h3>
+                  <span class="pill ember">双轨交替</span>
+                </div>
+                <div class="track">
+                  <div class="track-top">
+                    <strong>A · FORGE</strong>
+                    <span>下次 Day 3 · 剩 22</span>
+                  </div>
+                  <div class="bar ember"><i style="width:8%"></i></div>
+                </div>
+                <div class="track">
+                  <div class="track-top">
+                    <strong>B · Level Up → HIIT Hard</strong>
+                    <span>下次 Day 8 · 剩 35</span>
+                  </div>
+                  <div class="bar"><i style="width:18%"></i></div>
+                </div>
+              </div>
+              <div class="card">
+                <div class="card-head">
+                  <h3>接下来 3 天</h3>
+                </div>
+                <div class="timeline">
+                  <div class="tl-item" style="grid-template-columns:72px 12px 1fr;padding:8px 0">
+                    <div class="tl-date">7/25</div>
+                    <div class="tl-rail"><div class="tl-dot rest"></div></div>
+                    <div class="tl-body" style="padding:10px 12px"><strong>外出休息</strong><p>不消耗队列</p></div>
+                  </div>
+                  <div class="tl-item" style="grid-template-columns:72px 12px 1fr;padding:8px 0">
+                    <div class="tl-date">7/26</div>
+                    <div class="tl-rail"><div class="tl-dot rest"></div></div>
+                    <div class="tl-body" style="padding:10px 12px"><strong>外出休息</strong><p>不消耗队列</p></div>
+                  </div>
+                  <div class="tl-item" style="grid-template-columns:72px 12px 1fr;padding:8px 0">
+                    <div class="tl-date">7/27</div>
+                    <div class="tl-rail"><div class="tl-dot"></div></div>
+                    <div class="tl-body" style="padding:10px 12px"><strong>FORGE Day 3</strong><p>下肢 · 负重 · 力量</p></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PLAN -->
+      <section class="view" id="view-plan">
+        <div class="topbar">
+          <div>
+            <h1>训练计划</h1>
+            <p>规则生成主课；点某一天可休息 / 改视频 / 加练。休息日默认顺延。</p>
+          </div>
+          <div class="top-actions">
+            <button class="btn" type="button">重新生成未来</button>
+            <button class="btn primary" type="button" data-goto="library">导入 Playlist</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="cal-toolbar">
+            <div class="month">2026 · 七月 / 八月</div>
+            <div class="top-actions">
+              <button class="btn ghost" type="button">‹</button>
+              <button class="btn ghost" type="button">›</button>
+            </div>
+          </div>
+          <div class="cal-grid" id="cal">
+            <div class="cal-dow">一</div>
+            <div class="cal-dow">二</div>
+            <div class="cal-dow">三</div>
+            <div class="cal-dow">四</div>
+            <div class="cal-dow">五</div>
+            <div class="cal-dow">六</div>
+            <div class="cal-dow">日</div>
+            <!-- Jul 2026 starts Wednesday; show from Mon 20 padding -->
+            <button class="day-cell muted" type="button"><div class="day-num">20</div></button>
+            <button class="day-cell muted" type="button"><div class="day-num">21</div></button>
+            <button class="day-cell muted" type="button"><div class="day-num">22</div></button>
+            <button class="day-cell muted" type="button"><div class="day-num">23</div><div class="day-tag">未练</div></button>
+            <button class="day-cell today" type="button" data-day="7/24" onclick="openDrawer('7/24')">
+              <div class="day-num">24</div>
+              <div class="day-tag"><b>LU D8</b><br/>hiit</div>
+              <div class="dot-row"><i class="dot"></i><i class="dot extra"></i></div>
+            </button>
+            <button class="day-cell rest" type="button" data-day="7/25" onclick="openDrawer('7/25')">
+              <div class="day-num">25</div>
+              <div class="day-tag">外出休息</div>
+              <div class="dot-row"><i class="dot rest"></i></div>
+            </button>
+            <button class="day-cell rest" type="button" data-day="7/26" onclick="openDrawer('7/26')">
+              <div class="day-num">26</div>
+              <div class="day-tag">外出休息</div>
+              <div class="dot-row"><i class="dot rest"></i></div>
+            </button>
+            <button class="day-cell" type="button" onclick="openDrawer('7/27')">
+              <div class="day-num">27</div>
+              <div class="day-tag"><b>FORGE D3</b><br/>下肢</div>
+              <div class="dot-row"><i class="dot"></i></div>
+            </button>
+            <button class="day-cell" type="button" onclick="openDrawer('7/28')">
+              <div class="day-num">28</div>
+              <div class="day-tag"><b>LU D9</b><br/>tabata 腿</div>
+              <div class="dot-row"><i class="dot"></i></div>
+            </button>
+            <button class="day-cell" type="button" onclick="openDrawer('7/29')">
+              <div class="day-num">29</div>
+              <div class="day-tag"><b>FORGE D4</b><br/>臀 腘绳</div>
+              <div class="dot-row"><i class="dot"></i></div>
+            </button>
+            <button class="day-cell" type="button" onclick="openDrawer('7/30')">
+              <div class="day-num">30</div>
+              <div class="day-tag"><b>LU D10</b><br/>上肢</div>
+              <div class="dot-row"><i class="dot"></i></div>
+            </button>
+            <button class="day-cell" type="button" onclick="openDrawer('7/31')">
+              <div class="day-num">31</div>
+              <div class="day-tag"><b>FORGE D5</b><br/>推类</div>
+              <div class="dot-row"><i class="dot"></i></div>
+            </button>
+            <button class="day-cell" type="button" onclick="openDrawer('8/1')">
+              <div class="day-num">1</div>
+              <div class="day-tag"><b>LU D11</b></div>
+              <div class="dot-row"><i class="dot"></i></div>
+            </button>
+            <button class="day-cell" type="button" onclick="openDrawer('8/2')">
+              <div class="day-num">2</div>
+              <div class="day-tag"><b>FORGE D6</b></div>
+              <div class="dot-row"><i class="dot"></i></div>
+            </button>
+          </div>
+          <p style="margin:14px 0 0;font-size:12px;color:var(--faint)">
+            图例：酸绿点 = 主课 · 蓝点 = 加练 · 灰点/虚线框 = 休息 · 内描边 = 今天
+          </p>
+        </div>
+      </section>
+
+      <!-- LOG -->
+      <section class="view" id="view-log">
+        <div class="topbar">
+          <div>
+            <h1>训练记录</h1>
+            <p>已发生的完成 / 休息 / 加练流水，可回看某一天并补记。</p>
+          </div>
+          <div class="top-actions">
+            <button class="btn" type="button">导出 Markdown</button>
+            <button class="btn primary" type="button">补记一天</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="timeline">
+            <div class="tl-item">
+              <div class="tl-date">7月24日</div>
+              <div class="tl-rail"><div class="tl-dot"></div></div>
+              <div class="tl-body">
+                <div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap">
+                  <span class="pill ok">已完成</span>
+                  <span class="pill acid">主课</span>
+                  <span class="pill sky">+1 加练</span>
+                </div>
+                <strong>Level Up Day 8 · hiit 有氧</strong>
+                <p>体感：出汗很足。加练：核心 10min。</p>
+              </div>
+            </div>
+            <div class="tl-item">
+              <div class="tl-date">7月25日</div>
+              <div class="tl-rail"><div class="tl-dot rest"></div></div>
+              <div class="tl-body">
+                <span class="pill rest">休息</span>
+                <strong style="margin-top:8px">外出休息</strong>
+                <p>队列未推进 · 后续已顺延</p>
+              </div>
+            </div>
+            <div class="tl-item">
+              <div class="tl-date">7月26日</div>
+              <div class="tl-rail"><div class="tl-dot rest"></div></div>
+              <div class="tl-body">
+                <span class="pill rest">休息</span>
+                <strong style="margin-top:8px">外出休息</strong>
+                <p>队列未推进 · 后续已顺延</p>
+              </div>
+            </div>
+            <div class="tl-item">
+              <div class="tl-date">7月27日</div>
+              <div class="tl-rail"><div class="tl-dot"></div></div>
+              <div class="tl-body">
+                <span class="pill acid">计划中</span>
+                <strong style="margin-top:8px">FORGE Day 3 · 下肢 负重 力量</strong>
+                <p>尚未打卡 · 点击可改视频 / 加练</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- REVIEW -->
+      <section class="view" id="view-review">
+        <div class="topbar">
+          <div>
+            <h1>训练回顾</h1>
+            <p>用完成率、部位分布、休息节奏看长期状态——不是再记一遍流水。</p>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <h2>近 12 周完成量</h2>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                <span class="pill acid">次数</span>
+                <span class="pill sky">时长</span>
+              </div>
+            </div>
+            <p style="margin:0 0 12px;font-size:12px;color:var(--muted);line-height:1.5">
+              每周两根柱：<b style="color:var(--acid)">酸绿 = 完成次数</b>，
+              <b style="color:var(--sky)">蓝色 = 总时长（来自视频元数据 duration）</b>。
+              悬停柱可见具体数字（原型为示意）。
+            </p>
+            <div class="week-dual-chart" id="week-dual-chart" aria-label="近12周次数与时长"></div>
+            <div class="week-dual-totals">
+              <div class="stat" style="flex:1">
+                <div class="label">12 周合计 · 次数</div>
+                <div class="value" style="font-size:28px">41</div>
+                <div class="sub">主课完成（不含纯休息）</div>
+              </div>
+              <div class="stat" style="flex:1">
+                <div class="label">12 周合计 · 时长</div>
+                <div class="value" style="font-size:28px;color:var(--sky)">22.5<span style="font-size:16px;color:var(--muted)"> h</span></div>
+                <div class="sub">可切换显示 min / h</div>
+              </div>
+            </div>
+            <p class="note" style="margin-top:12px">
+              时长优先用 YouTube <code style="color:var(--acid)">duration</code>（yt-dlp / Data API）；
+              若缺失再回退标题里的 <code style="color:var(--acid)">35 MIN</code> 等字段。
+              视频片长 ≈ 跟练时长，热身口播也会算进片长。
+            </p>
+          </div>
+          <div class="stack">
+            <div class="card">
+              <h2>关键词热度</h2>
+              <div class="tag-cloud">
+                <span>力量<em>18</em></span>
+                <span>hiit<em>12</em></span>
+                <span>下肢<em>9</em></span>
+                <span>上肢<em>8</em></span>
+                <span>核心<em>7</em></span>
+                <span>负重<em>15</em></span>
+                <span>拉伸<em>4</em></span>
+              </div>
+            </div>
+            <div class="card">
+              <h2>节奏快照</h2>
+              <div class="grid-3" style="gap:10px">
+                <div class="stat">
+                  <div class="label">休息日</div>
+                  <div class="value" style="font-size:28px">2</div>
+                  <div class="sub">本周期</div>
+                </div>
+                <div class="stat">
+                  <div class="label">加练</div>
+                  <div class="value" style="font-size:28px;color:var(--sky)">4</div>
+                  <div class="sub">本周期</div>
+                </div>
+                <div class="stat">
+                  <div class="label">改课</div>
+                  <div class="value" style="font-size:28px;color:var(--ember)">1</div>
+                  <div class="sub">替换主课</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- LIBRARY -->
+      <section class="view" id="view-library">
+        <div class="topbar">
+          <div>
+            <h1>片库 / 导入</h1>
+            <p>粘贴 YouTube 单集或 Playlist → 解析 Day 列表 → 接到 Track 或插入某天。</p>
+          </div>
+        </div>
+        <div class="card" style="margin-bottom:16px">
+          <h2 style="margin-bottom:12px">添加链接</h2>
+          <div class="import-box">
+            <input type="url" placeholder="https://www.youtube.com/playlist?list=… 或 watch?v=…" />
+            <button class="btn primary" type="button">解析</button>
+          </div>
+          <p class="note" style="margin-top:12px">解析后可：加入片库 · 接到 Track B 末尾 · 手动插入日历 · 勾选 Day 范围</p>
+        </div>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <h2>解析预览（示意）</h2>
+              <span class="pill acid">Playlist · 28 days</span>
+            </div>
+            <div style="max-height:320px;overflow:auto;display:flex;flex-direction:column;gap:6px">
+              <label style="display:flex;gap:10px;align-items:center;padding:10px;border-radius:10px;background:var(--bg-elev);border:1px solid var(--line);font-size:13px">
+                <input type="checkbox" checked /> Day 1 · Killer HIIT · 徒手
+              </label>
+              <label style="display:flex;gap:10px;align-items:center;padding:10px;border-radius:10px;background:var(--bg-elev);border:1px solid var(--line);font-size:13px">
+                <input type="checkbox" checked /> Day 2 · Glutes · 负重 弹力带
+              </label>
+              <label style="display:flex;gap:10px;align-items:center;padding:10px;border-radius:10px;background:var(--bg-elev);border:1px solid var(--line);font-size:13px">
+                <input type="checkbox" checked /> Day 3 · Upper Body · 力量
+              </label>
+              <label style="display:flex;gap:10px;align-items:center;padding:10px;border-radius:10px;background:var(--bg-elev);border:1px solid var(--line);font-size:13px;opacity:.5">
+                <input type="checkbox" /> Intro video（可剔除）
+              </label>
+              <div style="padding:8px;color:var(--faint);font-size:12px">… Day 4–28</div>
+            </div>
+            <div class="top-actions" style="margin-top:14px">
+              <button class="btn" type="button">接到 Track B</button>
+              <button class="btn primary" type="button">手动插入…</button>
+            </div>
+          </div>
+          <div class="card">
+            <h2>已入库</h2>
+            <div class="track">
+              <div class="track-top"><strong>Level Up 2.0</strong><span>14 节</span></div>
+              <div class="bar"><i style="width:100%"></i></div>
+            </div>
+            <div class="track">
+              <div class="track-top"><strong>HIIT IT HARD Comeback</strong><span>28 节</span></div>
+              <div class="bar sky"><i style="width:100%"></i></div>
+            </div>
+            <div class="track">
+              <div class="track-top"><strong>FORGE</strong><span>24 节</span></div>
+              <div class="bar ember"><i style="width:100%"></i></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="overlay" id="overlay" onclick="closeDrawer()"></div>
+  <aside class="drawer" id="drawer" aria-hidden="true">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
+      <div>
+        <h2 id="drawer-title">7月24日</h2>
+        <div class="sub" id="drawer-sub">周五 · 当天操作面板</div>
+      </div>
+      <button class="btn ghost" type="button" onclick="closeDrawer()">关闭</button>
+    </div>
+
+    <section>
+      <h3>状态</h3>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <span class="pill acid">计划中</span>
+        <span class="pill">主课来自 Track B</span>
+      </div>
+    </section>
+
+    <section>
+      <h3>主课</h3>
+      <div class="main-session" style="grid-template-columns:1fr">
+        <div>
+          <h4 style="margin:0 0 6px;font-size:16px">Level Up Day 8</h4>
+          <p style="margin:0;color:var(--muted);font-size:13px">hiit · 有氧 · 全身</p>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h3>当天操作</h3>
+      <div class="action-grid">
+        <button class="btn danger" type="button">休息 / 顺延</button>
+        <button class="btn" type="button">改主课视频</button>
+        <button class="btn" type="button">＋ 加练</button>
+        <button class="btn primary" type="button">标记完成</button>
+      </div>
+      <p class="note" style="margin-top:10px">
+        <b style="color:var(--text)">休息</b>：不消耗队列，后面课默认顺延。<br />
+        <b style="color:var(--text)">改视频</b>：替换主课，默认识为完成该 Track 进度。<br />
+        <b style="color:var(--text)">加练</b>：额外记录，默认不推进 A/B。
+      </p>
+    </section>
+
+    <section>
+      <h3>加练列表</h3>
+      <div class="extra-row">
+        <span>核心 10min（示意）</span>
+        <button class="btn ghost" type="button" style="padding:6px 10px">删</button>
+      </div>
+    </section>
+  </aside>
+
+  <script>
+    const nav = document.getElementById("nav");
+    const views = ["today", "plan", "log", "review", "library"];
+
+    function showView(name) {
+      views.forEach((v) => {
+        document.getElementById("view-" + v).classList.toggle("active", v === name);
+      });
+      nav.querySelectorAll("button").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.view === name);
+      });
+    }
+
+    nav.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-view]");
+      if (!btn) return;
+      showView(btn.dataset.view);
+    });
+
+    document.querySelectorAll("[data-goto]").forEach((el) => {
+      el.addEventListener("click", () => showView(el.dataset.goto));
+    });
+
+    function openDrawer(key) {
+      const title = document.getElementById("drawer-title");
+      const sub = document.getElementById("drawer-sub");
+      if (key === "7/25" || key === "7/26") {
+        title.textContent = key === "7/25" ? "7月25日" : "7月26日";
+        sub.textContent = "外出休息 · 可取消休息或只加练";
+      } else if (key === "today" || key === "7/24") {
+        title.textContent = "7月24日";
+        sub.textContent = "周五 · 今日主课 + 加练";
+      } else {
+        title.textContent = key;
+        sub.textContent = "计划日 · 可休息 / 改视频 / 加练";
+      }
+      document.getElementById("drawer").classList.add("open");
+      document.getElementById("overlay").classList.add("open");
+      document.getElementById("drawer").setAttribute("aria-hidden", "false");
+    }
+
+    function closeDrawer() {
+      document.getElementById("drawer").classList.remove("open");
+      document.getElementById("overlay").classList.remove("open");
+      document.getElementById("drawer").setAttribute("aria-hidden", "true");
+    }
+
+    window.openDrawer = openDrawer;
+    window.closeDrawer = closeDrawer;
+
+    // Mock: weekly sessions count + total duration (minutes) from video metadata
+    (function renderWeekDualChart() {
+      const root = document.getElementById("week-dual-chart");
+      if (!root) return;
+      // [sessions, minutes] per week — demo data
+      const weeks = [
+        [2, 70], [3, 105], [1, 35], [4, 150],
+        [3, 120], [5, 175], [2, 80], [4, 140],
+        [3, 110], [5, 165], [2, 75], [1, 35],
+      ];
+      const maxCount = Math.max(...weeks.map((w) => w[0]), 1);
+      const maxMin = Math.max(...weeks.map((w) => w[1]), 1);
+      root.innerHTML = weeks
+        .map(([count, mins], i) => {
+          const label = i === weeks.length - 1 ? "今" : "W" + (i + 1);
+          const hCount = Math.max(8, Math.round((count / maxCount) * 100));
+          const hDur = Math.max(8, Math.round((mins / maxMin) * 100));
+          const hours = (mins / 60).toFixed(1);
+          const tip = `${label}：${count} 次 · ${mins} min（${hours} h）`;
+          return `<div class="col" title="${tip}">
+            <div class="pair">
+              <i class="bar-count" style="height:${hCount}%" title="${count} 次"></i>
+              <i class="bar-dur" style="height:${hDur}%" title="${mins} min"></i>
+            </div>
+            <span>${label}</span>
+          </div>`;
+        })
+        .join("");
+    })();
+  </script>
+</body>
+</html>
