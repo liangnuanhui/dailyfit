@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import os
 import traceback
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,22 +12,50 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from app import auth
+from app.days_ops import swap_days
 from app.export_md import export_markdown
 from app.models import ROOT, ensure_day, load_store, save_store
 from app.schedule import build_schedule, find_day, review_weeks, track_progress
-from app.youtube import ParseError, enrich_durations, parse_url
+from app.sync_github import SyncError, pull_store, push_store
+from app.sync_github import status as sync_status
+from app.youtube import ParseError, enrich_durations, enrich_library_videos, parse_url
 
-HOST = "127.0.0.1"
-PORT = 8765
+HOST = os.environ.get("FORGEBOARD_HOST", "127.0.0.1")
+PORT = int(os.environ.get("FORGEBOARD_PORT", "8765"))
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
+# paths that never require auth
+PUBLIC_PREFIXES = (
+    "/api/auth/status",
+    "/api/auth/login",
+)
+PUBLIC_EXACT = frozenset({"/", "/index.html"})
 
-def json_response(handler: BaseHTTPRequestHandler, code: int, payload: Any) -> None:
+
+def json_response(
+    handler: BaseHTTPRequestHandler,
+    code: int,
+    payload: Any,
+    *,
+    set_cookie: str | None = None,
+    clear_cookie: bool = False,
+) -> None:
     raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     handler.send_response(code)
     handler.send_header("Content-Type", "application/json; charset=utf-8")
     handler.send_header("Content-Length", str(len(raw)))
     handler.send_header("Cache-Control", "no-store")
+    if set_cookie:
+        handler.send_header(
+            "Set-Cookie",
+            f"{auth.COOKIE_NAME}={set_cookie}; Path=/; HttpOnly; SameSite=Lax; Max-Age={auth.SESSION_TTL_SEC}",
+        )
+    if clear_cookie:
+        handler.send_header(
+            "Set-Cookie",
+            f"{auth.COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0",
+        )
     handler.end_headers()
     handler.wfile.write(raw)
 
@@ -50,6 +79,8 @@ def state_payload(store: dict[str, Any]) -> dict[str, Any]:
         "today": today,
         "todayRow": today_row,
         "reviewWeeks": review_weeks(store, 12),
+        "auth": auth.auth_status(None),  # filled by handler with real token
+        "sync": sync_status(),
     }
 
 
@@ -57,11 +88,31 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args: Any) -> None:
         print(f"[forgeboard] {self.address_string()} {fmt % args}")
 
+    def _token(self) -> str | None:
+        return auth.parse_cookie(self.headers.get("Cookie"))
+
+    def _require_auth(self, path: str, method: str) -> bool:
+        """Return True if request may proceed."""
+        if path.startswith("/static/") or path in PUBLIC_EXACT:
+            return True
+        if any(path.startswith(p) for p in PUBLIC_PREFIXES):
+            return True
+        # static assets by extension
+        if path.endswith((".js", ".css", ".ico", ".png", ".svg", ".woff2")):
+            return True
+        if not auth.password_configured():
+            return True
+        if auth.valid_session(self._token()):
+            return True
+        # allow unauthenticated read of auth status only (already public)
+        return False
+
     def do_OPTIONS(self) -> None:  # noqa: N802
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET,POST,PATCH,OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Credentials", "true")
         self.end_headers()
 
     def do_GET(self) -> None:  # noqa: N802
@@ -75,6 +126,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self._handle_post()
         except ParseError as e:
+            json_response(self, 400, {"error": str(e)})
+        except SyncError as e:
+            json_response(self, 400, {"error": str(e)})
+        except ValueError as e:
             json_response(self, 400, {"error": str(e)})
         except Exception as e:
             traceback.print_exc()
@@ -91,6 +146,14 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
 
+        if not self._require_auth(path, "GET"):
+            if path.startswith("/api/"):
+                return json_response(self, 401, {"error": "未登录", "authRequired": True})
+            # HTML shell still served so login UI can load
+            if path in ("/", "/index.html"):
+                return self._serve_static("index.html")
+            return json_response(self, 401, {"error": "未登录", "authRequired": True})
+
         if path in ("/", "/index.html"):
             return self._serve_static("index.html")
         if path.startswith("/static/"):
@@ -98,7 +161,6 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/"):
             return self._api_get(path, parse_qs(parsed.query))
 
-        # allow /app.js style from root static
         candidate = STATIC_DIR / path.lstrip("/")
         if candidate.is_file():
             return self._serve_file(candidate)
@@ -106,32 +168,74 @@ class Handler(BaseHTTPRequestHandler):
         json_response(self, 404, {"error": "not found"})
 
     def _api_get(self, path: str, qs: dict[str, list[str]]) -> None:
+        if path == "/api/auth/status":
+            return json_response(self, 200, auth.auth_status(self._token()))
+
+        if not self._require_auth(path, "GET"):
+            return json_response(self, 401, {"error": "未登录", "authRequired": True})
+
         store = load_store()
         if path == "/api/state":
-            return json_response(self, 200, state_payload(store))
+            payload = state_payload(store)
+            payload["auth"] = auth.auth_status(self._token())
+            return json_response(self, 200, payload)
         if path == "/api/schedule":
             return json_response(self, 200, {"schedule": build_schedule(store)})
         if path == "/api/review/weeks":
             n = int((qs.get("n") or ["12"])[0])
             return json_response(self, 200, {"weeks": review_weeks(store, n)})
+        if path == "/api/sync/status":
+            return json_response(self, 200, sync_status())
+        if path == "/api/store/export":
+            return json_response(self, 200, {"store": store})
         json_response(self, 404, {"error": "not found"})
 
     def _handle_post(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
         data = read_json(self)
+
+        if path == "/api/auth/login":
+            token = auth.login((data.get("password") or ""))
+            if token is None:
+                return json_response(self, 401, {"error": "密码错误"})
+            return json_response(
+                self,
+                200,
+                {"ok": True, **auth.auth_status(token)},
+                set_cookie=token,
+            )
+
+        if path == "/api/auth/logout":
+            auth.logout(self._token())
+            return json_response(
+                self, 200, {"ok": True, **auth.auth_status(None)}, clear_cookie=True
+            )
+
+        if not self._require_auth(path, "POST"):
+            return json_response(self, 401, {"error": "未登录", "authRequired": True})
+
         store = load_store()
 
         if path == "/api/parse":
             url = (data.get("url") or "").strip()
             result = parse_url(url)
-            # light duration fill from titles already done; optional enrich first 5
-            if data.get("enrichDurations"):
-                result["videos"] = enrich_durations(result["videos"], limit=8)
+            # default: enrich ALL durations unless explicitly false
+            if data.get("enrichDurations", True):
+                result["videos"] = enrich_durations(result["videos"], limit=None)
             return json_response(self, 200, result)
 
         if path == "/api/library/import":
             return json_response(self, 200, self._import(store, data))
+
+        if path == "/api/library/enrich-durations":
+            ids = data.get("videoIds")  # optional subset
+            stats = enrich_library_videos(store["library"]["videos"], ids)
+            save_store(store)
+            payload = state_payload(store)
+            payload["auth"] = auth.auth_status(self._token())
+            payload["enrichStats"] = stats
+            return json_response(self, 200, payload)
 
         if path == "/api/export/md":
             text = export_markdown(store)
@@ -139,30 +243,63 @@ class Handler(BaseHTTPRequestHandler):
                 self, 200, {"path": str(ROOT / "workout.md"), "content": text}
             )
 
+        if path == "/api/days/swap":
+            a = (data.get("dateA") or data.get("date_a") or "").strip()
+            b = (data.get("dateB") or data.get("date_b") or "").strip()
+            if not a or not b:
+                return json_response(self, 400, {"error": "需要 dateA 与 dateB"})
+            swap_days(store, a, b)
+            save_store(store)
+            payload = state_payload(store)
+            payload["auth"] = auth.auth_status(self._token())
+            return json_response(self, 200, payload)
+
         if path == "/api/days/complete":
-            # convenience
             date_str = data.get("date")
             if not date_str:
                 return json_response(self, 400, {"error": "date required"})
             day = ensure_day(store, date_str)
             day["completed"] = True
             day["completedAt"] = datetime.now().isoformat(timespec="seconds")
-            if day.get("status") == "rest":
-                pass
-            else:
+            if day.get("status") != "rest":
                 day["status"] = "completed"
             save_store(store)
-            return json_response(self, 200, state_payload(store))
+            payload = state_payload(store)
+            payload["auth"] = auth.auth_status(self._token())
+            return json_response(self, 200, payload)
+
+        if path == "/api/store/import":
+            incoming = data.get("store")
+            if not isinstance(incoming, dict) or "tracks" not in incoming:
+                return json_response(self, 400, {"error": "无效的 store JSON"})
+            save_store(incoming)
+            payload = state_payload(incoming)
+            payload["auth"] = auth.auth_status(self._token())
+            return json_response(self, 200, payload)
+
+        if path == "/api/sync/push":
+            result = push_store(store, message=data.get("message"))
+            return json_response(self, 200, result)
+
+        if path == "/api/sync/pull":
+            remote = pull_store()
+            save_store(remote)
+            payload = state_payload(remote)
+            payload["auth"] = auth.auth_status(self._token())
+            payload["syncResult"] = {"ok": True, "action": "pull"}
+            return json_response(self, 200, payload)
 
         json_response(self, 404, {"error": "not found"})
 
     def _handle_patch(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
+        if not self._require_auth(path, "PATCH"):
+            return json_response(self, 401, {"error": "未登录", "authRequired": True})
         if not path.startswith("/api/days/"):
             return json_response(self, 404, {"error": "not found"})
         date_str = path[len("/api/days/") :].strip("/")
-        if not date_str:
+        if not date_str or date_str == "swap":
             return json_response(self, 400, {"error": "date required"})
         data = read_json(self)
         store = load_store()
@@ -193,7 +330,6 @@ class Handler(BaseHTTPRequestHandler):
                 if day.get("status") == "completed":
                     day["status"] = "planned"
 
-        # upsert override video into library if provided
         if data.get("overrideVideo"):
             v = data["overrideVideo"]
             vid = v.get("id")
@@ -222,13 +358,18 @@ class Handler(BaseHTTPRequestHandler):
                 }
 
         save_store(store)
-        json_response(self, 200, state_payload(store))
+        payload = state_payload(store)
+        payload["auth"] = auth.auth_status(self._token())
+        json_response(self, 200, payload)
 
     def _import(self, store: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
         videos = data.get("videos") or []
         action = data.get("action") or "library_only"
-        track_id = data.get("trackId")  # A or B
+        track_id = data.get("trackId")
         playlist = data.get("playlist") or {}
+        # default enrich all durations on import
+        if data.get("enrichDurations", True):
+            videos = enrich_durations(videos, limit=None)
 
         if playlist.get("id"):
             store["library"]["playlists"][playlist["id"]] = {
@@ -244,16 +385,27 @@ class Handler(BaseHTTPRequestHandler):
             vid = v.get("id")
             if not vid:
                 continue
+            prev = store["library"]["videos"].get(vid, {})
+            # prefer new duration if present
             store["library"]["videos"][vid] = {
-                **store["library"]["videos"].get(vid, {}),
+                **prev,
                 "id": vid,
-                "title": v.get("title") or vid,
-                "url": v.get("url") or f"https://www.youtube.com/watch?v={vid}",
-                "durationSec": v.get("durationSec"),
-                "keywords": v.get("keywords") or [],
-                "dayLabel": v.get("dayLabel"),
-                "playlistId": v.get("playlistId") or playlist.get("id"),
-                "sourceName": v.get("sourceName") or playlist.get("title") or "",
+                "title": v.get("title") or prev.get("title") or vid,
+                "url": v.get("url")
+                or prev.get("url")
+                or f"https://www.youtube.com/watch?v={vid}",
+                "durationSec": v.get("durationSec")
+                if v.get("durationSec") is not None
+                else prev.get("durationSec"),
+                "keywords": v.get("keywords") or prev.get("keywords") or [],
+                "dayLabel": v.get("dayLabel")
+                if v.get("dayLabel") is not None
+                else prev.get("dayLabel"),
+                "playlistId": v.get("playlistId") or playlist.get("id") or prev.get("playlistId"),
+                "sourceName": v.get("sourceName")
+                or playlist.get("title")
+                or prev.get("sourceName")
+                or "",
             }
             ids.append(vid)
 
@@ -270,12 +422,21 @@ class Handler(BaseHTTPRequestHandler):
 
         if action == "replace_track_remaining" and track_id:
             tr = store["tracks"][track_id]
-            # replace entire queue in P1 when cursor is 0; else append only unpushed
             tr["queue"] = ids
             tr["cursor"] = 0
 
         save_store(store)
-        return state_payload(store)
+        payload = state_payload(store)
+        payload["auth"] = auth.auth_status(self._token())
+        payload["importStats"] = {
+            "count": len(ids),
+            "withDuration": sum(
+                1
+                for i in ids
+                if store["library"]["videos"].get(i, {}).get("durationSec") is not None
+            ),
+        }
+        return payload
 
     def _serve_static(self, rel: str) -> None:
         rel = rel or "index.html"
@@ -288,6 +449,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def _serve_file(self, path: Path) -> None:
         ctype = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
+        if path.suffix == ".js":
+            ctype = "application/javascript; charset=utf-8"
+        elif path.suffix == ".css":
+            ctype = "text/css; charset=utf-8"
+        elif path.suffix == ".html":
+            ctype = "text/html; charset=utf-8"
         raw = path.read_bytes()
         self.send_response(200)
         self.send_header("Content-Type", ctype)
@@ -298,11 +465,13 @@ class Handler(BaseHTTPRequestHandler):
 
 def main() -> None:
     STATIC_DIR.mkdir(parents=True, exist_ok=True)
-    # ensure store exists
     load_store()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
+    auth_note = "密码已启用" if auth.password_configured() else "密码未设置（开放模式）"
+    sync_note = "GitHub 同步已配置" if sync_status()["configured"] else "GitHub 同步未配置"
     print(f"ForgeBoard running at http://{HOST}:{PORT}")
-    print("API: GET /api/state  POST /api/parse  PATCH /api/days/YYYY-MM-DD")
+    print(f"  auth: {auth_note}")
+    print(f"  sync: {sync_note}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

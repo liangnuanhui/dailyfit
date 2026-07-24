@@ -17,16 +17,54 @@
     }
     .toast.show { display: block; animation: fade .2s ease; }
     .loading { opacity: .55; pointer-events: none; }
-    .parse-list label { cursor: pointer; }
     .field { margin-bottom: 10px; }
+    .field label { display: block; font-size: 12px; color: var(--faint); margin-bottom: 6px; letter-spacing: .06em; text-transform: uppercase; }
     .field input, .field textarea {
       width: 100%; border-radius: 10px; border: 1px solid rgba(232,236,210,.18);
       background: #0e0f0c; color: #e8ecd2; padding: 10px 12px; font: 13px "IBM Plex Sans", sans-serif;
     }
     code { font-size: 12px; }
+    .day-cell.drag-over { border-color: var(--acid) !important; box-shadow: inset 0 0 0 1px rgba(214,243,74,.5); }
+    .day-cell[draggable="true"] { cursor: grab; }
+    .day-cell.dragging { opacity: .45; }
+    .login-gate {
+      position: fixed; inset: 0; z-index: 200;
+      display: none; place-items: center;
+      background: radial-gradient(800px 400px at 50% 20%, rgba(214,243,74,.08), transparent), #0e0f0c;
+    }
+    .login-gate.show { display: grid; }
+    .login-card {
+      width: min(400px, 92vw);
+      padding: 28px;
+      border-radius: 16px;
+      background: var(--bg-card);
+      border: 1px solid var(--line);
+      box-shadow: var(--shadow);
+    }
+    .login-card h1 {
+      margin: 0 0 8px;
+      font-family: var(--font-display);
+      font-size: 36px;
+      letter-spacing: .03em;
+    }
+    .hint { font-size: 12px; color: var(--faint); line-height: 1.5; margin-top: 12px; }
   </style>
 </head>
 <body>
+  <div class="login-gate" id="login-gate">
+    <div class="login-card">
+      <h1>FORGEBOARD</h1>
+      <p style="color:var(--muted);font-size:14px;margin:0 0 18px">此实例已启用密码，登录后才能查看与修改训练计划。</p>
+      <div class="field">
+        <label>密码</label>
+        <input type="password" id="login-password" autocomplete="current-password" placeholder="FORGEBOARD_PASSWORD" />
+      </div>
+      <button class="btn primary" type="button" id="login-btn" style="width:100%;margin-top:8px">登录</button>
+      <p class="hint">在服务器环境变量中设置 <code>FORGEBOARD_PASSWORD</code>。未设置时为开放模式。</p>
+      <p id="login-error" style="color:#ffb090;font-size:13px;display:none;margin-top:10px"></p>
+    </div>
+  </div>
+
   <div class="app" id="app">
     <aside class="sidebar">
       <div class="brand">
@@ -42,17 +80,18 @@
         <button data-view="log" type="button"><span class="ico">☰</span> 记录</button>
         <button data-view="review" type="button"><span class="ico">◈</span> 回顾</button>
         <button data-view="library" type="button"><span class="ico">＋</span> 片库</button>
+        <button data-view="account" type="button"><span class="ico">◉</span> 账号 / 同步</button>
       </nav>
       <div class="sidebar-foot">
-        <strong>本地应用</strong><br />
+        <strong>本地 + 可选云同步</strong><br />
         数据：<code>data/store.json</code><br />
-        导出：<code>workout.md</code>
+        拖拽日历可换天 · 多月翻页
       </div>
     </aside>
 
     <main class="main">
       <div class="proto-banner">
-        <span><b>ForgeBoard P1</b> · 休息 / 改视频 / 加练 / 完成 · 双轨排期 · 次数+时长回顾</span>
+        <span><b>ForgeBoard</b> · 休息 / 改视频 / 加练 · 拖拽换天 · 时长补全 · 账号同步</span>
         <span id="banner-today">—</span>
       </div>
 
@@ -61,6 +100,7 @@
       <section class="view" id="view-log"></section>
       <section class="view" id="view-review"></section>
       <section class="view" id="view-library"></section>
+      <section class="view" id="view-account"></section>
     </main>
   </div>
 

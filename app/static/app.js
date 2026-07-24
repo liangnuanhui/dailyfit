@@ -1,10 +1,15 @@
 /* ForgeBoard frontend */
 (() => {
+  const VIEWS = ["today", "plan", "log", "review", "library", "account"];
   const state = {
     data: null,
     view: "today",
     drawerDate: null,
     parseResult: null,
+    calYear: null,
+    calMonth: null, // 0-based
+    dragDate: null,
+    auth: { authRequired: false, authenticated: true },
   };
 
   const $ = (sel, el = document) => el.querySelector(sel);
@@ -14,26 +19,59 @@
     const t = $("#toast");
     t.textContent = msg;
     t.classList.add("show");
-    setTimeout(() => t.classList.remove("show"), 2600);
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => t.classList.remove("show"), 2800);
   }
 
   async function api(path, opts = {}) {
     const res = await fetch(path, {
+      credentials: "same-origin",
       headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
       ...opts,
     });
     const data = await res.json().catch(() => ({}));
+    if (res.status === 401 && data.authRequired) {
+      state.auth = { authRequired: true, authenticated: false };
+      showLogin(true);
+      throw new Error(data.error || "未登录");
+    }
     if (!res.ok) throw new Error(data.error || res.statusText);
     return data;
+  }
+
+  function showLogin(show) {
+    $("#login-gate").classList.toggle("show", !!show);
+    $("#app").style.visibility = show ? "hidden" : "visible";
+  }
+
+  async function checkAuthAndLoad() {
+    try {
+      state.auth = await api("/api/auth/status");
+      if (state.auth.authRequired && !state.auth.authenticated) {
+        showLogin(true);
+        return;
+      }
+      showLogin(false);
+      await refresh();
+    } catch (e) {
+      toast("无法连接服务: " + e.message);
+    }
   }
 
   async function refresh() {
     $("#app").classList.add("loading");
     try {
       state.data = await api("/api/state");
+      state.auth = state.data.auth || state.auth;
+      if (state.calYear == null) {
+        const t = state.data.today || new Date().toISOString().slice(0, 10);
+        const d = new Date(t + "T00:00:00");
+        state.calYear = d.getFullYear();
+        state.calMonth = d.getMonth();
+      }
       render();
     } catch (e) {
-      toast("加载失败: " + e.message);
+      if (!String(e.message).includes("未登录")) toast("加载失败: " + e.message);
     } finally {
       $("#app").classList.remove("loading");
     }
@@ -42,9 +80,7 @@
   function showView(name) {
     state.view = name;
     $$("#nav button").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
-    ["today", "plan", "log", "review", "library"].forEach((v) => {
-      $(`#view-${v}`).classList.toggle("active", v === name);
-    });
+    VIEWS.forEach((v) => $(`#view-${v}`).classList.toggle("active", v === name));
     renderView();
   }
 
@@ -93,7 +129,7 @@
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
         <div>
           <h2>${escapeHtml(row.dateLabel || dateStr)}</h2>
-          <div class="sub">${escapeHtml(dateStr)} · 当天操作</div>
+          <div class="sub">${escapeHtml(dateStr)} · 当天操作 · 可拖拽日历换天</div>
         </div>
         <button class="btn ghost" type="button" data-close>关闭</button>
       </div>
@@ -139,11 +175,6 @@
             row.completed ? "取消完成" : "标记完成"
           }</button>
         </div>
-        <p class="note" style="margin-top:10px">
-          <b style="color:var(--text)">休息</b>：不消耗队列，后面课默认顺延。<br/>
-          <b style="color:var(--text)">改视频</b>：粘贴 YouTube 链接替换主课。<br/>
-          <b style="color:var(--text)">加练</b>：额外记录，不推进 A/B。
-        </p>
       </section>
       <section>
         <h3>加练列表</h3>
@@ -153,7 +184,7 @@
                 .map(
                   (ex, i) => `
             <div class="extra-row">
-              <span>${escapeHtml(ex.title || ex.url || "加练")}</span>
+              <span>${escapeHtml(ex.title || ex.url || "加练")} · ${fmtMin(ex.durationSec)}</span>
               <button class="btn ghost" type="button" data-del-extra="${i}" style="padding:6px 10px">删</button>
             </div>`
                 )
@@ -215,9 +246,7 @@
         toast(row.completed ? "已取消完成" : "已标记完成");
         return;
       }
-      if (act === "override" || act === "extra") {
-        showLinkForm(act, dateStr);
-      }
+      if (act === "override" || act === "extra") showLinkForm(act, dateStr);
     } catch (e) {
       toast(e.message);
     }
@@ -239,15 +268,12 @@
         toast("解析中…");
         const parsed = await api("/api/parse", {
           method: "POST",
-          body: JSON.stringify({ url }),
+          body: JSON.stringify({ url, enrichDurations: true }),
         });
         const v = parsed.videos?.[0];
         if (!v) throw new Error("未解析到视频");
         if (mode === "override") {
-          await patchDay(dateStr, {
-            overrideVideo: v,
-            mainOverrideVideoId: v.id,
-          });
+          await patchDay(dateStr, { overrideVideo: v, mainOverrideVideoId: v.id });
           toast("主课已替换");
         } else {
           await patchDay(dateStr, {
@@ -263,16 +289,11 @@
           toast("已添加加练");
         }
       } catch (e) {
-        // fallback manual
         const title = $("#link-title").value.trim() || url;
         if (mode === "extra") {
-          await patchDay(dateStr, {
-            addExtra: { title, url, durationSec: null },
-          });
-          toast("已用标题添加加练（未解析时长）");
-        } else {
-          toast("解析失败: " + e.message);
-        }
+          await patchDay(dateStr, { addExtra: { title, url, durationSec: null } });
+          toast("已用标题添加加练");
+        } else toast("解析失败: " + e.message);
       }
     };
   }
@@ -285,6 +306,21 @@
     toast("已删除加练");
   }
 
+  async function swapDates(a, b) {
+    if (!a || !b || a === b) return;
+    try {
+      toast(`交换 ${a.slice(5)} ↔ ${b.slice(5)} …`);
+      state.data = await api("/api/days/swap", {
+        method: "POST",
+        body: JSON.stringify({ dateA: a, dateB: b }),
+      });
+      toast("已交换两天内容");
+      render();
+    } catch (e) {
+      toast("交换失败: " + e.message);
+    }
+  }
+
   function render() {
     if (!state.data) return;
     $("#banner-today").textContent = `今天 ${state.data.today}`;
@@ -292,13 +328,13 @@
   }
 
   function renderView() {
-    if (!state.data) return;
-    const v = state.view;
-    if (v === "today") renderToday();
-    if (v === "plan") renderPlan();
-    if (v === "log") renderLog();
-    if (v === "review") renderReview();
-    if (v === "library") renderLibrary();
+    if (!state.data && state.view !== "account") return;
+    if (state.view === "today") renderToday();
+    if (state.view === "plan") renderPlan();
+    if (state.view === "log") renderLog();
+    if (state.view === "review") renderReview();
+    if (state.view === "library") renderLibrary();
+    if (state.view === "account") renderAccount();
   }
 
   function renderToday() {
@@ -313,7 +349,7 @@
     const progHtml = Object.values(progress || {})
       .map((p) => {
         const pct = Math.min(100, p.percent || 0);
-        const barClass = p.id === "A" ? "ember" : p.id === "B" ? "" : "sky";
+        const barClass = p.id === "A" ? "ember" : "";
         return `
         <div class="track">
           <div class="track-top">
@@ -353,7 +389,7 @@
       <div class="topbar">
         <div>
           <h1>今日训练</h1>
-          <p>主课来自 Track 规则；可休息、改视频、加练。</p>
+          <p>主课来自 Track；可休息、改视频、加练。计划页支持拖拽换天。</p>
         </div>
         <div class="top-actions">
           <button class="btn ghost" type="button" data-open="${dateStr}">当天详情</button>
@@ -371,12 +407,10 @@
           <div class="stat">
             <div class="label">计划总节数</div>
             <div class="value">${schedule().filter((r) => r.kind === "workout").length}</div>
-            <div class="sub">含尚未完成</div>
           </div>
           <div class="stat">
             <div class="label">已完成主课</div>
             <div class="value">${schedule().filter((r) => r.completed && r.kind === "workout").length}</div>
-            <div class="sub">休息 ${schedule().filter((r) => r.kind === "rest").length} 天</div>
           </div>
           <div class="stat">
             <div class="label">加练次数</div>
@@ -384,7 +418,6 @@
               (n, r) => n + (r.extras?.length || 0),
               0
             )}</div>
-            <div class="sub">不计入 A/B 进度</div>
           </div>
         </div>
         <div class="grid-2">
@@ -461,22 +494,21 @@
 
   function bindOpen(root) {
     $$("[data-open]", root).forEach((el) => {
-      el.addEventListener("click", () => openDrawer(el.dataset.open));
+      el.addEventListener("click", (e) => {
+        if (el.dataset.dragging === "1") return;
+        openDrawer(el.dataset.open);
+      });
     });
   }
 
   function renderPlan() {
-    const rows = schedule();
-    // group by month roughly: show all as list + mini calendar for start month
     const byDate = dayMap();
-    const start = state.data.store.settings.startDate;
-    const startD = new Date(start + "T00:00:00");
-    const year = startD.getFullYear();
-    const month = startD.getMonth(); // 0-based
+    const year = state.calYear;
+    const month = state.calMonth;
+    const startPlan = state.data.store.settings.startDate;
 
-    // build 6 weeks grid from Monday before 1st
     const first = new Date(year, month, 1);
-    const pad = (first.getDay() + 6) % 7; // mon=0
+    const pad = (first.getDay() + 6) % 7;
     const cells = [];
     for (let i = 0; i < pad; i++) cells.push(null);
     const daysInMonth = new Date(year, month + 1, 0).getDate();
@@ -486,7 +518,6 @@
     }
     while (cells.length % 7) cells.push(null);
 
-    // also second month partial from schedule
     const calHtml = cells
       .map((ds) => {
         if (!ds) return `<div class="day-cell muted"><div class="day-num"></div></div>`;
@@ -498,6 +529,7 @@
         if (r?.kind === "rest") cls += " rest";
         if (r?.completed) cls += " done";
         if (!r) cls += " muted";
+        const draggable = !!r;
         const tag =
           r?.kind === "rest"
             ? escapeHtml(r.restReason || "休息")
@@ -514,9 +546,8 @@
                   (r.extras || []).length ? '<i class="dot extra"></i>' : ""
                 }</div>`
               : "";
-        return `<button class="${cls}" type="button" data-open="${ds}" ${
-          !r && ds < start ? "disabled" : ""
-        }>
+        return `<button class="${cls}" type="button" data-open="${ds}" data-date="${ds}"
+          ${draggable ? 'draggable="true"' : ""} ${!r && ds < startPlan ? "disabled" : ""}>
           <div class="day-num">${dayNum}</div>
           <div class="day-tag">${tag}</div>
           ${dots}
@@ -524,8 +555,8 @@
       })
       .join("");
 
-    const list = rows
-      .slice(0, 40)
+    const list = schedule()
+      .slice(0, 50)
       .map(
         (r) => `
       <div class="tl-item">
@@ -540,7 +571,8 @@
           <p>${
             r.kind === "rest"
               ? "顺延"
-              : escapeHtml(r.main?.title || "").slice(0, 80)
+              : escapeHtml(r.main?.title || "").slice(0, 80) +
+                (r.main?.durationSec != null ? ` · ${fmtMin(r.main.durationSec)}` : "")
           }${(r.extras || []).length ? ` · +加练×${r.extras.length}` : ""}</p>
         </div>
       </div>`
@@ -551,7 +583,7 @@
       <div class="topbar">
         <div>
           <h1>训练计划</h1>
-          <p>点日期：休息 / 改视频 / 加练 / 完成。休息默认顺延。</p>
+          <p>左右翻月；按住有安排的日期拖到另一天可交换内容。</p>
         </div>
         <div class="top-actions">
           <button class="btn primary" type="button" id="export-md">导出 Markdown</button>
@@ -560,20 +592,48 @@
       <div class="card" style="margin-bottom:16px">
         <div class="cal-toolbar">
           <div class="month">${year} · ${month + 1} 月</div>
+          <div class="top-actions">
+            <button class="btn ghost" type="button" id="cal-prev">‹ 上月</button>
+            <button class="btn ghost" type="button" id="cal-today">本月</button>
+            <button class="btn ghost" type="button" id="cal-next">下月 ›</button>
+          </div>
         </div>
-        <div class="cal-grid">
+        <div class="cal-grid" id="cal-grid">
           <div class="cal-dow">一</div><div class="cal-dow">二</div><div class="cal-dow">三</div>
           <div class="cal-dow">四</div><div class="cal-dow">五</div><div class="cal-dow">六</div><div class="cal-dow">日</div>
           ${calHtml}
         </div>
-        <p style="margin:14px 0 0;font-size:12px;color:var(--faint)">酸绿=主课 · 蓝点=加练 · 虚线=休息</p>
+        <p style="margin:14px 0 0;font-size:12px;color:var(--faint)">拖拽交换 · 酸绿主课 · 蓝点加练 · 虚线休息</p>
       </div>
       <div class="card">
-        <h2>排期列表（前 40 天）</h2>
+        <h2>排期列表</h2>
         <div class="timeline">${list}</div>
       </div>`;
 
     bindOpen($("#view-plan"));
+    $("#cal-prev").onclick = () => {
+      state.calMonth -= 1;
+      if (state.calMonth < 0) {
+        state.calMonth = 11;
+        state.calYear -= 1;
+      }
+      renderPlan();
+    };
+    $("#cal-next").onclick = () => {
+      state.calMonth += 1;
+      if (state.calMonth > 11) {
+        state.calMonth = 0;
+        state.calYear += 1;
+      }
+      renderPlan();
+    };
+    $("#cal-today").onclick = () => {
+      const t = state.data.today;
+      const d = new Date(t + "T00:00:00");
+      state.calYear = d.getFullYear();
+      state.calMonth = d.getMonth();
+      renderPlan();
+    };
     $("#export-md").onclick = async () => {
       try {
         const res = await api("/api/export/md", { method: "POST", body: "{}" });
@@ -582,6 +642,39 @@
         toast(e.message);
       }
     };
+
+    // drag & drop
+    $$("#cal-grid [draggable=true]").forEach((el) => {
+      el.addEventListener("dragstart", (e) => {
+        state.dragDate = el.dataset.date;
+        el.classList.add("dragging");
+        el.dataset.dragging = "1";
+        e.dataTransfer.setData("text/plain", state.dragDate);
+        e.dataTransfer.effectAllowed = "move";
+      });
+      el.addEventListener("dragend", () => {
+        el.classList.remove("dragging");
+        setTimeout(() => {
+          el.dataset.dragging = "0";
+        }, 50);
+        $$("#cal-grid .drag-over").forEach((x) => x.classList.remove("drag-over"));
+        state.dragDate = null;
+      });
+    });
+    $$("#cal-grid [data-date]").forEach((el) => {
+      el.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        el.classList.add("drag-over");
+      });
+      el.addEventListener("dragleave", () => el.classList.remove("drag-over"));
+      el.addEventListener("drop", (e) => {
+        e.preventDefault();
+        el.classList.remove("drag-over");
+        const from = e.dataTransfer.getData("text/plain") || state.dragDate;
+        const to = el.dataset.date;
+        if (from && to && from !== to) swapDates(from, to);
+      });
+    });
   }
 
   function renderLog() {
@@ -624,10 +717,7 @@
 
     $("#view-log").innerHTML = `
       <div class="topbar">
-        <div>
-          <h1>训练记录</h1>
-          <p>完成 / 休息 / 加练流水，点击可补操作。</p>
-        </div>
+        <div><h1>训练记录</h1><p>完成 / 休息 / 加练流水。</p></div>
         <div class="top-actions">
           <button class="btn" type="button" id="export-md-2">导出 Markdown</button>
         </div>
@@ -647,17 +737,17 @@
     const totalS = weeks.reduce((a, w) => a + (w.sessions || 0), 0);
     const totalD = weeks.reduce((a, w) => a + (w.durationSec || 0), 0);
 
-    // keyword heat from completed
     const heat = {};
     for (const r of schedule()) {
       if (!r.completed || !r.main) continue;
       for (const k of r.main.keywords || []) heat[k] = (heat[k] || 0) + 1;
     }
-    const tags = Object.entries(heat)
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 12)
-      .map(([k, n]) => `<span>${escapeHtml(k)}<em>${n}</em></span>`)
-      .join("") || `<span style="color:var(--faint)">完成训练后显示</span>`;
+    const tags =
+      Object.entries(heat)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 12)
+        .map(([k, n]) => `<span>${escapeHtml(k)}<em>${n}</em></span>`)
+        .join("") || `<span style="color:var(--faint)">完成训练后显示</span>`;
 
     const cols = weeks
       .map((w) => {
@@ -674,11 +764,18 @@
       })
       .join("");
 
+    // library duration coverage
+    const vids = Object.values(state.data.store.library?.videos || {});
+    const withDur = vids.filter((v) => v.durationSec != null).length;
+
     $("#view-review").innerHTML = `
       <div class="topbar">
         <div>
           <h1>训练回顾</h1>
-          <p>完成次数 + 视频总时长（duration / 标题分钟兜底）。</p>
+          <p>次数 + 时长（视频 duration；导入时批量补全）。片库时长覆盖 ${withDur}/${vids.length}</p>
+        </div>
+        <div class="top-actions">
+          <button class="btn" type="button" id="enrich-all">补全片库时长</button>
         </div>
       </div>
       <div class="grid-2">
@@ -695,12 +792,10 @@
             <div class="stat" style="flex:1">
               <div class="label">12 周合计 · 次数</div>
               <div class="value" style="font-size:28px">${totalS}</div>
-              <div class="sub">含加练条数</div>
             </div>
             <div class="stat" style="flex:1">
               <div class="label">12 周合计 · 时长</div>
               <div class="value" style="font-size:28px;color:var(--sky)">${fmtMin(totalD)}</div>
-              <div class="sub">主课 + 加练 duration</div>
             </div>
           </div>
         </div>
@@ -728,15 +823,29 @@
               <div class="stat">
                 <div class="label">改课</div>
                 <div class="value" style="font-size:28px;color:var(--ember)">${
-                  Object.values(state.data.store.days || {}).filter(
-                    (d) => d.mainOverrideVideoId
-                  ).length
+                  Object.values(state.data.store.days || {}).filter((d) => d.mainOverrideVideoId)
+                    .length
                 }</div>
               </div>
             </div>
           </div>
         </div>
       </div>`;
+
+    $("#enrich-all").onclick = async () => {
+      try {
+        toast("正在用 yt-dlp 补全时长，请稍候…");
+        state.data = await api("/api/library/enrich-durations", {
+          method: "POST",
+          body: "{}",
+        });
+        const s = state.data.enrichStats || {};
+        toast(`时长补全完成：${s.withDuration || 0}/${s.requested || 0}`);
+        render();
+      } catch (e) {
+        toast(e.message);
+      }
+    };
   }
 
   function renderLibrary() {
@@ -755,19 +864,19 @@
       .join("");
 
     const parsed = state.parseResult;
-    let preview = `<p style="color:var(--faint);font-size:13px">解析后在此勾选并导入</p>`;
+    let preview = `<p style="color:var(--faint);font-size:13px">解析后在此勾选并导入（默认批量补全 duration）</p>`;
     if (parsed?.videos?.length) {
+      const withD = parsed.videos.filter((v) => v.durationSec != null).length;
       preview = `
         <div style="margin-bottom:10px">
           <span class="pill acid">${escapeHtml(parsed.type)}</span>
           <strong style="margin-left:8px">${escapeHtml(parsed.title || "")}</strong>
-          <span style="color:var(--muted);font-size:12px"> · ${parsed.videos.length} 条</span>
+          <span style="color:var(--muted);font-size:12px"> · ${parsed.videos.length} 条 · 时长 ${withD}/${parsed.videos.length}</span>
         </div>
         <div style="max-height:280px;overflow:auto;display:flex;flex-direction:column;gap:6px" id="parse-checks">
           ${parsed.videos
             .map((v, i) => {
-              const skip =
-                !v.dayLabel && /challenge|intro/i.test(v.title || "");
+              const skip = !v.dayLabel && /challenge|intro/i.test(v.title || "");
               return `<label style="display:flex;gap:10px;align-items:flex-start;padding:10px;border-radius:10px;background:var(--bg-elev);border:1px solid var(--line);font-size:13px">
                 <input type="checkbox" data-idx="${i}" ${skip ? "" : "checked"} />
                 <span>
@@ -792,16 +901,15 @@
       <div class="topbar">
         <div>
           <h1>片库 / 导入</h1>
-          <p>粘贴 Playlist 或单集 → 解析 → 勾选 → 接到 Track 或仅入库。</p>
+          <p>解析 Playlist/单集时默认用 yt-dlp <b>批量补全全部 duration</b>（较慢但完整）。</p>
         </div>
       </div>
       <div class="card" style="margin-bottom:16px">
         <h2 style="margin-bottom:12px">添加链接</h2>
         <div class="import-box">
           <input id="parse-url" type="url" placeholder="https://www.youtube.com/playlist?list=… 或 watch?v=…" />
-          <button class="btn primary" type="button" id="parse-btn">解析</button>
+          <button class="btn primary" type="button" id="parse-btn">解析 + 补全时长</button>
         </div>
-        <p class="note" style="margin-top:12px">依赖本机 <code>yt-dlp</code>。时长优先元数据，否则标题分钟数。</p>
       </div>
       <div class="grid-2">
         <div class="card">
@@ -818,12 +926,14 @@
       const url = $("#parse-url").value.trim();
       if (!url) return toast("请输入 URL");
       try {
-        toast("解析中，playlist 可能需要一点时间…");
+        toast("解析并补全时长中（playlist 可能需数分钟）…");
         state.parseResult = await api("/api/parse", {
           method: "POST",
-          body: JSON.stringify({ url }),
+          body: JSON.stringify({ url, enrichDurations: true }),
         });
-        toast(`解析到 ${state.parseResult.videos?.length || 0} 条`);
+        const n = state.parseResult.videos?.length || 0;
+        const d = (state.parseResult.videos || []).filter((v) => v.durationSec != null).length;
+        toast(`解析到 ${n} 条，时长 ${d}/${n}`);
         renderLibrary();
       } catch (e) {
         toast("解析失败: " + e.message);
@@ -837,11 +947,13 @@
         const videos = idxs.map((i) => state.parseResult.videos[i]).filter(Boolean);
         if (!videos.length) return toast("请至少勾选一条");
         try {
+          toast("导入中（将再次确保时长）…");
           state.data = await api("/api/library/import", {
             method: "POST",
             body: JSON.stringify({
               action: btn.dataset.import,
               trackId: btn.dataset.track,
+              enrichDurations: true,
               videos,
               playlist:
                 state.parseResult.type === "playlist"
@@ -853,12 +965,150 @@
                   : null,
             }),
           });
-          toast(`已导入 ${videos.length} 条`);
+          const st = state.data.importStats || {};
+          toast(`已导入 ${st.count || videos.length} 条，时长 ${st.withDuration || "?"}`);
           render();
         } catch (e) {
           toast(e.message);
         }
       };
+    });
+  }
+
+  function renderAccount() {
+    const authInfo = state.data?.auth || state.auth;
+    const sync = state.data?.sync || { configured: false };
+
+    $("#view-account").innerHTML = `
+      <div class="topbar">
+        <div>
+          <h1>账号 / 同步</h1>
+          <p>单用户密码保护 + 可选 GitHub 私有仓库同步 store.json。</p>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <h2>账号</h2>
+          <p style="color:var(--muted);font-size:13px;line-height:1.5">
+            状态：${
+              authInfo.authRequired
+                ? authInfo.authenticated
+                  ? '<span class="pill ok">已登录</span>'
+                  : '<span class="pill ember">未登录</span>'
+                : '<span class="pill acid">开放模式（未设置密码）</span>'
+            }
+          </p>
+          <p class="hint">设置环境变量 <code>FORGEBOARD_PASSWORD</code> 后重启服务即可启用登录墙。</p>
+          <div class="top-actions" style="margin-top:14px">
+            ${
+              authInfo.authRequired && authInfo.authenticated
+                ? `<button class="btn danger" type="button" id="logout-btn">退出登录</button>`
+                : ""
+            }
+          </div>
+        </div>
+        <div class="card">
+          <h2>云同步（GitHub）</h2>
+          <p style="color:var(--muted);font-size:13px;line-height:1.5">
+            ${
+              sync.configured
+                ? `已配置 · <code>${escapeHtml(sync.repo || "")}</code><br/>路径 <code>${escapeHtml(
+                    sync.path || ""
+                  )}</code> · 分支 <code>${escapeHtml(sync.branch || "main")}</code>`
+                : "未配置。需环境变量 <code>GITHUB_TOKEN</code> + <code>GITHUB_REPO</code>（如 liangnuanhui/dailyfit）。可选 <code>GITHUB_STORE_PATH</code>、<code>GITHUB_BRANCH</code>。"
+            }
+          </p>
+          <div class="top-actions" style="margin-top:14px">
+            <button class="btn primary" type="button" id="sync-push" ${
+              sync.configured ? "" : "disabled"
+            }>推送到 GitHub</button>
+            <button class="btn" type="button" id="sync-pull" ${
+              sync.configured ? "" : "disabled"
+            }>从 GitHub 拉取</button>
+          </div>
+          <p class="hint">拉取会覆盖本地 store，请先推送或导出备份。</p>
+        </div>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <h2>本地备份</h2>
+        <p style="color:var(--muted);font-size:13px">下载 / 上传完整 <code>store.json</code>（换设备或灾备）。</p>
+        <div class="top-actions" style="margin-top:12px">
+          <button class="btn" type="button" id="dl-store">下载 store.json</button>
+          <label class="btn primary" style="cursor:pointer">
+            上传恢复
+            <input type="file" id="up-store" accept="application/json,.json" hidden />
+          </label>
+        </div>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <h2>环境变量速查</h2>
+        <pre style="font-size:12px;color:var(--muted);overflow:auto;line-height:1.6;margin:0">FORGEBOARD_PASSWORD=your-secret
+FORGEBOARD_HOST=0.0.0.0
+FORGEBOARD_PORT=8765
+GITHUB_TOKEN=ghp_xxx
+GITHUB_REPO=liangnuanhui/dailyfit
+GITHUB_STORE_PATH=data/store.json
+GITHUB_BRANCH=main</pre>
+      </div>`;
+
+    $("#logout-btn")?.addEventListener("click", async () => {
+      await api("/api/auth/logout", { method: "POST", body: "{}" });
+      state.data = null;
+      showLogin(true);
+      toast("已退出");
+    });
+    $("#sync-push")?.addEventListener("click", async () => {
+      try {
+        toast("推送中…");
+        const r = await api("/api/sync/push", { method: "POST", body: "{}" });
+        toast("已推送 " + (r.commit || "").slice(0, 7));
+      } catch (e) {
+        toast(e.message);
+      }
+    });
+    $("#sync-pull")?.addEventListener("click", async () => {
+      if (!confirm("拉取将覆盖本地 data/store.json，确定？")) return;
+      try {
+        toast("拉取中…");
+        state.data = await api("/api/sync/pull", { method: "POST", body: "{}" });
+        toast("已从 GitHub 恢复");
+        render();
+      } catch (e) {
+        toast(e.message);
+      }
+    });
+    $("#dl-store")?.addEventListener("click", async () => {
+      try {
+        const r = await api("/api/store/export");
+        const blob = new Blob([JSON.stringify(r.store, null, 2)], {
+          type: "application/json",
+        });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `forgeboard-store-${state.data?.today || "backup"}.json`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+        toast("已下载");
+      } catch (e) {
+        toast(e.message);
+      }
+    });
+    $("#up-store")?.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const store = JSON.parse(text);
+        if (!confirm("用上传的 JSON 覆盖本地数据？")) return;
+        state.data = await api("/api/store/import", {
+          method: "POST",
+          body: JSON.stringify({ store }),
+        });
+        toast("已恢复");
+        render();
+      } catch (err) {
+        toast("恢复失败: " + err.message);
+      }
     });
   }
 
@@ -868,6 +1118,26 @@
     if (btn) showView(btn.dataset.view);
   });
   $("#overlay").addEventListener("click", closeDrawer);
+  $("#login-btn").addEventListener("click", async () => {
+    const password = $("#login-password").value;
+    try {
+      const r = await api("/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ password }),
+      });
+      state.auth = r;
+      $("#login-error").style.display = "none";
+      showLogin(false);
+      await refresh();
+      toast("登录成功");
+    } catch (e) {
+      $("#login-error").style.display = "block";
+      $("#login-error").textContent = e.message || "登录失败";
+    }
+  });
+  $("#login-password").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") $("#login-btn").click();
+  });
 
-  refresh();
+  checkAuthAndLoad();
 })();

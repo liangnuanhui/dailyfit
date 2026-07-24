@@ -26,16 +26,31 @@ python3 -m app.server
 # 浏览器打开 http://127.0.0.1:8765
 ```
 
-## 功能（P1）
+## 功能
 
 | 能力 | 说明 |
 | --- | --- |
 | 双轨排期 | Track B（Level Up→HIIT Hard）与 Track A（FORGE）隔天交替 |
 | 当天休息 | 不消耗队列，后续顺延 |
 | 改主课 / 加练 | 粘贴 YouTube 单集链接 |
-| 片库导入 | Playlist / 单集解析，勾选后接到 Track 或仅入库 |
-| 回顾 | 近 12 周 **次数 + 总时长**（视频 duration，标题分钟兜底） |
+| 片库导入 | Playlist / 单集解析；**默认批量 yt-dlp 补全全部 duration** |
+| 计划日历 | **多月翻页**；**拖拽两天交换**内容 |
+| 回顾 | 近 12 周 **次数 + 总时长**；可一键补全片库时长 |
+| 账号 | 可选 `FORGEBOARD_PASSWORD` 登录墙 |
+| 云同步 | 可选 GitHub Contents API 推送/拉取 `store.json`；本地 JSON 备份上传 |
 | 导出 | 写入项目根目录 `workout.md` |
+
+## 可选环境变量
+
+```bash
+export FORGEBOARD_PASSWORD='your-secret'   # 启用登录
+export FORGEBOARD_HOST=0.0.0.0
+export FORGEBOARD_PORT=8765
+export GITHUB_TOKEN=ghp_xxx                # 云同步
+export GITHUB_REPO=liangnuanhui/dailyfit
+export GITHUB_STORE_PATH=data/store.json
+export GITHUB_BRANCH=main
+```
 
 ## 测试
 

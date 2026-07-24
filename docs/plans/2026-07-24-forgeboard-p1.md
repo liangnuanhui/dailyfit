@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3 + stdlib `http.server`, `yt-dlp` CLI (already installed), vanilla HTML/CSS/JS. Data: `data/store.json`. Export: `workout.md`.
 
-**Not in P1:** Auth, cloud sync, multi-user, drag-and-drop calendar, mobile native app, AI planning.
+**Originally not in P1 (added in follow-up):** multi-month calendar + drag-swap, full duration enrich, optional password + GitHub sync. Still not building: multi-user SaaS, mobile native, AI planning.
 
 ---
 

@@ -119,9 +119,7 @@ def parse_playlist(url: str, playlist_id: str | None = None) -> dict[str, Any]:
         nv = _normalize_video(e, playlist_id=playlist_id, source_name=title)
         if not nv.get("id"):
             continue
-        # duration often missing in flat mode — optional second pass later
-        if nv.get("durationSec") is None and nv.get("title"):
-            nv["durationSec"] = duration_from_title(nv["title"])
+        # leave duration empty in flat mode — enrich_durations fills via yt-dlp
         videos.append(nv)
 
     return {
@@ -146,24 +144,100 @@ def parse_video(url: str) -> dict[str, Any]:
     }
 
 
-def enrich_durations(videos: list[dict[str, Any]], limit: int = 40) -> list[dict[str, Any]]:
-    """Fetch duration for items missing it (best-effort, capped)."""
-    result = []
-    for i, v in enumerate(videos):
-        if v.get("durationSec") is not None or i >= limit:
-            result.append(v)
-            continue
+def enrich_durations(
+    videos: list[dict[str, Any]],
+    limit: int | None = None,
+    batch_size: int = 12,
+) -> list[dict[str, Any]]:
+    """
+    Fetch duration for items missing it via yt-dlp.
+    limit=None means all videos; batches multiple URLs per yt-dlp call.
+    """
+    # work on shallow copies preserving order
+    out = [dict(v) for v in videos]
+    need_idx = [
+        i
+        for i, v in enumerate(out)
+        if v.get("durationSec") is None and v.get("id")
+    ]
+    if limit is not None:
+        need_idx = need_idx[:limit]
+
+    def url_for(v: dict[str, Any]) -> str:
+        return v.get("url") or f"https://www.youtube.com/watch?v={v['id']}"
+
+    # batch fetch
+    for start in range(0, len(need_idx), batch_size):
+        chunk = need_idx[start : start + batch_size]
+        urls = [url_for(out[i]) for i in chunk]
         try:
-            out = _run_yt_dlp(
-                ["--print", "%(duration)s", "--no-playlist", v["url"] or f"https://www.youtube.com/watch?v={v['id']}"],
-                timeout=60,
+            printed = _run_yt_dlp(
+                ["--print", "%(id)s\t%(duration)s", "--no-playlist", *urls],
+                timeout=max(90, 30 * len(urls)),
             )
-            sec = out.strip().splitlines()[0].strip()
-            if sec.isdigit():
-                v = {**v, "durationSec": int(sec)}
+            by_id: dict[str, int] = {}
+            for line in printed.splitlines():
+                line = line.strip()
+                if not line or "\t" not in line:
+                    continue
+                vid, sec = line.split("\t", 1)
+                sec = sec.strip()
+                if sec.isdigit():
+                    by_id[vid.strip()] = int(sec)
+            for i in chunk:
+                vid = out[i].get("id")
+                if vid in by_id:
+                    out[i]["durationSec"] = by_id[vid]
         except ParseError:
-            pass
+            # fall back one-by-one for this chunk
+            for i in chunk:
+                try:
+                    printed = _run_yt_dlp(
+                        [
+                            "--print",
+                            "%(duration)s",
+                            "--no-playlist",
+                            url_for(out[i]),
+                        ],
+                        timeout=60,
+                    )
+                    sec = printed.strip().splitlines()[0].strip()
+                    if sec.isdigit():
+                        out[i]["durationSec"] = int(sec)
+                except ParseError:
+                    pass
+
+        for i in chunk:
+            if out[i].get("durationSec") is None:
+                out[i]["durationSec"] = duration_from_title(out[i].get("title") or "")
+
+    # title fallback for any still missing (e.g. no id)
+    for v in out:
         if v.get("durationSec") is None:
-            v = {**v, "durationSec": duration_from_title(v.get("title") or "")}
-        result.append(v)
-    return result
+            v["durationSec"] = duration_from_title(v.get("title") or "")
+    return out
+
+
+def enrich_library_videos(
+    library_videos: dict[str, dict[str, Any]],
+    video_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    """Enrich store library videos in place; returns stats."""
+    ids = video_ids or list(library_videos.keys())
+    batch = []
+    for vid in ids:
+        v = library_videos.get(vid)
+        if not v:
+            continue
+        batch.append(v)
+    enriched = enrich_durations(batch, limit=None)
+    filled = 0
+    for v in enriched:
+        vid = v.get("id")
+        if not vid:
+            continue
+        prev = library_videos.get(vid, {})
+        library_videos[vid] = {**prev, **v, "id": vid}
+        if v.get("durationSec") is not None:
+            filled += 1
+    return {"requested": len(batch), "withDuration": filled}
