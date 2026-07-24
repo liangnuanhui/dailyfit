@@ -32,10 +32,14 @@ def extract_keywords(title: str, limit: int = 5) -> list[str]:
 
     if "hiit" in t:
         add("hiit")
+    if "hyrox" in t:
+        add("hyrox")
     if "tabata" in t:
         add("tabata")
     if "dropset" in t:
         add("dropset")
+    if "cardio" in t:
+        add("有氧")
     if "unilateral" in t:
         add("单侧")
     if "no repeat" in t:

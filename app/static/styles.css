@@ -459,11 +459,19 @@
       letter-spacing: 0.02em;
     }
     .day-tag {
-      font-size: 11px;
-      line-height: 1.3;
+      font-size: 10px;
+      line-height: 1.25;
       color: var(--muted);
+      word-break: break-word;
     }
-    .day-tag b { color: var(--text); font-weight: 600; }
+    .day-tag b {
+      color: var(--text);
+      font-weight: 600;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
     .dot-row { display: flex; gap: 4px; margin-top: auto; }
     .dot {
       width: 6px; height: 6px; border-radius: 50%;

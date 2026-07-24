@@ -32,6 +32,49 @@ def video_view(store: dict[str, Any], video_id: str | None) -> dict[str, Any] | 
     return v
 
 
+def short_source_name(source_name: str) -> str:
+    """Map long playlist titles to short series labels."""
+    s = (source_name or "").strip()
+    if not s:
+        return ""
+    u = s.upper()
+    if "FORGE" in u:
+        return "FORGE"
+    if "LEVEL UP" in u:
+        return "Level Up"
+    if "HIIT IT HARD" in u or "HIIT HARD" in u:
+        return "HIIT Hard"
+    return s if len(s) <= 32 else s[:29] + "…"
+
+
+def main_display_label(row: dict[str, Any]) -> str:
+    """
+    Human label for a schedule row's main session.
+
+    Normal days: track name + DayN (from the video on that track).
+    Overridden days: video's own series/source (or title) — never keep the old
+    track branding, which is only the calendar slot that was consumed.
+    """
+    main = row.get("main") or {}
+    day = main.get("dayLabel")
+    day_s = f" Day{day}" if day is not None else ""
+    overridden = bool(row.get("overridden"))
+
+    if overridden:
+        src = short_source_name(main.get("sourceName") or "")
+        if src:
+            return f"{src}{day_s}"
+        title = (main.get("title") or "").strip()
+        return title[:72] if title else "自定义视频"
+
+    track = (row.get("trackName") or "").strip()
+    label = f"{track}{day_s}".strip()
+    if label:
+        return label
+    title = (main.get("title") or "").strip()
+    return title[:72] if title else "—"
+
+
 def day_record(store: dict[str, Any], d: date) -> dict[str, Any]:
     return store.get("days", {}).get(d.isoformat(), {})
 
@@ -44,7 +87,81 @@ def is_completed(rec: dict[str, Any]) -> bool:
     return bool(rec.get("completed"))
 
 
-def build_schedule(
+def is_freestyle_day(rec: dict[str, Any]) -> bool:
+    """
+    Custom main that does NOT pull a Track queue item.
+
+    Explicit consumeTrack=False → freestyle.
+    Explicit consumeTrack=True  → still a track slot (swap / skip-and-advance).
+    Missing consumeTrack + override → freestyle (safe default for pasted URLs).
+    """
+    override = rec.get("mainOverrideVideoId")
+    if not override:
+        return False
+    flag = rec.get("consumeTrack")
+    if flag is True:
+        return False
+    if flag is False:
+        return True
+    # unset: freestyle (do not burn the program just because the video was swapped)
+    return True
+
+
+def build_history_rows(store: dict[str, Any]) -> list[dict[str, Any]]:
+    """
+    Sessions completed before dual-track startDate (e.g. Level Up 1–7, FORGE 1–2).
+
+    Stored on each track as:
+      history: [{ "date": "YYYY-MM-DD", "videoId": "...", "completed": true }]
+    Not simulated via queue alternation — real past block training.
+    """
+    tracks = store.get("tracks", {})
+    rows: list[dict[str, Any]] = []
+    for tid, tr in tracks.items():
+        name = tr.get("name", tid)
+        for h in tr.get("history") or []:
+            date_str = h.get("date")
+            vid = h.get("videoId") or h.get("id")
+            if not date_str or not vid:
+                continue
+            try:
+                d = parse_date(date_str)
+            except ValueError:
+                continue
+            main = video_view(store, vid)
+            completed = h.get("completed", True)
+            row = {
+                "date": date_str,
+                "dateLabel": fmt_date_cn(d),
+                "kind": "workout",
+                "status": "completed" if completed else "planned",
+                "restReason": "",
+                "trackId": tid,
+                "trackName": name,
+                "scheduledVideoId": vid,
+                "overridden": False,
+                "consumesTrack": True,
+                "fromHistory": True,
+                "main": main,
+                "extras": list(h.get("extras") or []),
+                "completed": bool(completed),
+                "completedAt": h.get("completedAt") or (f"{date_str}T12:00:00" if completed else None),
+                "note": h.get("note") or "历史完成（计划开始前）",
+                "shiftSchedule": True,
+            }
+            # Prefer series+day label over long combined track name for history
+            src = short_source_name((main or {}).get("sourceName") or "")
+            day = (main or {}).get("dayLabel")
+            if src and day is not None:
+                row["displayLabel"] = f"{src} Day{day}"
+            else:
+                row["displayLabel"] = main_display_label(row)
+            rows.append(row)
+    rows.sort(key=lambda r: r["date"])
+    return rows
+
+
+def build_forward_schedule(
     store: dict[str, Any],
     *,
     horizon_days: int = 400,
@@ -52,7 +169,9 @@ def build_schedule(
 ) -> list[dict[str, Any]]:
     """
     Simulate calendar from startDate.
-    Rest days with shiftSchedule (default True) do not consume track queues.
+    Rest days do not consume track queues.
+    Freestyle days (override with consumeTrack=False) do not consume track queues
+    and do not count toward Track progress — only toward the training log.
     Work days pull next item from alternating tracks in settings.trackOrder.
     """
     settings = store.get("settings", {})
@@ -73,6 +192,30 @@ def build_schedule(
     def tracks_exhausted() -> bool:
         return all(cursors.get(tid, 0) >= len(queues.get(tid, [])) for tid in order)
 
+    def emit_custom(date_str: str, d: date, rec: dict[str, Any]) -> dict[str, Any]:
+        main = video_view(store, rec.get("mainOverrideVideoId"))
+        custom = {
+            "date": date_str,
+            "dateLabel": fmt_date_cn(d),
+            "kind": "custom",
+            "status": "completed" if is_completed(rec) else (rec.get("status") or "planned"),
+            "restReason": "",
+            "trackId": None,
+            "trackName": None,
+            "scheduledVideoId": None,
+            "overridden": True,
+            "consumesTrack": False,
+            "fromHistory": False,
+            "main": main,
+            "extras": list(rec.get("extras") or []),
+            "completed": is_completed(rec),
+            "completedAt": rec.get("completedAt"),
+            "note": rec.get("note") or "",
+            "shiftSchedule": True,
+        }
+        custom["displayLabel"] = main_display_label(custom)
+        return custom
+
     while d <= end_limit and safety < horizon_days + 50:
         safety += 1
         rec = day_record(store, d)
@@ -89,6 +232,7 @@ def build_schedule(
                     "trackId": None,
                     "trackName": None,
                     "main": None,
+                    "consumesTrack": False,
                     "extras": list(rec.get("extras") or []),
                     "completed": is_completed(rec),
                     "completedAt": rec.get("completedAt"),
@@ -99,34 +243,22 @@ def build_schedule(
             d += timedelta(days=1)
             continue
 
+        # Freestyle / custom main: log the session, leave Track queues untouched
+        if is_freestyle_day(rec):
+            out.append(emit_custom(date_str, d, rec))
+            d += timedelta(days=1)
+            continue
+
         # if all tracks done, stop unless there are future day records with overrides/extras
         if tracks_exhausted():
             if rec.get("mainOverrideVideoId") or rec.get("extras") or rec.get("note"):
-                main = video_view(store, rec.get("mainOverrideVideoId"))
-                out.append(
-                    {
-                        "date": date_str,
-                        "dateLabel": fmt_date_cn(d),
-                        "kind": "custom",
-                        "status": rec.get("status") or "planned",
-                        "restReason": "",
-                        "trackId": None,
-                        "trackName": None,
-                        "main": main,
-                        "extras": list(rec.get("extras") or []),
-                        "completed": is_completed(rec),
-                        "completedAt": rec.get("completedAt"),
-                        "note": rec.get("note") or "",
-                        "shiftSchedule": True,
-                    }
-                )
+                out.append(emit_custom(date_str, d, rec))
                 d += timedelta(days=1)
                 continue
             break
 
         # pick track with remaining items, alternating preferred order
         chosen = None
-        # try preferred slot from workout_i
         preferred = order[workout_i % len(order)]
         candidates = [preferred] + [t for t in order if t != preferred]
         for tid in candidates:
@@ -145,73 +277,105 @@ def build_schedule(
 
         override = rec.get("mainOverrideVideoId")
         main_id = override or vid
+        overridden = bool(override) and override != vid
         main = video_view(store, main_id)
         track_name = tracks.get(chosen, {}).get("name", chosen)
 
         status = "completed" if is_completed(rec) else (rec.get("status") or "planned")
-        out.append(
-            {
-                "date": date_str,
-                "dateLabel": fmt_date_cn(d),
-                "kind": "workout",
-                "status": status,
-                "restReason": "",
-                "trackId": chosen,
-                "trackName": track_name,
-                "scheduledVideoId": vid,
-                "main": main,
-                "extras": list(rec.get("extras") or []),
-                "completed": is_completed(rec),
-                "completedAt": rec.get("completedAt"),
-                "note": rec.get("note") or "",
-                "shiftSchedule": True,
-            }
-        )
+        row = {
+            "date": date_str,
+            "dateLabel": fmt_date_cn(d),
+            "kind": "workout",
+            "status": status,
+            "restReason": "",
+            "trackId": chosen,
+            "trackName": track_name,
+            "scheduledVideoId": vid,
+            "overridden": overridden,
+            "consumesTrack": True,
+            "fromHistory": False,
+            "main": main,
+            "extras": list(rec.get("extras") or []),
+            "completed": is_completed(rec),
+            "completedAt": rec.get("completedAt"),
+            "note": rec.get("note") or "",
+            "shiftSchedule": True,
+        }
+        row["displayLabel"] = main_display_label(row)
+        out.append(row)
         d += timedelta(days=1)
 
     return out
 
 
+def build_schedule(
+    store: dict[str, Any],
+    *,
+    horizon_days: int = 400,
+    until: date | None = None,
+) -> list[dict[str, Any]]:
+    """History (pre-startDate) + forward dual-track simulation."""
+    history = build_history_rows(store)
+    forward = build_forward_schedule(store, horizon_days=horizon_days, until=until)
+    # Drop history rows that collide with forward dates (forward wins)
+    forward_dates = {r["date"] for r in forward}
+    history = [r for r in history if r["date"] not in forward_dates]
+    return history + forward
+
+
 def track_progress(store: dict[str, Any], schedule: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    """Compute remaining items and next video per track based on completed workouts."""
+    """
+    Track progress = history completed + forward prescribed completions.
+    Freestyle / custom days never count. remaining = unfinished queue items only.
+    """
     schedule = schedule if schedule is not None else build_schedule(store)
     order = store.get("settings", {}).get("trackOrder", ["B", "A"])
     tracks = store.get("tracks", {})
-    # count how many workout slots consumed per track up to last completed / all past?
-    # Progress for "next" = first non-completed workout for that track in schedule
     result = {}
     for tid in tracks:
         q = tracks[tid].get("queue", [])
         name = tracks[tid].get("name", tid)
-        # count completed workouts assigned to this track
-        done = sum(
+        hist = tracks[tid].get("history") or []
+        history_done = sum(1 for h in hist if h.get("completed", True))
+        # forward: consumed a queue slot and completed (not history rows)
+        forward_done = sum(
             1
             for row in schedule
-            if row.get("trackId") == tid and row.get("completed")
+            if row.get("trackId") == tid
+            and row.get("completed")
+            and row.get("consumesTrack", True)
+            and not row.get("fromHistory")
         )
-        # also count planned past? only completed advances "done" for display remaining
-        # For preview remaining: use simulation cursor = number of workout rows for track that are completed OR before today?
-        # Simpler: remaining = len(q) - number of workout rows already placed for track that are completed
-        # Actually placed rows for track = min(len(q), count of non-rest consuming)
-        placed = sum(1 for row in schedule if row.get("trackId") == tid)
-        # next uncompleted
+        done = history_done + forward_done
+        placed = sum(
+            1
+            for row in schedule
+            if row.get("trackId") == tid and not row.get("fromHistory")
+        )
         next_row = next(
             (
                 row
                 for row in schedule
-                if row.get("trackId") == tid and not row.get("completed")
+                if row.get("trackId") == tid
+                and not row.get("completed")
+                and not row.get("fromHistory")
             ),
             None,
         )
+        total = history_done + len(q)
+        remaining = max(0, len(q) - forward_done)
         result[tid] = {
             "id": tid,
             "name": name,
             "queueLen": len(q),
+            "historyCount": history_done,
+            "forwardCompletedCount": forward_done,
             "completedCount": done,
             "placedCount": placed,
-            "remaining": max(0, len(q) - done),
+            "remaining": remaining,
+            "totalCount": total,
             "next": next_row,
-            "percent": round(100 * done / len(q), 1) if q else 0,
+            "percent": round(100 * done / total, 1) if total else 0,
         }
     # preserve order
     ordered = {tid: result[tid] for tid in order if tid in result}

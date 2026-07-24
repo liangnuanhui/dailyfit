@@ -315,6 +315,9 @@ class Handler(BaseHTTPRequestHandler):
             day["shiftSchedule"] = bool(data["shiftSchedule"])
         if "mainOverrideVideoId" in data:
             day["mainOverrideVideoId"] = data["mainOverrideVideoId"]
+        if "consumeTrack" in data:
+            ct = data["consumeTrack"]
+            day["consumeTrack"] = None if ct is None else bool(ct)
         if "note" in data:
             day["note"] = data["note"]
         if "extras" in data:
@@ -340,6 +343,13 @@ class Handler(BaseHTTPRequestHandler):
                     "id": vid,
                 }
                 day["mainOverrideVideoId"] = vid
+                # Default: freestyle — do not burn the Track program.
+                # Caller can pass consumeTrack=true to skip original + advance.
+                if "consumeTrack" in data:
+                    ct = data["consumeTrack"]
+                    day["consumeTrack"] = None if ct is None else bool(ct)
+                elif day.get("consumeTrack") is None:
+                    day["consumeTrack"] = False
 
         if data.get("addExtra"):
             extra = data["addExtra"]
@@ -459,19 +469,32 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(raw)))
+        # Dev: avoid sticky cached JS/CSS while iterating
+        if path.suffix in {".js", ".css", ".html"}:
+            self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(raw)
 
 
 def main() -> None:
+    # Allow: python -m app.server [--reload|--no-reload]
+    # Default: reload ON in testing (same as python -m app)
+    from app.reloader import reload_enabled, run_with_reloader
+
+    if reload_enabled():
+        run_with_reloader()
+        return
+
     STATIC_DIR.mkdir(parents=True, exist_ok=True)
     load_store()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     auth_note = "密码已启用" if auth.password_configured() else "密码未设置（开放模式）"
     sync_note = "GitHub 同步已配置" if sync_status()["configured"] else "GitHub 同步未配置"
+    reload_note = "热更新 OFF（本进程）"
     print(f"ForgeBoard running at http://{HOST}:{PORT}")
     print(f"  auth: {auth_note}")
     print(f"  sync: {sync_note}")
+    print(f"  reload: {reload_note}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

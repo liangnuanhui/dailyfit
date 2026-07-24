@@ -142,19 +142,44 @@ def main() -> None:
                 "name": "FORGE",
                 "queue": queue_a,
                 "cursor": 0,
+                # Plan start 7/24; FORGE Day1–2 done just before on 7/21–22
+                "history": [
+                    {
+                        "date": "2026-07-21",
+                        "videoId": forge_by_day[1]["id"],
+                        "completed": True,
+                    },
+                    {
+                        "date": "2026-07-22",
+                        "videoId": forge_by_day[2]["id"],
+                        "completed": True,
+                    },
+                ]
+                if 1 in forge_by_day and 2 in forge_by_day
+                else [],
             },
             "B": {
                 "id": "B",
                 "name": "Level Up → HIIT Hard",
                 "queue": queue_b,
                 "cursor": 0,
+                # Level Up Day1–7: consecutive days before FORGE block (7/14–20)
+                "history": [
+                    {
+                        "date": f"2026-07-{day + 13:02d}",
+                        "videoId": level_by_day[day]["id"],
+                        "completed": True,
+                    }
+                    for day in range(1, 8)
+                    if day in level_by_day
+                ],
             },
         },
         "days": {
             "2026-07-25": {
                 "date": "2026-07-25",
                 "status": "rest",
-                "restReason": "外出休息",
+                "restReason": "休息",
                 "shiftSchedule": True,
                 "mainOverrideVideoId": None,
                 "extras": [],
@@ -165,7 +190,7 @@ def main() -> None:
             "2026-07-26": {
                 "date": "2026-07-26",
                 "status": "rest",
-                "restReason": "外出休息",
+                "restReason": "休息",
                 "shiftSchedule": True,
                 "mainOverrideVideoId": None,
                 "extras": [],

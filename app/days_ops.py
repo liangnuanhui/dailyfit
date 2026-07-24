@@ -16,6 +16,7 @@ def _default_rec(date_str: str) -> dict[str, Any]:
         "restReason": "",
         "shiftSchedule": True,
         "mainOverrideVideoId": None,
+        "consumeTrack": None,
         "extras": [],
         "completed": False,
         "completedAt": None,
@@ -39,6 +40,7 @@ def snapshot_day(store: dict[str, Any], date_str: str) -> dict[str, Any]:
             "restReason": "",
             "videoId": None,
             "status": rec.get("status") or "planned",
+            "consumeTrack": rec.get("consumeTrack"),
         }
 
     if row.get("kind") == "rest":
@@ -51,11 +53,16 @@ def snapshot_day(store: dict[str, Any], date_str: str) -> dict[str, Any]:
             "restReason": row.get("restReason") or rec.get("restReason") or "休息",
             "videoId": None,
             "status": "rest",
+            "consumeTrack": False,
         }
 
     main = row.get("main") or {}
+    # Preserve freestyle vs track-slot when swapping
+    consumes = row.get("consumesTrack")
+    if consumes is None:
+        consumes = row.get("kind") != "custom"
     return {
-        "kind": "workout",
+        "kind": "workout" if consumes else "custom",
         "extras": list(row.get("extras") or []),
         "note": row.get("note") or "",
         "completed": bool(row.get("completed")),
@@ -63,6 +70,7 @@ def snapshot_day(store: dict[str, Any], date_str: str) -> dict[str, Any]:
         "restReason": "",
         "videoId": main.get("id") or row.get("scheduledVideoId"),
         "status": "completed" if row.get("completed") else "planned",
+        "consumeTrack": bool(consumes),
     }
 
 
@@ -77,6 +85,7 @@ def apply_snapshot(store: dict[str, Any], date_str: str, snap: dict[str, Any]) -
         day["status"] = "rest"
         day["restReason"] = snap.get("restReason") or "休息"
         day["mainOverrideVideoId"] = None
+        day["consumeTrack"] = False
         day["completed"] = False
         day["completedAt"] = None
         return
@@ -85,14 +94,20 @@ def apply_snapshot(store: dict[str, Any], date_str: str, snap: dict[str, Any]) -
         day["status"] = "planned"
         day["restReason"] = ""
         day["mainOverrideVideoId"] = None
+        day["consumeTrack"] = None
         day["completed"] = bool(snap.get("completed"))
         day["completedAt"] = snap.get("completedAt")
         return
 
-    # workout — pin video so swap survives reflow
+    # workout / custom — pin video so swap survives reflow
     day["status"] = "completed" if snap.get("completed") else "planned"
     day["restReason"] = ""
     day["mainOverrideVideoId"] = snap.get("videoId")
+    # Default True for normal track workouts; freestyle snaps pass consumeTrack=False
+    if "consumeTrack" in snap and snap["consumeTrack"] is not None:
+        day["consumeTrack"] = bool(snap["consumeTrack"])
+    else:
+        day["consumeTrack"] = kind != "custom"
     day["completed"] = bool(snap.get("completed"))
     day["completedAt"] = snap.get("completedAt") if snap.get("completed") else None
 

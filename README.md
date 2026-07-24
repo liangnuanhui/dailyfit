@@ -21,10 +21,23 @@ cd ~/dailyfit
 # 首次：从三个 playlist 生成计划（需网络）
 python3 scripts/seed_store.py
 
-# 启动
+# 启动（默认开启热更新：改 app/**/*.py 或 static 后自动重启）
+python3 -m app
+# 或
 python3 -m app.server
+
 # 浏览器打开 http://127.0.0.1:8765
 ```
+
+热更新说明：
+
+| 启动方式 | 行为 |
+| --- | --- |
+| `python3 -m app` / `python3 -m app.server` | **默认热更新 ON**（轮询 `app/` 下 `.py` 与 static） |
+| `FORGEBOARD_RELOAD=0 python3 -m app` | 关闭热更新 |
+| `python3 -m app --no-reload` | 关闭热更新 |
+
+改后端 `.py` 后终端会出现 `[reload] change detected` 并自动重启；前端 `static/` 保存后刷新浏览器即可（已 `Cache-Control: no-store`）。
 
 ## 功能
 
@@ -46,6 +59,7 @@ python3 -m app.server
 export FORGEBOARD_PASSWORD='your-secret'   # 启用登录
 export FORGEBOARD_HOST=0.0.0.0
 export FORGEBOARD_PORT=8765
+export FORGEBOARD_RELOAD=1                 # 热更新（默认 1；0 关闭）
 export GITHUB_TOKEN=ghp_xxx                # 云同步
 export GITHUB_REPO=liangnuanhui/dailyfit
 export GITHUB_STORE_PATH=data/store.json
@@ -73,6 +87,7 @@ print('OK')
 
 - 实现计划：`docs/plans/2026-07-24-forgeboard-p1.md`
 - UI 原型（静态）：`mockup/dashboard.html`
+- **后续**：产品化时迁 **FastAPI + Uvicorn**（暂不实施）→ `docs/future-fastapi-uvicorn.md`
 
 ## 数据
 

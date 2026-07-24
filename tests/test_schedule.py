@@ -106,21 +106,133 @@ def test_rest_does_not_consume_queue():
     assert sched[3]["trackId"] == "A"
 
 
-def test_override_video():
+def test_history_counts_toward_progress_and_calendar():
+    from app.schedule import track_progress
+
     store = base_store()
+    store["tracks"]["B"]["history"] = [
+        {
+            "date": "2026-07-20",
+            "videoId": "b1",
+            "completed": True,
+        }
+    ]
+    # history reuses b1 id only as fixture; queue still has b1,b2 for forward
+    store["library"]["videos"]["h1"] = {
+        "id": "h1",
+        "title": "DAY 1 HIIT",
+        "url": "https://youtu.be/h1",
+        "durationSec": 600,
+        "keywords": ["hiit"],
+        "dayLabel": 1,
+        "sourceName": "Level Up 2.0",
+    }
+    store["tracks"]["B"]["history"] = [
+        {"date": "2026-07-20", "videoId": "h1", "completed": True}
+    ]
+    sched = build_schedule(store)
+    assert sched[0]["date"] == "2026-07-20"
+    assert sched[0]["fromHistory"] is True
+    assert sched[0]["completed"] is True
+    assert sched[0]["displayLabel"] == "Level Up Day1"
+    # forward plan still starts at startDate with full queue
+    assert any(r["date"] == "2026-07-24" and r["main"]["id"] == "b1" for r in sched)
+    prog = track_progress(store, sched)
+    assert prog["B"]["historyCount"] == 1
+    assert prog["B"]["completedCount"] == 1
+    assert prog["B"]["remaining"] == 2
+    assert prog["B"]["totalCount"] == 3
+
+
+def test_override_freestyle_does_not_consume_track():
+    """Pasted custom video default: no track pull, no track progress."""
+    from app.schedule import track_progress
+
+    store = base_store()
+    store["days"]["2026-07-24"] = {
+        "date": "2026-07-24",
+        "status": "completed",
+        "shiftSchedule": True,
+        "mainOverrideVideoId": "x1",
+        "consumeTrack": False,
+        "extras": [],
+        "completed": True,
+        "completedAt": "2026-07-24T12:00:00",
+        "note": "",
+    }
+    sched = build_schedule(store)
+    assert sched[0]["main"]["id"] == "x1"
+    assert sched[0]["kind"] == "custom"
+    assert sched[0]["trackId"] is None
+    assert sched[0]["consumesTrack"] is False
+    assert sched[0]["displayLabel"] == "Override"
+    # B queue still starts with b1 on the next track day
+    assert sched[1]["main"]["id"] == "b1"
+    assert sched[1]["trackId"] == "B"
+    prog = track_progress(store, sched)
+    assert prog["B"]["completedCount"] == 0
+    assert prog["B"]["remaining"] == 2
+
+
+def test_override_consume_track_skips_original():
+    """Explicit consumeTrack=True: replace video but burn the slot."""
+    from app.schedule import track_progress
+
+    store = base_store()
+    store["days"]["2026-07-24"] = {
+        "date": "2026-07-24",
+        "status": "completed",
+        "shiftSchedule": True,
+        "mainOverrideVideoId": "x1",
+        "consumeTrack": True,
+        "extras": [],
+        "completed": True,
+        "completedAt": "2026-07-24T12:00:00",
+        "note": "",
+    }
+    sched = build_schedule(store)
+    assert sched[0]["main"]["id"] == "x1"
+    assert sched[0]["scheduledVideoId"] == "b1"
+    assert sched[0]["trackId"] == "B"
+    assert sched[0]["consumesTrack"] is True
+    prog = track_progress(store, sched)
+    assert prog["B"]["completedCount"] == 1
+    assert prog["B"]["remaining"] == 1
+    # b1 was consumed; next B day is b2
+    b_rows = [r for r in sched if r.get("trackId") == "B"]
+    assert b_rows[0]["scheduledVideoId"] == "b1"
+    assert b_rows[1]["main"]["id"] == "b2"
+
+
+def test_override_keeps_video_keywords_and_source():
+    store = base_store()
+    store["library"]["videos"]["x2"] = {
+        "id": "x2",
+        "title": "40 Min TOASTY Lower Body | FORGE - Day 3",
+        "url": "https://youtu.be/x2",
+        "durationSec": 2400,
+        "keywords": ["下肢", "负重", "力量"],
+        "dayLabel": 3,
+        "sourceName": "FORGE | 8 Week Strength Training Program",
+    }
     store["days"]["2026-07-24"] = {
         "date": "2026-07-24",
         "status": "planned",
         "shiftSchedule": True,
-        "mainOverrideVideoId": "x1",
+        "mainOverrideVideoId": "x2",
+        "consumeTrack": False,
         "extras": [],
         "completed": False,
         "completedAt": None,
         "note": "",
     }
     sched = build_schedule(store)
-    assert sched[0]["main"]["id"] == "x1"
-    assert sched[0]["scheduledVideoId"] == "b1"
+    row = sched[0]
+    assert row["overridden"] is True
+    assert row["kind"] == "custom"
+    assert row["main"]["keywords"] == ["下肢", "负重", "力量"]
+    assert row["displayLabel"] == "FORGE Day3"
+    assert row["trackId"] is None
 
 
 def test_extras_do_not_consume():

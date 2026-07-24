@@ -18,3 +18,12 @@ def test_forge_lower_body():
     kws = extract_keywords(title)
     assert "下肢" in kws
     assert "力量" in kws or "负重" in kws
+
+
+def test_hyrox_hiit():
+    title = "1 Hour HARD HYROX HIIT Workout with Dumbbells Only | At Home Cardio Conditioning"
+    kws = extract_keywords(title)
+    assert "hyrox" in kws
+    assert "hiit" in kws
+    assert "负重" in kws
+    assert "有氧" in kws

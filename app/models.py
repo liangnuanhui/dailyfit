@@ -85,6 +85,10 @@ def ensure_day(store: dict[str, Any], date_str: str) -> dict[str, Any]:
             "restReason": "",
             "shiftSchedule": True,
             "mainOverrideVideoId": None,
+            # True  = 这一天仍从 Track 队列取一节（可改视频但推进计划）
+            # False = 自定义主课，不消耗 Track 队列、不计入 Track 进度
+            # None  = 未设置：有 override 时由 schedule 按规则推断
+            "consumeTrack": None,
             "extras": [],
             "completed": False,
             "completedAt": None,

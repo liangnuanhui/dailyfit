@@ -113,11 +113,69 @@
       .replace(/"/g, "&quot;");
   }
 
+  function shortSourceName(sourceName) {
+    const s = String(sourceName || "").trim();
+    if (!s) return "";
+    const u = s.toUpperCase();
+    if (u.includes("FORGE")) return "FORGE";
+    if (u.includes("LEVEL UP")) return "Level Up";
+    if (u.includes("HIIT IT HARD") || u.includes("HIIT HARD")) return "HIIT Hard";
+    return s.length <= 32 ? s : s.slice(0, 29) + "…";
+  }
+
   function mainLabel(row) {
     if (!row?.main) return "—";
+    // Backend precomputes displayLabel so override never keeps old track branding
+    if (row.displayLabel) return row.displayLabel;
     const day = row.main.dayLabel != null ? ` Day${row.main.dayLabel}` : "";
+    const overridden =
+      row.overridden ||
+      (row.scheduledVideoId && row.main.id && row.scheduledVideoId !== row.main.id);
+    if (overridden) {
+      const src = shortSourceName(row.main.sourceName);
+      if (src) return `${src}${day}`.trim();
+      return (row.main.title || "自定义视频").slice(0, 72);
+    }
     const track = row.trackName || "";
-    return `${track}${day}`.trim() || row.main.title;
+    return `${track}${day}`.trim() || row.main.title || "—";
+  }
+
+  /** Short playlist/series name for calendar cells (not Track A/B). */
+  function calendarSeriesHead(row) {
+    const main = row?.main || {};
+    const day = main.dayLabel != null ? ` D${main.dayLabel}` : "";
+    const src = shortSourceName(main.sourceName);
+    if (src) return `${src}${day}`;
+
+    // Freestyle / pasted video without playlist
+    if (row.kind === "custom" || row.consumesTrack === false) {
+      const title = (main.title || "").trim();
+      if (!title) return "自定义";
+      // keep cell readable
+      return title.length > 14 ? title.slice(0, 12) + "…" : title;
+    }
+
+    // Fallback: infer from title, then track name
+    const t = `${main.title || ""} ${row.trackName || ""}`.toUpperCase();
+    if (t.includes("FORGE")) return `FORGE${day}`;
+    if (t.includes("HIIT IT HARD") || t.includes("HIIT HARD") || t.includes("COMEBACK"))
+      return `HIIT Hard${day}`;
+    if (t.includes("LEVEL UP")) return `Level Up${day}`;
+    if (row.trackName) {
+      const shortTrack = row.trackName.includes("→")
+        ? row.trackName.split("→")[0].trim()
+        : row.trackName;
+      return `${shortTrack}${day}`;
+    }
+    return day ? day.trim() : "训练";
+  }
+
+  function calendarTag(row) {
+    if (!row) return "";
+    if (row.kind === "rest") return escapeHtml(row.restReason || "休息");
+    const kws = (row.main?.keywords || []).slice(0, 2).join(" ");
+    const head = calendarSeriesHead(row);
+    return `<b>${escapeHtml(head)}</b>${kws ? `<br/>${escapeHtml(kws)}` : ""}`;
   }
 
   function openDrawer(dateStr) {
@@ -140,6 +198,16 @@
             isRest ? "休息" : row.completed ? "已完成" : "计划中"
           }</span>
           ${row.trackId ? `<span class="pill">Track ${escapeHtml(row.trackId)}</span>` : ""}
+          ${
+            row.kind === "custom" || row.consumesTrack === false
+              ? `<span class="pill sky">自定义 · 不推进 Track</span>`
+              : row.overridden ||
+                  (row.scheduledVideoId &&
+                    row.main?.id &&
+                    row.scheduledVideoId !== row.main.id)
+                ? `<span class="pill sky">已改主课 · 推进 Track</span>`
+                : ""
+          }
         </div>
       </section>
       <section>
@@ -169,12 +237,25 @@
         <h3>当天操作</h3>
         <div class="action-grid">
           <button class="btn danger" type="button" data-act="rest">${isRest ? "取消休息" : "休息 / 顺延"}</button>
-          <button class="btn" type="button" data-act="override" ${isRest ? "disabled" : ""}>改主课视频</button>
+          ${
+            isRest
+              ? ""
+              : `<button class="btn" type="button" data-act="override">改主课视频</button>`
+          }
           <button class="btn" type="button" data-act="extra">＋ 加练</button>
-          <button class="btn primary" type="button" data-act="complete" ${isRest ? "disabled" : ""}>${
-            row.completed ? "取消完成" : "标记完成"
-          }</button>
+          ${
+            isRest
+              ? ""
+              : `<button class="btn primary" type="button" data-act="complete">${
+                  row.completed ? "取消完成" : "标记完成"
+                }</button>`
+          }
         </div>
+        ${
+          isRest
+            ? `<p style="margin:10px 0 0;font-size:12px;color:var(--faint)">休息日不消耗 Track、无需标记完成；可「取消休息」恢复训练，或加练。</p>`
+            : ""
+        }
       </section>
       <section>
         <h3>加练列表</h3>
@@ -242,6 +323,10 @@
         return;
       }
       if (act === "complete") {
+        if (row.kind === "rest" || row.status === "rest") {
+          toast("休息日无需标记完成");
+          return;
+        }
         await patchDay(dateStr, { completed: !row.completed });
         toast(row.completed ? "已取消完成" : "已标记完成");
         return;
@@ -259,6 +344,14 @@
       <h3>${mode === "override" ? "改主课视频" : "添加加练"}</h3>
       <div class="field"><input id="link-url" type="url" placeholder="YouTube 链接（单集）" /></div>
       <div class="field"><input id="link-title" type="text" placeholder="可选：标题（解析失败时用）" /></div>
+      ${
+        mode === "override"
+          ? `<label class="field" style="display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--muted);cursor:pointer">
+              <input id="link-consume" type="checkbox" style="margin-top:3px" />
+              <span><b style="color:var(--text)">同时推进 Track</b><br/>勾选 = 跳过原计划视频并算进该 Track 进度；默认不勾选 = 只记自定义训练，Level Up / FORGE 队列不动。</span>
+            </label>`
+          : ""
+      }
       <button class="btn primary" type="button" id="link-go">解析并应用</button>
     `;
     $("#link-go").onclick = async () => {
@@ -273,8 +366,17 @@
         const v = parsed.videos?.[0];
         if (!v) throw new Error("未解析到视频");
         if (mode === "override") {
-          await patchDay(dateStr, { overrideVideo: v, mainOverrideVideoId: v.id });
-          toast("主课已替换");
+          const consumeTrack = !!$("#link-consume")?.checked;
+          await patchDay(dateStr, {
+            overrideVideo: v,
+            mainOverrideVideoId: v.id,
+            consumeTrack,
+          });
+          toast(
+            consumeTrack
+              ? "主课已替换（已推进 Track）"
+              : "主课已替换（自定义，不推进 Track）"
+          );
         } else {
           await patchDay(dateStr, {
             addExtra: {
@@ -350,11 +452,13 @@
       .map((p) => {
         const pct = Math.min(100, p.percent || 0);
         const barClass = p.id === "A" ? "ember" : "";
+        const hist =
+          p.historyCount > 0 ? ` · 含历史 ${p.historyCount}` : "";
         return `
         <div class="track">
           <div class="track-top">
             <strong>${escapeHtml(p.id)} · ${escapeHtml(p.name)}</strong>
-            <span>完成 ${p.completedCount} · 剩 ${p.remaining}</span>
+            <span>完成 ${p.completedCount} · 剩 ${p.remaining}${hist}</span>
           </div>
           <div class="bar ${barClass}"><i style="width:${pct}%"></i></div>
         </div>`;
@@ -425,7 +529,13 @@
             <div class="card-head">
               <h2>主课</h2>
               <span class="pill ${isRest ? "rest" : "acid"}">${
-                isRest ? "休息" : row?.trackId ? `Track ${row.trackId}` : "—"
+                isRest
+                  ? "休息"
+                  : row?.trackId
+                    ? `Track ${row.trackId}`
+                    : row?.kind === "custom" || row?.consumesTrack === false
+                      ? "自定义"
+                      : "—"
               }</span>
             </div>
             <div class="hero-date">${escapeHtml(row?.dateLabel || dateStr)}</div>
@@ -530,14 +640,7 @@
         if (r?.completed) cls += " done";
         if (!r) cls += " muted";
         const draggable = !!r;
-        const tag =
-          r?.kind === "rest"
-            ? escapeHtml(r.restReason || "休息")
-            : r
-              ? `<b>${escapeHtml(
-                  (r.trackId || "") + (r.main?.dayLabel != null ? " D" + r.main.dayLabel : "")
-                )}</b><br/>${escapeHtml((r.main?.keywords || []).slice(0, 2).join(" "))}`
-              : "";
+        const tag = r ? calendarTag(r) : "";
         const dots =
           r?.kind === "rest"
             ? `<div class="dot-row"><i class="dot rest"></i></div>`

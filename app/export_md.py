@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from app.models import ROOT
-from app.schedule import build_schedule, track_progress
+from app.schedule import build_schedule, main_display_label, track_progress
 
 
 def export_markdown(store: dict[str, Any], path: Path | None = None) -> str:
@@ -53,19 +53,13 @@ def export_markdown(store: dict[str, Any], path: Path | None = None) -> str:
         main = row.get("main") or {}
         url = main.get("url") or "—"
         kws = " ".join(main.get("keywords") or [])
-        label_bits = []
-        if row.get("trackName"):
-            day = main.get("dayLabel")
-            if day is not None:
-                label_bits.append(f"{row['trackName']} Day{day}")
-            else:
-                label_bits.append(row["trackName"])
         title_bit = main.get("title") or ""
-        overview = " · ".join([b for b in label_bits if b])
+        # displayLabel prefers video series/title when main was overridden
+        label = row.get("displayLabel") or main_display_label(row)
         if kws:
-            overview = f"{overview} · {kws}" if overview else kws
-        if not overview:
-            overview = title_bit[:80]
+            overview = f"{label} · {kws}" if label else kws
+        else:
+            overview = label or title_bit[:80]
         if row.get("completed"):
             overview = f"✓ {overview}"
         extras = row.get("extras") or []
