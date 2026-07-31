@@ -52,7 +52,8 @@ jobs:
             exit 1
           fi
 
-          RSH="ssh -p ${PORT} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          # 注意：不要加 IdentitiesOnly=yes，否则会忽略 ssh-agent 里的密钥
+          RSH="ssh -p ${PORT} -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
 
           echo "Connecting to ${USER}@${HOST}:${PORT} ..."
           $RSH "${USER}@${HOST}" "mkdir -p /opt/forgeboard/data && echo ssh_ok"
