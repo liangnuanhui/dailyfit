@@ -104,6 +104,8 @@ docker compose up -d --build
 工作流：`.github/workflows/deploy.yml` —— **VPS 不需要 git clone**（Actions 拉代码再 rsync 上去，私有仓库也行）。  
 会保护 `data/store.json` 和 `.env`，不会盖掉你的打卡与密码。
 
+CD 故障复盘（私钥 / IdentitiesOnly 两连坑）：**[docs/cd-ssh-postmortem.md](docs/cd-ssh-postmortem.md)**
+
 ## 文档
 
 - **VPS 部署（Docker 傻瓜版）**：`docs/deploy-docker-beginner.md`

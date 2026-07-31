@@ -399,4 +399,13 @@ git push origin main
 
 ---
 
+## 出过什么问题？（必读复盘）
+
+首次开通 CD 时曾连续踩两个 SSH 坑（私钥写入损坏、`IdentitiesOnly` 屏蔽 agent）。  
+完整现象、日志、修复与检查清单见：
+
+**[cd-ssh-postmortem.md](./cd-ssh-postmortem.md)**
+
+---
+
 *搞不定某一步时：把你执行的命令 + 屏幕上的报错原文发给我，我按报错一步步带你过。*
