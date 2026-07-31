@@ -9,8 +9,48 @@
     calYear: null,
     calMonth: null, // 0-based
     dragDate: null,
+    /** @type {string|null} first day selected for tap-to-swap (iPad/touch) */
+    swapPick: null,
     auth: { authRequired: false, authenticated: true },
   };
+
+  /** Touch / coarse pointer: prefer tap-to-swap over HTML5 drag */
+  function isCoarsePointer() {
+    try {
+      return (
+        window.matchMedia("(pointer: coarse)").matches ||
+        window.matchMedia("(hover: none)").matches
+      );
+    } catch {
+      return "ontouchstart" in window;
+    }
+  }
+
+  function clearSwapPick() {
+    state.swapPick = null;
+    $$("#cal-grid .swap-selected").forEach((el) => el.classList.remove("swap-selected"));
+    const btn = $("#swap-cancel");
+    if (btn) btn.hidden = true;
+    const hint = $("#swap-hint");
+    if (hint) {
+      hint.hidden = true;
+      hint.textContent = "";
+    }
+  }
+
+  function setSwapPick(dateStr) {
+    state.swapPick = dateStr;
+    $$("#cal-grid .swap-selected").forEach((el) => el.classList.remove("swap-selected"));
+    const el = $(`#cal-grid [data-date="${dateStr}"]`);
+    if (el) el.classList.add("swap-selected");
+    const btn = $("#swap-cancel");
+    if (btn) btn.hidden = false;
+    const hint = $("#swap-hint");
+    if (hint) {
+      hint.hidden = false;
+      hint.textContent = `已选 ${dateStr.slice(5)} · 再点另一天交换，点同一天打开详情`;
+    }
+  }
 
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
@@ -416,6 +456,7 @@
         method: "POST",
         body: JSON.stringify({ dateA: a, dateB: b }),
       });
+      state.swapPick = null;
       toast("已交换两天内容");
       render();
     } catch (e) {
@@ -639,7 +680,9 @@
         if (r?.kind === "rest") cls += " rest";
         if (r?.completed) cls += " done";
         if (!r) cls += " muted";
-        const draggable = !!r;
+        // Desktop with fine pointer: HTML5 drag. Touch/iPad: tap-to-swap only.
+        const draggable = !!r && !isCoarsePointer();
+        if (state.swapPick === ds) cls += " swap-selected";
         const tag = r ? calendarTag(r) : "";
         const dots =
           r?.kind === "rest"
@@ -649,8 +692,10 @@
                   (r.extras || []).length ? '<i class="dot extra"></i>' : ""
                 }</div>`
               : "";
-        return `<button class="${cls}" type="button" data-open="${ds}" data-date="${ds}"
-          ${draggable ? 'draggable="true"' : ""} ${!r && ds < startPlan ? "disabled" : ""}>
+        // No data-open: calendar uses tap-to-swap / open-on-second-tap (see bindCalInteractions)
+        const disabled = !r && ds < startPlan;
+        return `<button class="${cls}" type="button" data-date="${ds}"
+          ${draggable ? 'draggable="true"' : ""} ${disabled ? "disabled" : ""}>
           <div class="day-num">${dayNum}</div>
           <div class="day-tag">${tag}</div>
           ${dots}
@@ -682,11 +727,15 @@
       )
       .join("");
 
+    const touchHelp = isCoarsePointer()
+      ? "点选两天交换内容；再点同一天打开详情。左右翻月。"
+      : "点选两天交换，或拖拽有安排的日期；再点同一天打开详情。";
+
     $("#view-plan").innerHTML = `
       <div class="topbar">
         <div>
           <h1>训练计划</h1>
-          <p>左右翻月；按住有安排的日期拖到另一天可交换内容。</p>
+          <p>${touchHelp}</p>
         </div>
         <div class="top-actions">
           <button class="btn primary" type="button" id="export-md">导出 Markdown</button>
@@ -695,18 +744,24 @@
       <div class="card" style="margin-bottom:16px">
         <div class="cal-toolbar">
           <div class="month">${year} · ${month + 1} 月</div>
-          <div class="top-actions">
+          <div class="top-actions cal-nav-actions">
             <button class="btn ghost" type="button" id="cal-prev">‹ 上月</button>
             <button class="btn ghost" type="button" id="cal-today">本月</button>
             <button class="btn ghost" type="button" id="cal-next">下月 ›</button>
+            <button class="btn ghost" type="button" id="swap-cancel" ${state.swapPick ? "" : "hidden"}>取消选择</button>
           </div>
         </div>
+        <p id="swap-hint" class="swap-hint" ${state.swapPick ? "" : "hidden"}>${
+          state.swapPick
+            ? `已选 ${state.swapPick.slice(5)} · 再点另一天交换，点同一天打开详情`
+            : ""
+        }</p>
         <div class="cal-grid" id="cal-grid">
           <div class="cal-dow">一</div><div class="cal-dow">二</div><div class="cal-dow">三</div>
           <div class="cal-dow">四</div><div class="cal-dow">五</div><div class="cal-dow">六</div><div class="cal-dow">日</div>
           ${calHtml}
         </div>
-        <p style="margin:14px 0 0;font-size:12px;color:var(--faint)">拖拽交换 · 酸绿主课 · 蓝点加练 · 虚线休息</p>
+        <p class="cal-legend">点选交换 · 桌面可拖拽 · 酸绿主课 · 蓝点加练 · 虚线休息</p>
       </div>
       <div class="card">
         <h2>排期列表</h2>
@@ -714,7 +769,9 @@
       </div>`;
 
     bindOpen($("#view-plan"));
+    bindCalInteractions();
     $("#cal-prev").onclick = () => {
+      // keep swapPick across months so cross-month swap works on iPad
       state.calMonth -= 1;
       if (state.calMonth < 0) {
         state.calMonth = 11;
@@ -737,6 +794,10 @@
       state.calMonth = d.getMonth();
       renderPlan();
     };
+    $("#swap-cancel").onclick = () => {
+      clearSwapPick();
+      toast("已取消选择");
+    };
     $("#export-md").onclick = async () => {
       try {
         const res = await api("/api/export/md", { method: "POST", body: "{}" });
@@ -745,10 +806,42 @@
         toast(e.message);
       }
     };
+  }
 
-    // drag & drop
+  function bindCalInteractions() {
+    // Tap-to-swap (works on iPad / touch / desktop)
+    $$("#cal-grid button[data-date]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        if (el.dataset.dragging === "1") return;
+        // Ignore synthetic click right after a successful HTML5 drop
+        if (state._ignoreNextCalClick) {
+          state._ignoreNextCalClick = false;
+          return;
+        }
+        const ds = el.dataset.date;
+        if (!ds || el.disabled) return;
+
+        if (!state.swapPick) {
+          setSwapPick(ds);
+          toast(`已选 ${ds.slice(5)} · 再点另一天交换`);
+          return;
+        }
+        if (state.swapPick === ds) {
+          clearSwapPick();
+          openDrawer(ds);
+          return;
+        }
+        const from = state.swapPick;
+        // clear UI selection before async swap (render will rebuild)
+        state.swapPick = null;
+        swapDates(from, ds);
+      });
+    });
+
+    // Desktop drag & drop (fine pointer only; cells get draggable=true)
     $$("#cal-grid [draggable=true]").forEach((el) => {
       el.addEventListener("dragstart", (e) => {
+        clearSwapPick();
         state.dragDate = el.dataset.date;
         el.classList.add("dragging");
         el.dataset.dragging = "1";
@@ -772,9 +865,11 @@
       el.addEventListener("dragleave", () => el.classList.remove("drag-over"));
       el.addEventListener("drop", (e) => {
         e.preventDefault();
+        e.stopPropagation();
         el.classList.remove("drag-over");
         const from = e.dataTransfer.getData("text/plain") || state.dragDate;
         const to = el.dataset.date;
+        state._ignoreNextCalClick = true;
         if (from && to && from !== to) swapDates(from, to);
       });
     });
