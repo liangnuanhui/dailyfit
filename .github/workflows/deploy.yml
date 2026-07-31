@@ -1,10 +1,7 @@
-# 推送到 main → GitHub Actions 拉代码 → rsync 到 VPS → docker compose 重建
+# 推送到 main → GitHub Actions 检出代码 → rsync 到 VPS → docker compose 重建
 #
-# 重要：VPS 不需要能访问 GitHub（私有仓库也 OK）。
-# Runner 用 GITHUB_TOKEN 检出代码，再用你的 VPS SSH 密钥把文件推上去。
-#
-# Secrets（仓库 Settings → Secrets → Actions）：
-#   VPS_HOST / VPS_USER / VPS_PORT / VPS_SSH_KEY
+# VPS 不需要访问 GitHub。需要 Secrets：
+#   VPS_HOST / VPS_USER / VPS_PORT / VPS_SSH_KEY（私钥全文，含 BEGIN/END 行）
 
 name: Deploy to VPS
 
@@ -24,13 +21,24 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup SSH key
+      # 用官方推荐方式加载私钥（避免 echo 弄坏多行密钥 → libcrypto error）
+      - name: Start ssh-agent with deploy key
+        uses: webfactory/ssh-agent@v0.9.1
+        with:
+          ssh-private-key: ${{ secrets.VPS_SSH_KEY }}
+
+      - name: Trust VPS host key
+        env:
+          HOST: ${{ secrets.VPS_HOST }}
+          PORT: ${{ secrets.VPS_PORT }}
         run: |
+          set -e
           mkdir -p ~/.ssh
-          echo "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/vps_key
-          chmod 600 ~/.ssh/vps_key
-          # 接受主机密钥（非 22 端口）
-          ssh-keyscan -p "${{ secrets.VPS_PORT }}" -H "${{ secrets.VPS_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null || true
+          chmod 700 ~/.ssh
+          # 非 22 端口
+          ssh-keyscan -p "${PORT}" -H "${HOST}" >> ~/.ssh/known_hosts 2>/dev/null || true
+          # 若 keyscan 失败也不阻断（部分网络环境）；下面用 accept-new
+          echo "known_hosts lines: $(wc -l < ~/.ssh/known_hosts)"
 
       - name: Rsync code to VPS
         env:
@@ -38,13 +46,17 @@ jobs:
           USER: ${{ secrets.VPS_USER }}
           PORT: ${{ secrets.VPS_PORT }}
         run: |
-          set -e
-          RSH="ssh -i $HOME/.ssh/vps_key -p ${PORT} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          set -euo pipefail
+          if [ -z "${HOST}" ] || [ -z "${USER}" ] || [ -z "${PORT}" ]; then
+            echo "ERROR: VPS_HOST / VPS_USER / VPS_PORT 有空值，请检查 Secrets"
+            exit 1
+          fi
 
-          # 确保远端目录存在
-          $RSH "${USER}@${HOST}" "mkdir -p /opt/forgeboard/data"
+          RSH="ssh -p ${PORT} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
 
-          # 同步代码；绝不覆盖线上密码与训练数据
+          echo "Connecting to ${USER}@${HOST}:${PORT} ..."
+          $RSH "${USER}@${HOST}" "mkdir -p /opt/forgeboard/data && echo ssh_ok"
+
           rsync -az --delete \
             --exclude '.git/' \
             --exclude '.github/' \
@@ -61,7 +73,7 @@ jobs:
             -e "$RSH" \
             ./ "${USER}@${HOST}:/opt/forgeboard/"
 
-          # 首次部署：若 VPS 还没有 store.json，用仓库里的作为初始数据
+          # 首次：VPS 没有 store 时用仓库种子
           $RSH "${USER}@${HOST}" "test -f /opt/forgeboard/data/store.json" \
             || rsync -az -e "$RSH" ./data/store.json "${USER}@${HOST}:/opt/forgeboard/data/store.json"
 
@@ -80,25 +92,21 @@ jobs:
             cd /opt/forgeboard
 
             if [ ! -f .env ]; then
-              echo "ERROR: /opt/forgeboard/.env 不存在"
-              echo "请先在 VPS 上执行："
-              echo "  cd /opt/forgeboard && cp .env.example .env && nano .env"
-              echo "  设置 FORGEBOARD_PASSWORD=你的密码"
+              echo "ERROR: /opt/forgeboard/.env 不存在 — 请先在 VPS 设置 FORGEBOARD_PASSWORD"
               exit 1
             fi
-
             if [ ! -f data/store.json ]; then
               echo "ERROR: data/store.json 缺失"
               exit 1
             fi
 
-            # 备份数据（每次部署留一份）
             mkdir -p /opt/forgeboard-backups
             cp -a data/store.json "/opt/forgeboard-backups/store.json.$(date +%Y%m%d-%H%M%S)"
 
             docker compose up -d --build
-
             sleep 3
             curl -sf http://127.0.0.1:8765/api/auth/status
             echo
+            # 确认本次静态资源已进容器挂载的目录
+            grep -q "CD test" app/static/index.html && echo "marker_present=yes" || echo "marker_present=no"
             echo "Deploy OK"
