@@ -1,0 +1,15 @@
+.git
+.DS_Store
+__pycache__
+*.pyc
+.venv
+venv
+.env
+.env.*
+!.env.example
+docs
+mockup
+tests
+*.md
+!workout.md
+data

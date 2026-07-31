@@ -1,0 +1,23 @@
+# ForgeBoard — 单人使用，Docker 部署
+# 用法见 docs/deploy-docker-beginner.md
+
+services:
+  forgeboard:
+    build: .
+    container_name: forgeboard
+    restart: unless-stopped
+    ports:
+      # 只给本机 Caddy 用，不对公网直接暴露 8765
+      - "127.0.0.1:8765:8765"
+    env_file:
+      - .env
+    environment:
+      FORGEBOARD_HOST: "0.0.0.0"
+      FORGEBOARD_PORT: "8765"
+      FORGEBOARD_RELOAD: "0"
+      TZ: Asia/Shanghai
+    volumes:
+      # 你的训练数据：改计划会写进这里，容器删了也不会丢
+      - ./data:/app/data
+      # 可选：导出的 markdown
+      - ./workout.md:/app/workout.md

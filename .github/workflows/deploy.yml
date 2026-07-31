@@ -1,0 +1,62 @@
+# 推送到 main → 自动 SSH 到 VPS → 拉代码 → 重建 Docker
+# 使用前请在 GitHub 仓库 Settings → Secrets 里配置（见文档）
+
+name: Deploy to VPS
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: # 允许在 GitHub 网页上点「手动运行」
+
+concurrency:
+  group: deploy-vps
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          # 若 SSH 不是 22 端口，在 Secrets 里加 VPS_PORT，并取消下一行注释：
+          # port: ${{ secrets.VPS_PORT }}
+          script_stop: true
+          script: |
+            set -e
+            cd /opt/forgeboard
+
+            # 1) 先备份线上训练数据（防止 git 覆盖你的打卡记录）
+            mkdir -p /opt/forgeboard-backups
+            if [ -f data/store.json ]; then
+              cp -a data/store.json "/opt/forgeboard-backups/store.json.$(date +%Y%m%d-%H%M%S)"
+              cp -a data/store.json /tmp/forgeboard-store.json.bak
+            fi
+
+            # 2) 拉最新代码
+            git fetch origin main
+            git reset --hard origin/main
+
+            # 3) 恢复训练数据（.env 本来就不在 git 里，不会被覆盖）
+            if [ -f /tmp/forgeboard-store.json.bak ]; then
+              mkdir -p data
+              cp -a /tmp/forgeboard-store.json.bak data/store.json
+              rm -f /tmp/forgeboard-store.json.bak
+            fi
+
+            # 4) 确保有密码文件（首次需你手动创建过 .env）
+            if [ ! -f .env ]; then
+              echo "ERROR: /opt/forgeboard/.env 不存在。请先按文档创建并设置 FORGEBOARD_PASSWORD"
+              exit 1
+            fi
+
+            # 5) 重建并启动
+            docker compose up -d --build
+
+            # 6) 简单健康检查
+            sleep 2
+            curl -sf http://127.0.0.1:8765/api/auth/status >/dev/null
+            echo "Deploy OK"

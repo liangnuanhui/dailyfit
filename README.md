@@ -83,8 +83,31 @@ print('OK')
 "
 ```
 
+## 部署到 VPS（推荐 Docker）
+
+只有你一个人用时：设一个强密码即可，**不需要数据库、不需要多账号**。
+
+完整傻瓜步骤（复制粘贴）：**[docs/deploy-docker-beginner.md](docs/deploy-docker-beginner.md)**
+
+摘要：
+
+```bash
+# 1. 项目拷到 VPS 的 /opt/forgeboard
+# 2. 自己设密码
+cp .env.example .env && nano .env   # 改 FORGEBOARD_PASSWORD=...
+# 3. 启动
+docker compose up -d --build
+# 4. Caddy 反代 127.0.0.1:8765 → https://你的域名
+```
+
+**持续部署（可选）**：推送到 GitHub `main` 后自动在 VPS 更新。  
+见文档里的「持续部署」一节；工作流文件：`.github/workflows/deploy.yml`。  
+自动部署会**保护** `data/store.json` 和 `.env`，不会用仓库里的旧数据盖掉你的打卡。
+
 ## 文档
 
+- **VPS 部署（Docker 傻瓜版）**：`docs/deploy-docker-beginner.md`
+- 部署方案讨论：`docs/deployment-options.md`
 - 实现计划：`docs/plans/2026-07-24-forgeboard-p1.md`
 - UI 原型（静态）：`mockup/dashboard.html`
 - **后续**：产品化时迁 **FastAPI + Uvicorn**（暂不实施）→ `docs/future-fastapi-uvicorn.md`
