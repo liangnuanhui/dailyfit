@@ -277,86 +277,95 @@ docker compose up -d
 你在电脑上改代码 → `git push` 到 GitHub → **几分钟后 VPS 自动更新网站**。  
 你不用每次 SSH 上去敲命令。
 
+### 私有仓库也能自动部署吗？（重要）
+
+**能。而且 VPS 不需要 `git clone` / `git pull`。**
+
+旧思路（已弃用）：VPS 自己去 GitHub 拉代码 → 私有仓库会失败，除非再配 Deploy Key。
+
+**现在的做法：**
+
+```text
+你 push → GitHub Actions（云端）检出代码
+              ↓ 用 SSH 把文件 rsync 到 VPS
+         VPS 上 docker compose 重建
+```
+
+| 谁访问 GitHub | 谁 | 需要密钥 |
+|---------------|-----|----------|
+| 拉代码 | **GitHub Actions 自己** | 自动有，不用你配 |
+| 登录 VPS | Actions → 你的 VPS | 你已配的 4 个 Secrets |
+
+所以：**不是**「每次有更新还要手动在 VPS 同步」。  
+配好 CD 后，`git push` 就会自动更新网站。
+
 ### 会自动更新什么？不会更新什么？
 
 | 会自动更新 | 不会动（安全） |
 |------------|----------------|
 | 网站代码、界面、功能 | 你的密码 `.env` |
-| Docker 镜像重建 | **训练数据** `data/store.json`（脚本会备份并写回） |
+| Docker 镜像重建 | **训练数据** `data/store.json`（只在 VPS 上，不会被仓库盖掉） |
 
 > 所以：**放心 push 代码**；打卡记录在 VPS 上，部署脚本专门保护它。
 
 ### 一次性准备（只需做一次）
 
-#### A. VPS 上改成用 Git 拉代码（不要只用 scp）
+#### A. VPS 上不必能访问 GitHub
 
-SSH 登录 VPS 后：
+首次只要目录里有代码 + `.env` + Docker 能跑即可（本机 `rsync`/`scp` 或 Actions 首次部署都行）。  
+**不需要**在 VPS 上配置 GitHub 账号或 Deploy Key。
 
-```bash
-# 若 /opt/forgeboard 里还没有 git 仓库，重新 clone 一次更干净：
-sudo mkdir -p /opt
-# 先备份已有数据和密码
-sudo cp -a /opt/forgeboard/data /tmp/fb-data-bak 2>/dev/null || true
-sudo cp -a /opt/forgeboard/.env /tmp/fb-env-bak 2>/dev/null || true
+#### B. SSH 密钥（你已是「仅密钥登录 + 非 22 端口」时）
 
-sudo rm -rf /opt/forgeboard
-sudo git clone https://github.com/liangnuanhui/dailyfit.git /opt/forgeboard
-# 若仓库是私有的，用 SSH 地址：
-# sudo git clone git@github.com:liangnuanhui/dailyfit.git /opt/forgeboard
+若本机 `~/.ssh/config` 类似：
 
-# 恢复数据和密码
-sudo mkdir -p /opt/forgeboard/data
-sudo cp -a /tmp/fb-data-bak/. /opt/forgeboard/data/ 2>/dev/null || true
-sudo cp /tmp/fb-env-bak /opt/forgeboard/.env 2>/dev/null || true
-
-# 给部署用的用户写权限（若用 root 部署可跳过 chown）
-sudo chown -R root:root /opt/forgeboard
-cd /opt/forgeboard
-# 若还没有 .env，按前面「第 3 步」创建
-docker compose up -d --build
+```sshconfig
+Host rn1
+  HostName 203.0.113.10
+  Port 2222
+  User root
+  IdentityFile ~/.ssh/vps_new_hostb
 ```
 
-私有仓库时，VPS 需要能 `git pull`（配置 GitHub Deploy Key 或 token）。公共仓库可直接 https clone。
+有两种做法：
 
-#### B. 做一把「只给部署用」的 SSH 密钥
+**做法 1（更简单，推荐先这样）**：直接用你现有的登录私钥给 GitHub
 
-在**自己电脑**上生成（不要用你日常登录的那把也行，单独一把更清晰）：
+- GitHub Secret `VPS_SSH_KEY` = 文件 `~/.ssh/vps_new_hostb` 的**全文**
+- 不用再生成新钥匙、不用改 VPS 的 `authorized_keys`
+- 本机测通：`ssh rn1 "echo ok"`
+
+**做法 2（更规范）**：单独做一把「只给 GitHub 部署」的钥匙
 
 ```bash
+# 在自己电脑生成
 ssh-keygen -t ed25519 -C "github-deploy-forgeboard" -f ~/fb-deploy-key -N ""
+
+# 用你已有的 rn1 登录，把「新公钥」追加到 VPS（密码登录已关也能用）
+cat ~/fb-deploy-key.pub | ssh rn1 "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
+
+# 用新钥匙 + 正确端口测登录
+ssh -i ~/fb-deploy-key -p 2222 root@203.0.113.10 "echo deploy-key-ok"
 ```
 
-会得到两个文件：
+- 成功后，`VPS_SSH_KEY` 填 `~/fb-deploy-key` 私钥全文
 
-- `~/fb-deploy-key` ← **私钥**（交给 GitHub Secrets，不要发给别人）
-- `~/fb-deploy-key.pub` ← **公钥**（放到 VPS）
+> 注意：默认 22 端口会失败；你的端口是 **2222**，Secrets 里必须设 `VPS_PORT`。
 
-把公钥放进 VPS：
-
-```bash
-# 在自己电脑执行（用户名按你的改）
-ssh-copy-id -i ~/fb-deploy-key.pub root@203.0.113.10
-```
-
-测一下（应能免密登录）：
-
-```bash
-ssh -i ~/fb-deploy-key root@203.0.113.10 "echo ok"
-```
-
-#### C. 在 GitHub 填 Secrets
+#### C. 在 GitHub 填 Secrets（你这种环境要 4 个）
 
 打开浏览器：
 
 1. 打开仓库 `https://github.com/liangnuanhui/dailyfit`
 2. **Settings** → **Secrets and variables** → **Actions** → **New repository secret**
-3. 添加下面三个：
+3. 添加下面四个：
 
-| Name | 填什么 |
-|------|--------|
-| `VPS_HOST` | `203.0.113.10`（或你的域名，若 SSH 用域名） |
-| `VPS_USER` | `root`（或你的 SSH 用户名） |
-| `VPS_SSH_KEY` | 私钥**全文**：`cat ~/fb-deploy-key` 复制粘贴，从 `-----BEGIN` 到 `END-----` |
+| Name | 填什么（按你当前 VPS） |
+|------|------------------------|
+| `VPS_HOST` | `203.0.113.10` |
+| `VPS_USER` | `root` |
+| `VPS_PORT` | `2222` |
+| `VPS_SSH_KEY` | 私钥全文：做法1用 `cat ~/.ssh/vps_new_hostb`；做法2用 `cat ~/fb-deploy-key`（从 `-----BEGIN` 到 `END-----`） |
 
 #### D. 工作流文件
 

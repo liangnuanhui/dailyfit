@@ -101,8 +101,8 @@ docker compose up -d --build
 ```
 
 **持续部署（可选）**：推送到 GitHub `main` 后自动在 VPS 更新。  
-见文档里的「持续部署」一节；工作流文件：`.github/workflows/deploy.yml`。  
-自动部署会**保护** `data/store.json` 和 `.env`，不会用仓库里的旧数据盖掉你的打卡。
+工作流：`.github/workflows/deploy.yml` —— **VPS 不需要 git clone**（Actions 拉代码再 rsync 上去，私有仓库也行）。  
+会保护 `data/store.json` 和 `.env`，不会盖掉你的打卡与密码。
 
 ## 文档
 

@@ -1,12 +1,17 @@
-# 推送到 main → 自动 SSH 到 VPS → 拉代码 → 重建 Docker
-# 使用前请在 GitHub 仓库 Settings → Secrets 里配置（见文档）
+# 推送到 main → GitHub Actions 拉代码 → rsync 到 VPS → docker compose 重建
+#
+# 重要：VPS 不需要能访问 GitHub（私有仓库也 OK）。
+# Runner 用 GITHUB_TOKEN 检出代码，再用你的 VPS SSH 密钥把文件推上去。
+#
+# Secrets（仓库 Settings → Secrets → Actions）：
+#   VPS_HOST / VPS_USER / VPS_PORT / VPS_SSH_KEY
 
 name: Deploy to VPS
 
 on:
   push:
     branches: [main]
-  workflow_dispatch: # 允许在 GitHub 网页上点「手动运行」
+  workflow_dispatch:
 
 concurrency:
   group: deploy-vps
@@ -16,47 +21,84 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - name: Deploy over SSH
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup SSH key
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/vps_key
+          chmod 600 ~/.ssh/vps_key
+          # 接受主机密钥（非 22 端口）
+          ssh-keyscan -p "${{ secrets.VPS_PORT }}" -H "${{ secrets.VPS_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null || true
+
+      - name: Rsync code to VPS
+        env:
+          HOST: ${{ secrets.VPS_HOST }}
+          USER: ${{ secrets.VPS_USER }}
+          PORT: ${{ secrets.VPS_PORT }}
+        run: |
+          set -e
+          RSH="ssh -i $HOME/.ssh/vps_key -p ${PORT} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+
+          # 确保远端目录存在
+          $RSH "${USER}@${HOST}" "mkdir -p /opt/forgeboard/data"
+
+          # 同步代码；绝不覆盖线上密码与训练数据
+          rsync -az --delete \
+            --exclude '.git/' \
+            --exclude '.github/' \
+            --exclude '.env' \
+            --exclude '.env.*' \
+            --exclude 'data/store.json' \
+            --exclude 'data/*.bak*' \
+            --exclude '__pycache__/' \
+            --exclude '*.pyc' \
+            --exclude '.DS_Store' \
+            --exclude 'tests/' \
+            --exclude 'mockup/' \
+            --exclude 'docs/' \
+            -e "$RSH" \
+            ./ "${USER}@${HOST}:/opt/forgeboard/"
+
+          # 首次部署：若 VPS 还没有 store.json，用仓库里的作为初始数据
+          $RSH "${USER}@${HOST}" "test -f /opt/forgeboard/data/store.json" \
+            || rsync -az -e "$RSH" ./data/store.json "${USER}@${HOST}:/opt/forgeboard/data/store.json"
+
+          echo "Rsync done"
+
+      - name: Rebuild and restart on VPS
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
-          # 若 SSH 不是 22 端口，在 Secrets 里加 VPS_PORT，并取消下一行注释：
-          # port: ${{ secrets.VPS_PORT }}
+          port: ${{ secrets.VPS_PORT }}
           script_stop: true
           script: |
             set -e
             cd /opt/forgeboard
 
-            # 1) 先备份线上训练数据（防止 git 覆盖你的打卡记录）
-            mkdir -p /opt/forgeboard-backups
-            if [ -f data/store.json ]; then
-              cp -a data/store.json "/opt/forgeboard-backups/store.json.$(date +%Y%m%d-%H%M%S)"
-              cp -a data/store.json /tmp/forgeboard-store.json.bak
-            fi
-
-            # 2) 拉最新代码
-            git fetch origin main
-            git reset --hard origin/main
-
-            # 3) 恢复训练数据（.env 本来就不在 git 里，不会被覆盖）
-            if [ -f /tmp/forgeboard-store.json.bak ]; then
-              mkdir -p data
-              cp -a /tmp/forgeboard-store.json.bak data/store.json
-              rm -f /tmp/forgeboard-store.json.bak
-            fi
-
-            # 4) 确保有密码文件（首次需你手动创建过 .env）
             if [ ! -f .env ]; then
-              echo "ERROR: /opt/forgeboard/.env 不存在。请先按文档创建并设置 FORGEBOARD_PASSWORD"
+              echo "ERROR: /opt/forgeboard/.env 不存在"
+              echo "请先在 VPS 上执行："
+              echo "  cd /opt/forgeboard && cp .env.example .env && nano .env"
+              echo "  设置 FORGEBOARD_PASSWORD=你的密码"
               exit 1
             fi
 
-            # 5) 重建并启动
+            if [ ! -f data/store.json ]; then
+              echo "ERROR: data/store.json 缺失"
+              exit 1
+            fi
+
+            # 备份数据（每次部署留一份）
+            mkdir -p /opt/forgeboard-backups
+            cp -a data/store.json "/opt/forgeboard-backups/store.json.$(date +%Y%m%d-%H%M%S)"
+
             docker compose up -d --build
 
-            # 6) 简单健康检查
-            sleep 2
-            curl -sf http://127.0.0.1:8765/api/auth/status >/dev/null
+            sleep 3
+            curl -sf http://127.0.0.1:8765/api/auth/status
+            echo
             echo "Deploy OK"
