@@ -470,7 +470,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(raw)))
         # Dev: avoid sticky cached JS/CSS while iterating
-        if path.suffix in {".js", ".css", ".html"}:
+        if path.suffix in {".js", ".css", ".html", ".json"}:
             self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(raw)
