@@ -21,6 +21,30 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # 写入版本徽章用元数据（分支@短 SHA），避免「同一天多次更新看不出哪一版」
+      - name: Write build-info.json
+        run: |
+          python3 << 'PY'
+          import json, os
+          from datetime import datetime, timezone
+          sha = os.environ.get("GITHUB_SHA", "unknown")
+          ref = os.environ.get("GITHUB_REF_NAME") or os.environ.get("GITHUB_REF", "main")
+          if ref.startswith("refs/heads/"):
+              ref = ref[len("refs/heads/") :]
+          info = {
+              "ref": ref,
+              "sha": sha[:7],
+              "fullSha": sha,
+              "runId": os.environ.get("GITHUB_RUN_ID"),
+              "builtAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+          }
+          path = "app/static/build-info.json"
+          with open(path, "w", encoding="utf-8") as f:
+              json.dump(info, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+          print("build-info:", info)
+          PY
+
       # 用官方推荐方式加载私钥（避免 echo 弄坏多行密钥 → libcrypto error）
       - name: Start ssh-agent with deploy key
         uses: webfactory/ssh-agent@v0.9.1
