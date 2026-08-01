@@ -222,22 +222,35 @@ def build_forward_schedule(
         date_str = d.isoformat()
 
         if is_rest(rec):
+            # shiftSchedule True (default): rest freezes queues → later workouts push out.
+            # shiftSchedule False: skip one queue slot so the plan does not stretch.
+            shift = rec.get("shiftSchedule", True)
+            if shift is False and not tracks_exhausted():
+                preferred = order[workout_i % len(order)]
+                candidates = [preferred] + [t for t in order if t != preferred]
+                for tid in candidates:
+                    q = queues.get(tid, [])
+                    c = cursors.get(tid, 0)
+                    if c < len(q):
+                        cursors[tid] = c + 1
+                        workout_i += 1
+                        break
             out.append(
                 {
                     "date": date_str,
                     "dateLabel": fmt_date_cn(d),
                     "kind": "rest",
                     "status": "rest",
-                    "restReason": rec.get("restReason") or "休息",
+                    "restReason": rec.get("restReason") or ("跳过" if shift is False else "休息"),
                     "trackId": None,
                     "trackName": None,
                     "main": None,
-                    "consumesTrack": False,
+                    "consumesTrack": shift is False,
                     "extras": list(rec.get("extras") or []),
                     "completed": is_completed(rec),
                     "completedAt": rec.get("completedAt"),
                     "note": rec.get("note") or "",
-                    "shiftSchedule": rec.get("shiftSchedule", True),
+                    "shiftSchedule": shift is not False,
                 }
             )
             d += timedelta(days=1)
@@ -385,9 +398,13 @@ def track_progress(store: dict[str, Any], schedule: list[dict[str, Any]] | None 
     return ordered
 
 
-def review_weeks(store: dict[str, Any], n: int = 12) -> list[dict[str, Any]]:
+def review_weeks(
+    store: dict[str, Any],
+    n: int = 12,
+    schedule: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     """Aggregate completed sessions and duration for last n ISO weeks (Mon-start)."""
-    schedule = build_schedule(store)
+    schedule = schedule if schedule is not None else build_schedule(store)
     today = date.today()
     # map date -> duration
     by_day: dict[str, dict[str, int]] = {}

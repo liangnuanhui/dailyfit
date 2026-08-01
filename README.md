@@ -44,7 +44,7 @@ python3 -m app.server
 | 能力 | 说明 |
 | --- | --- |
 | 双轨排期 | Track B（Level Up→HIIT Hard）与 Track A（FORGE）隔天交替 |
-| 当天休息 | 不消耗队列，后续顺延 |
+| 当天休息 | **休息/顺延**（不消耗队列）或 **跳过今日课**（消耗槽位、不顺延） |
 | 改主课 / 加练 | 粘贴 YouTube 单集链接 |
 | 片库导入 | Playlist / 单集解析；**默认批量 yt-dlp 补全全部 duration** |
 | 计划日历 | **多月翻页**；**拖拽两天交换**内容 |
@@ -70,15 +70,13 @@ export GITHUB_BRANCH=main
 
 ```bash
 python3 -c "
-from tests.test_schedule import *
-from tests.test_keywords import *
-test_alternate_b_then_a()
-test_rest_does_not_consume_queue()
-test_override_video()
-test_extras_do_not_consume()
-test_day_label()
-test_keywords_strip_comeback_series()
-test_forge_lower_body()
+import importlib
+for mod in ('tests.test_schedule', 'tests.test_swap', 'tests.test_keywords'):
+    m = importlib.import_module(mod)
+    for name in dir(m):
+        if name.startswith('test_') and callable(getattr(m, name)):
+            getattr(m, name)()
+            print('PASS', name)
 print('OK')
 "
 ```

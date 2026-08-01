@@ -8,11 +8,39 @@
     parseResult: null,
     calYear: null,
     calMonth: null, // 0-based
+    /** When true, calendar month tracks server `today` (until user flips months) */
+    calFollowToday: true,
     dragDate: null,
     /** @type {string|null} first day selected for tap-to-swap (iPad/touch) */
     swapPick: null,
     auth: { authRequired: false, authenticated: true },
   };
+
+  /** Local calendar date YYYY-MM-DD (avoid UTC from toISOString near midnight). */
+  function localDateStr(d = new Date()) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+
+  function todayDateStr() {
+    return state.data?.today || localDateStr();
+  }
+
+  function isCalOnTodayMonth() {
+    const d = new Date(todayDateStr() + "T00:00:00");
+    return state.calYear === d.getFullYear() && state.calMonth === d.getMonth();
+  }
+
+  /** Snap calendar to the month that contains `today`. */
+  function syncCalToToday() {
+    const t = todayDateStr();
+    const d = new Date(t + "T00:00:00");
+    state.calYear = d.getFullYear();
+    state.calMonth = d.getMonth();
+    state.calFollowToday = true;
+  }
 
   /** Touch / coarse pointer: prefer tap-to-swap over HTML5 drag */
   function isCoarsePointer() {
@@ -122,11 +150,9 @@
     try {
       state.data = await api("/api/state");
       state.auth = state.data.auth || state.auth;
-      if (state.calYear == null) {
-        const t = state.data.today || new Date().toISOString().slice(0, 10);
-        const d = new Date(t + "T00:00:00");
-        state.calYear = d.getFullYear();
-        state.calMonth = d.getMonth();
+      // Follow current month on first load, after month rollover, or until user navigates away
+      if (state.calYear == null || state.calFollowToday) {
+        syncCalToToday();
       }
       render();
     } catch (e) {
@@ -231,7 +257,10 @@
 
   function calendarTag(row) {
     if (!row) return "";
-    if (row.kind === "rest") return escapeHtml(row.restReason || "休息");
+    if (row.kind === "rest") {
+      if (row.shiftSchedule === false) return escapeHtml(row.restReason || "跳过");
+      return escapeHtml(row.restReason || "休息");
+    }
     const kws = (row.main?.keywords || []).slice(0, 2).join(" ");
     const head = calendarSeriesHead(row);
     return `<b>${escapeHtml(head)}</b>${kws ? `<br/>${escapeHtml(kws)}` : ""}`;
@@ -295,11 +324,12 @@
       <section>
         <h3>当天操作</h3>
         <div class="action-grid">
-          <button class="btn danger" type="button" data-act="rest">${isRest ? "取消休息" : "休息 / 顺延"}</button>
           ${
             isRest
-              ? ""
-              : `<button class="btn" type="button" data-act="override">改主课视频</button>`
+              ? `<button class="btn danger" type="button" data-act="rest">取消休息</button>`
+              : `<button class="btn danger" type="button" data-act="rest">休息 / 顺延</button>
+                 <button class="btn" type="button" data-act="rest-skip">跳过今日课</button>
+                 <button class="btn" type="button" data-act="override">改主课视频</button>`
           }
           <button class="btn" type="button" data-act="extra">＋ 加练</button>
           ${
@@ -312,8 +342,12 @@
         </div>
         ${
           isRest
-            ? `<p style="margin:10px 0 0;font-size:12px;color:var(--faint)">休息日不消耗 Track、无需标记完成；可「取消休息」恢复训练，或加练。</p>`
-            : ""
+            ? `<p style="margin:10px 0 0;font-size:12px;color:var(--faint)">${
+                row.shiftSchedule === false
+                  ? "跳过：已消耗当日 Track 槽位，后续计划不顺延。"
+                  : "休息顺延：不消耗 Track，后面的课整体后移。"
+              } 可取消休息或加练。</p>`
+            : `<p style="margin:10px 0 0;font-size:12px;color:var(--faint)">休息/顺延：后面的课后移。跳过今日课：丢掉当天计划，后续日期不变。</p>`
         }
       </section>
       <section>
@@ -366,18 +400,23 @@
   async function onDayAction(act, row) {
     const dateStr = row.date;
     try {
-      if (act === "rest") {
+      if (act === "rest" || act === "rest-skip") {
         if (row.kind === "rest" || row.status === "rest") {
-          await patchDay(dateStr, { status: "planned", restReason: "" });
+          await patchDay(dateStr, {
+            status: "planned",
+            restReason: "",
+            shiftSchedule: true,
+          });
           toast("已取消休息");
         } else {
+          const skip = act === "rest-skip";
           await patchDay(dateStr, {
             status: "rest",
-            restReason: "休息",
-            shiftSchedule: true,
+            restReason: skip ? "跳过" : "休息",
+            shiftSchedule: !skip,
             completed: false,
           });
-          toast("已设为休息（顺延）");
+          toast(skip ? "已跳过今日课（不顺延）" : "已设为休息（顺延）");
         }
         return;
       }
@@ -722,8 +761,10 @@
       })
       .join("");
 
-    const list = schedule()
-      .slice(0, 50)
+    // List tracks the calendar month (not always from plan start in July)
+    const monthKey = `${year}-${String(month + 1).padStart(2, "0")}`;
+    const monthRows = schedule().filter((r) => r.date.startsWith(monthKey));
+    const list = monthRows
       .map(
         (r) => `
       <div class="tl-item">
@@ -783,8 +824,11 @@
         <p class="cal-legend">点选交换 · 桌面可拖拽 · 酸绿主课 · 蓝点加练 · 虚线休息</p>
       </div>
       <div class="card">
-        <h2>排期列表</h2>
-        <div class="timeline">${list}</div>
+        <h2>排期列表 · ${year}-${String(month + 1).padStart(2, "0")}</h2>
+        <div class="timeline">${
+          list ||
+          `<p class="note" style="padding:12px 0">本月暂无排期（可左右翻月，或点「本月」回到今天）</p>`
+        }</div>
       </div>`;
 
     bindOpen($("#view-plan"));
@@ -796,6 +840,8 @@
         state.calMonth = 11;
         state.calYear -= 1;
       }
+      // Resume auto-follow only when back on the month that contains today
+      state.calFollowToday = isCalOnTodayMonth();
       renderPlan();
     };
     $("#cal-next").onclick = () => {
@@ -804,13 +850,11 @@
         state.calMonth = 0;
         state.calYear += 1;
       }
+      state.calFollowToday = isCalOnTodayMonth();
       renderPlan();
     };
     $("#cal-today").onclick = () => {
-      const t = state.data.today;
-      const d = new Date(t + "T00:00:00");
-      state.calYear = d.getFullYear();
-      state.calMonth = d.getMonth();
+      syncCalToToday();
       renderPlan();
     };
     $("#swap-cancel").onclick = () => {
@@ -895,14 +939,19 @@
   }
 
   function renderLog() {
-    const rows = schedule().filter(
-      (r) => r.completed || r.kind === "rest" || r.date <= state.data.today
-    );
+    const today = state.data.today;
+    // Only through today (no future rests / future plan noise). Newest first.
+    const rows = schedule()
+      .filter((r) => r.date <= today)
+      .slice()
+      .reverse();
     const html = rows
       .map((r) => {
         const pills =
           r.kind === "rest"
-            ? `<span class="pill rest">休息</span>`
+            ? `<span class="pill rest">${
+                r.shiftSchedule === false ? "跳过" : "休息"
+              }</span>`
             : r.completed
               ? `<span class="pill ok">已完成</span>`
               : `<span class="pill acid">计划中</span>`;
@@ -923,7 +972,9 @@
             }</strong>
             <p>${
               r.kind === "rest"
-                ? "队列未推进"
+                ? r.shiftSchedule === false
+                  ? "已跳过当日课 · 计划不顺延"
+                  : "休息顺延 · 队列未推进"
                 : escapeHtml(r.main?.title || "") +
                   (r.main?.durationSec ? ` · ${fmtMin(r.main.durationSec)}` : "")
             }</p>
@@ -934,7 +985,7 @@
 
     $("#view-log").innerHTML = `
       <div class="topbar">
-        <div><h1>训练记录</h1><p>完成 / 休息 / 加练流水。</p></div>
+        <div><h1>训练记录</h1><p>截至今天的完成 / 休息 / 计划流水（新→旧）。</p></div>
         <div class="top-actions">
           <button class="btn" type="button" id="export-md-2">导出 Markdown</button>
         </div>
@@ -1354,6 +1405,14 @@ GITHUB_BRANCH=main</pre>
   });
   $("#login-password").addEventListener("keydown", (e) => {
     if (e.key === "Enter") $("#login-btn").click();
+  });
+
+  // Tab left open overnight / across midnight: pull new `today` when visible again
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible" || !state.data) return;
+    if (localDateStr() !== state.data.today) {
+      refresh().catch(() => {});
+    }
   });
 
   checkAuthAndLoad();

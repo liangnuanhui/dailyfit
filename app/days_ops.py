@@ -24,9 +24,13 @@ def _default_rec(date_str: str) -> dict[str, Any]:
     }
 
 
-def snapshot_day(store: dict[str, Any], date_str: str) -> dict[str, Any]:
+def snapshot_day(
+    store: dict[str, Any],
+    date_str: str,
+    schedule: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Capture what the user sees on a date (for swap)."""
-    schedule = build_schedule(store)
+    schedule = schedule if schedule is not None else build_schedule(store)
     row = find_day(schedule, date_str)
     rec = store.get("days", {}).get(date_str) or _default_rec(date_str)
 
@@ -44,6 +48,9 @@ def snapshot_day(store: dict[str, Any], date_str: str) -> dict[str, Any]:
         }
 
     if row.get("kind") == "rest":
+        shift = row.get("shiftSchedule", True)
+        if shift is None:
+            shift = True
         return {
             "kind": "rest",
             "extras": list(row.get("extras") or []),
@@ -53,7 +60,9 @@ def snapshot_day(store: dict[str, Any], date_str: str) -> dict[str, Any]:
             "restReason": row.get("restReason") or rec.get("restReason") or "休息",
             "videoId": None,
             "status": "rest",
-            "consumeTrack": False,
+            # Skip-rest consumes a track slot; defer-rest does not
+            "consumeTrack": shift is False,
+            "shiftSchedule": shift is not False,
         }
 
     main = row.get("main") or {}
@@ -86,6 +95,13 @@ def apply_snapshot(store: dict[str, Any], date_str: str, snap: dict[str, Any]) -
         day["restReason"] = snap.get("restReason") or "休息"
         day["mainOverrideVideoId"] = None
         day["consumeTrack"] = False
+        # Prefer explicit shiftSchedule; fall back to consumeTrack (skip = no shift)
+        if "shiftSchedule" in snap and snap["shiftSchedule"] is not None:
+            day["shiftSchedule"] = bool(snap["shiftSchedule"])
+        elif snap.get("consumeTrack") is True:
+            day["shiftSchedule"] = False
+        else:
+            day["shiftSchedule"] = True
         day["completed"] = False
         day["completedAt"] = None
         return
@@ -115,8 +131,10 @@ def apply_snapshot(store: dict[str, Any], date_str: str, snap: dict[str, Any]) -
 def swap_days(store: dict[str, Any], date_a: str, date_b: str) -> dict[str, Any]:
     if date_a == date_b:
         raise ValueError("不能与自己交换")
-    snap_a = snapshot_day(store, date_a)
-    snap_b = snapshot_day(store, date_b)
+    # One simulation for both sides (swap is view-based)
+    schedule = build_schedule(store)
+    snap_a = snapshot_day(store, date_a, schedule)
+    snap_b = snapshot_day(store, date_b, schedule)
     apply_snapshot(store, date_a, snap_b)
     apply_snapshot(store, date_b, snap_a)
     return store

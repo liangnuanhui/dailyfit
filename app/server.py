@@ -78,7 +78,8 @@ def state_payload(store: dict[str, Any]) -> dict[str, Any]:
         "progress": track_progress(store, schedule),
         "today": today,
         "todayRow": today_row,
-        "reviewWeeks": review_weeks(store, 12),
+        # Reuse schedule — avoid a second full simulation on every /api/state
+        "reviewWeeks": review_weeks(store, 12, schedule),
         "auth": auth.auth_status(None),  # filled by handler with real token
         "sync": sync_status(),
     }

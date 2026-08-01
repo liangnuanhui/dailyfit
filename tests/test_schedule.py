@@ -106,6 +106,31 @@ def test_rest_does_not_consume_queue():
     assert sched[3]["trackId"] == "A"
 
 
+def test_rest_without_shift_skips_queue_slot():
+    """shiftSchedule=False: rest still burns one track slot so plan does not stretch."""
+    store = base_store()
+    store["days"]["2026-07-25"] = {
+        "date": "2026-07-25",
+        "status": "rest",
+        "restReason": "跳过",
+        "shiftSchedule": False,
+        "mainOverrideVideoId": None,
+        "extras": [],
+        "completed": False,
+        "completedAt": None,
+        "note": "",
+    }
+    sched = build_schedule(store)
+    assert sched[0]["date"] == "2026-07-24" and sched[0]["main"]["id"] == "b1"
+    assert sched[1]["kind"] == "rest" and sched[1]["shiftSchedule"] is False
+    # Without rest, 7/25 would take A/a1; skip burns that slot.
+    # 7/26 preferred is B → b2 (plan does not stretch: a1 is gone, not deferred)
+    assert sched[2]["date"] == "2026-07-26"
+    assert sched[2]["main"]["id"] == "b2"
+    assert sched[2]["trackId"] == "B"
+    assert sched[3]["main"]["id"] == "a2"
+
+
 def test_history_counts_toward_progress_and_calendar():
     from app.schedule import track_progress
 
