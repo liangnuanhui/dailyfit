@@ -24,6 +24,14 @@ def playlist_id_from_url(url: str) -> str | None:
     return m.group(1) if m else None
 
 
+def watch_url(video_id: str | None = None, source_url: str | None = None) -> str | None:
+    """Canonical watch URL from 0s. Drops t=/start= timestamps and playlist companions."""
+    vid = video_id or (video_id_from_url(source_url) if source_url else None)
+    if not vid:
+        return source_url
+    return f"https://www.youtube.com/watch?v={vid}"
+
+
 def video_id_from_url(url: str) -> str | None:
     u = urlparse(url)
     if u.hostname and "youtu.be" in u.hostname:
@@ -63,14 +71,10 @@ def _normalize_video(entry: dict[str, Any], playlist_id: str | None = None, sour
     duration = entry.get("duration")
     if duration is None:
         duration = duration_from_title(title)
-    url = entry.get("webpage_url") or entry.get("original_url")
-    if not url or (vid and "googlevideo.com" in str(url)):
-        if vid:
-            url = f"https://www.youtube.com/watch?v={vid}"
-            if playlist_id:
-                url += f"&list={playlist_id}"
-        else:
-            url = entry.get("url")
+    url = watch_url(
+        vid,
+        entry.get("webpage_url") or entry.get("original_url") or entry.get("url"),
+    )
     return {
         "id": vid,
         "title": title,

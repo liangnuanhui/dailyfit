@@ -46,10 +46,12 @@ def hydrate_extra(store: dict[str, Any], extra: dict[str, Any] | None) -> dict[s
         return extra
     extra["id"] = vid
     extra["videoId"] = vid
+    from app.youtube import watch_url
+
+    extra["url"] = watch_url(vid, extra.get("url"))
     lib = (store.get("library") or {}).get("videos") or {}
     libv = lib.get(vid)
     if not libv:
-        extra.setdefault("url", f"https://www.youtube.com/watch?v={vid}")
         return extra
     if not extra.get("title") or _looks_like_url(extra.get("title")):
         extra["title"] = libv.get("title") or extra.get("title")
@@ -57,8 +59,6 @@ def hydrate_extra(store: dict[str, Any], extra: dict[str, Any] | None) -> dict[s
         extra["durationSec"] = libv.get("durationSec")
     if not extra.get("keywords"):
         extra["keywords"] = list(libv.get("keywords") or [])
-    if not extra.get("url") or "list=" in str(extra.get("url") or ""):
-        extra["url"] = libv.get("url") or extra.get("url")
     if extra.get("dayLabel") is None and libv.get("dayLabel") is not None:
         extra["dayLabel"] = libv.get("dayLabel")
     return extra
@@ -105,17 +105,11 @@ def apply_fetched_video(
         extra["keywords"] = list(video.get("keywords") or [])
     if extra.get("dayLabel") is None and video.get("dayLabel") is not None:
         extra["dayLabel"] = video.get("dayLabel")
-    if not extra.get("url"):
-        extra["url"] = (
-            video.get("url")
-            if video.get("url") and "googlevideo.com" not in str(video.get("url"))
-            else (f"https://www.youtube.com/watch?v={vid}" if vid else extra.get("url"))
-        )
+    from app.youtube import watch_url
+
+    extra["url"] = watch_url(vid, extra.get("url") or video.get("url"))
     if vid:
-        watch = video.get("url") or ""
-        if "youtube.com" not in watch and "youtu.be" not in watch:
-            watch = f"https://www.youtube.com/watch?v={vid}"
-        _remember_library_video(store, {**video, "id": vid, "url": watch})
+        _remember_library_video(store, {**video, "id": vid, "url": watch_url(vid, extra.get("url"))})
     return extra
 
 

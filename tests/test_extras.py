@@ -50,6 +50,21 @@ def test_named_extra_without_id_is_unchanged():
     assert hydrate_extra(store, extra) == extra
 
 
+def test_hydrate_strips_youtube_timestamp():
+    store = base_store()
+    extra = hydrate_extra(
+        store,
+        {
+            "title": "core extra",
+            "url": "https://www.youtube.com/watch?v=a1&t=568s",
+            "durationSec": 800,
+            "videoId": "a1",
+        },
+    )
+    assert extra["url"] == "https://www.youtube.com/watch?v=a1"
+    assert "t=" not in extra["url"]
+
+
 def test_repair_store_extras_writes_library_metadata():
     store = base_store()
     store["days"]["2026-07-24"] = _day_with_extra(
@@ -119,7 +134,7 @@ def test_repair_fetches_unknown_youtube_extra():
     assert extra["title"] == "15 Min Standing Abs Workout"
     assert extra["durationSec"] == 960
     assert extra["videoId"] == "kIwUE2qmR5M"
-    assert extra["url"] == UNKNOWN_URL
+    assert extra["url"] == "https://www.youtube.com/watch?v=kIwUE2qmR5M"
     assert store["library"]["videos"]["kIwUE2qmR5M"]["title"] == "15 Min Standing Abs Workout"
     with (
         patch("app.youtube.oembed_lookup", return_value=None),

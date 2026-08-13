@@ -195,6 +195,21 @@
     }
   }
 
+  function watchUrl(vid, fallback) {
+    return vid ? `https://www.youtube.com/watch?v=${vid}` : fallback;
+  }
+
+  function extraOpenUrl(ex) {
+    return watchUrl(ex?.videoId || ex?.id, ex?.url);
+  }
+
+  function extraTitleLink(ex, prefix) {
+    const label = escapeHtml((prefix || "") + (ex.title || ex.url || "加练"));
+    const href = extraOpenUrl(ex);
+    if (!href) return `<span>${label}</span>`;
+    return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener">${label}</a>`;
+  }
+
   function extraFromLibrary(url, titleHint) {
     const vid = videoIdFromUrl(url);
     const lib = vid && state.data?.store?.library?.videos?.[vid];
@@ -203,13 +218,13 @@
         videoId: lib.id || vid,
         id: lib.id || vid,
         title: lib.title || titleHint || url,
-        url: lib.url || url,
+        url: watchUrl(lib.id || vid, lib.url || url),
         durationSec: lib.durationSec ?? null,
         keywords: lib.keywords || [],
       };
     }
     if (vid) {
-      return { videoId: vid, id: vid, title: titleHint || url, url, durationSec: null };
+      return { videoId: vid, id: vid, title: titleHint || url, url: watchUrl(vid, url), durationSec: null };
     }
     return null;
   }
@@ -393,7 +408,7 @@
                 .map(
                   (ex, i) => `
             <div class="extra-row">
-              <span>${escapeHtml(ex.title || ex.url || "加练")} · ${fmtMin(ex.durationSec)}</span>
+              <span>${extraTitleLink(ex)} · ${fmtMin(ex.durationSec)}</span>
               <button class="btn ghost" type="button" data-del-extra="${i}" style="padding:6px 10px">删</button>
             </div>`
                 )
@@ -523,7 +538,7 @@
               videoId: v.id,
               id: v.id,
               title: v.title,
-              url: v.url,
+              url: watchUrl(v.id, v.url),
               durationSec: v.durationSec,
               keywords: v.keywords,
             },
@@ -725,9 +740,7 @@
                     ${(row?.extras || [])
                       .map(
                         (ex) =>
-                          `<div class="extra-row"><span>＋ ${escapeHtml(
-                            ex.title || "加练"
-                          )}</span></div>`
+                          `<div class="extra-row">${extraTitleLink(ex, "＋ ")}</div>`
                       )
                       .join("")}
                   </div>`

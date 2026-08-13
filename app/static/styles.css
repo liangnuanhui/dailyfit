@@ -355,6 +355,13 @@
       font-size: 13px;
     }
     .extra-row span { color: var(--sky); font-weight: 500; }
+    .extra-row a {
+      color: var(--sky);
+      font-weight: 500;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+    .extra-row a:hover { color: var(--acid); }
 
     /* Stats strip */
     .stat {
