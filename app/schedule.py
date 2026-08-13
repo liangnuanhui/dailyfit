@@ -15,6 +15,73 @@ def fmt_date_cn(d: date) -> str:
     return f"{d.month}月{d.day}日（{wd[d.weekday()]}）"
 
 
+def extra_video_id(extra: dict[str, Any] | None) -> str | None:
+    extra = extra or {}
+    vid = extra.get("videoId") or extra.get("id")
+    if vid:
+        return str(vid)
+    from app.youtube import video_id_from_url
+
+    for key in ("url", "title"):
+        val = extra.get(key)
+        if isinstance(val, str) and val.strip():
+            found = video_id_from_url(val.strip())
+            if found:
+                return found
+    return None
+
+
+def _looks_like_url(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    t = value.strip().lower()
+    return t.startswith("http://") or t.startswith("https://") or "youtube.com/" in t or "youtu.be/" in t
+
+
+def hydrate_extra(store: dict[str, Any], extra: dict[str, Any] | None) -> dict[str, Any]:
+    """Fill title/duration/id from the video library when an extra is a bare URL."""
+    extra = dict(extra or {})
+    vid = extra_video_id(extra)
+    if not vid:
+        return extra
+    extra["id"] = vid
+    extra["videoId"] = vid
+    lib = (store.get("library") or {}).get("videos") or {}
+    libv = lib.get(vid)
+    if not libv:
+        extra.setdefault("url", f"https://www.youtube.com/watch?v={vid}")
+        return extra
+    if not extra.get("title") or _looks_like_url(extra.get("title")):
+        extra["title"] = libv.get("title") or extra.get("title")
+    if extra.get("durationSec") is None and libv.get("durationSec") is not None:
+        extra["durationSec"] = libv.get("durationSec")
+    if not extra.get("keywords"):
+        extra["keywords"] = list(libv.get("keywords") or [])
+    if not extra.get("url") or "list=" in str(extra.get("url") or ""):
+        extra["url"] = libv.get("url") or extra.get("url")
+    if extra.get("dayLabel") is None and libv.get("dayLabel") is not None:
+        extra["dayLabel"] = libv.get("dayLabel")
+    return extra
+
+
+def extras_view(store: dict[str, Any], extras: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    return [hydrate_extra(store, ex) for ex in extras or []]
+
+
+def repair_store_extras(store: dict[str, Any]) -> int:
+    """Persist library metadata onto URL-only extras. Returns extras changed."""
+    changed = 0
+    for rec in (store.get("days") or {}).values():
+        extras = rec.get("extras") or []
+        if not extras:
+            continue
+        repaired = extras_view(store, extras)
+        if repaired != extras:
+            rec["extras"] = repaired
+            changed += sum(1 for a, b in zip(repaired, extras) if a != b)
+    return changed
+
+
 def video_view(store: dict[str, Any], video_id: str | None) -> dict[str, Any] | None:
     if not video_id:
         return None
@@ -143,7 +210,7 @@ def build_history_rows(store: dict[str, Any]) -> list[dict[str, Any]]:
                 "consumesTrack": True,
                 "fromHistory": True,
                 "main": main,
-                "extras": list(h.get("extras") or []),
+                "extras": extras_view(store, h.get("extras") or []),
                 "completed": bool(completed),
                 "completedAt": h.get("completedAt") or (f"{date_str}T12:00:00" if completed else None),
                 "note": h.get("note") or "历史完成（计划开始前）",
@@ -207,7 +274,7 @@ def build_forward_schedule(
             "consumesTrack": False,
             "fromHistory": False,
             "main": main,
-            "extras": list(rec.get("extras") or []),
+            "extras": extras_view(store, rec.get("extras") or []),
             "completed": is_completed(rec),
             "completedAt": rec.get("completedAt"),
             "note": rec.get("note") or "",
@@ -246,7 +313,7 @@ def build_forward_schedule(
                     "trackName": None,
                     "main": None,
                     "consumesTrack": shift is False,
-                    "extras": list(rec.get("extras") or []),
+                    "extras": extras_view(store, rec.get("extras") or []),
                     "completed": is_completed(rec),
                     "completedAt": rec.get("completedAt"),
                     "note": rec.get("note") or "",
@@ -308,7 +375,7 @@ def build_forward_schedule(
             "consumesTrack": True,
             "fromHistory": False,
             "main": main,
-            "extras": list(rec.get("extras") or []),
+            "extras": extras_view(store, rec.get("extras") or []),
             "completed": is_completed(rec),
             "completedAt": rec.get("completedAt"),
             "note": rec.get("note") or "",

@@ -179,6 +179,41 @@
     return m;
   }
 
+  function videoIdFromUrl(raw) {
+    try {
+      const u = new URL(raw);
+      const host = u.hostname || "";
+      if (host.includes("youtu.be")) {
+        return u.pathname.replace(/^\//, "").split("/")[0] || null;
+      }
+      const v = u.searchParams.get("v");
+      if (v) return v;
+      const m = (u.pathname || "").match(/\/shorts\/([A-Za-z0-9_-]+)/);
+      return m ? m[1] : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function extraFromLibrary(url, titleHint) {
+    const vid = videoIdFromUrl(url);
+    const lib = vid && state.data?.store?.library?.videos?.[vid];
+    if (lib) {
+      return {
+        videoId: lib.id || vid,
+        id: lib.id || vid,
+        title: lib.title || titleHint || url,
+        url: lib.url || url,
+        durationSec: lib.durationSec ?? null,
+        keywords: lib.keywords || [],
+      };
+    }
+    if (vid) {
+      return { videoId: vid, id: vid, title: titleHint || url, url, durationSec: null };
+    }
+    return null;
+  }
+
   function fmtMin(sec) {
     if (sec == null) return "—";
     const m = Math.round(sec / 60);
@@ -455,7 +490,14 @@
     $("#link-go").onclick = async () => {
       const url = $("#link-url").value.trim();
       if (!url) return toast("请输入链接");
+      const titleHint = $("#link-title").value.trim();
       try {
+        const fromLib = extraFromLibrary(url, titleHint);
+        if (mode === "extra" && fromLib?.title && fromLib.title !== url && fromLib.durationSec != null) {
+          await patchDay(dateStr, { addExtra: fromLib });
+          toast("已添加加练");
+          return;
+        }
         toast("解析中…");
         const parsed = await api("/api/parse", {
           method: "POST",
@@ -489,10 +531,16 @@
           toast("已添加加练");
         }
       } catch (e) {
-        const title = $("#link-title").value.trim() || url;
         if (mode === "extra") {
-          await patchDay(dateStr, { addExtra: { title, url, durationSec: null } });
-          toast("已用标题添加加练");
+          const resolved = extraFromLibrary(url, titleHint);
+          await patchDay(dateStr, {
+            addExtra: resolved || { title: titleHint || url, url, durationSec: null },
+          });
+          toast(
+            resolved?.durationSec != null
+              ? "解析失败，已从片库补全加练"
+              : "解析失败，已添加加练（无时长）"
+          );
         } else toast("解析失败: " + e.message);
       }
     };

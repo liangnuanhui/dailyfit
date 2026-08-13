@@ -80,6 +80,27 @@ def _normalize_video(entry: dict[str, Any], playlist_id: str | None = None, sour
     }
 
 
+def parse_or_library(
+    url: str,
+    library_videos: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Parse a YouTube URL; if yt-dlp fails, reuse a library video with the same id."""
+    try:
+        return parse_url(url)
+    except ParseError:
+        vid = video_id_from_url(url)
+        lib = (library_videos or {}).get(vid) if vid else None
+        if not lib:
+            raise
+        return {
+            "type": "video",
+            "playlistId": lib.get("playlistId"),
+            "title": lib.get("title"),
+            "url": lib.get("url") or url,
+            "videos": [{**lib, "id": vid}],
+        }
+
+
 def parse_url(url: str) -> dict[str, Any]:
     url = url.strip()
     if not url:

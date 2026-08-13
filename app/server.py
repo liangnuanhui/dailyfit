@@ -16,10 +16,23 @@ from app import auth
 from app.days_ops import swap_days
 from app.export_md import export_markdown
 from app.models import ROOT, ensure_day, load_store, save_store
-from app.schedule import build_schedule, find_day, review_weeks, track_progress
+from app.schedule import (
+    build_schedule,
+    extras_view,
+    find_day,
+    hydrate_extra,
+    repair_store_extras,
+    review_weeks,
+    track_progress,
+)
 from app.sync_github import SyncError, pull_store, push_store
 from app.sync_github import status as sync_status
-from app.youtube import ParseError, enrich_durations, enrich_library_videos, parse_url
+from app.youtube import (
+    ParseError,
+    enrich_durations,
+    enrich_library_videos,
+    parse_or_library,
+)
 
 HOST = os.environ.get("FORGEBOARD_HOST", "127.0.0.1")
 PORT = int(os.environ.get("FORGEBOARD_PORT", "8765"))
@@ -69,6 +82,8 @@ def read_json(handler: BaseHTTPRequestHandler) -> dict[str, Any]:
 
 
 def state_payload(store: dict[str, Any]) -> dict[str, Any]:
+    if repair_store_extras(store):
+        save_store(store)
     schedule = build_schedule(store)
     today = date.today().isoformat()
     today_row = find_day(schedule, today)
@@ -220,7 +235,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/parse":
             url = (data.get("url") or "").strip()
-            result = parse_url(url)
+            result = parse_or_library(url, store.get("library", {}).get("videos"))
             # default: enrich ALL durations unless explicitly false
             if data.get("enrichDurations", True):
                 result["videos"] = enrich_durations(result["videos"], limit=None)
@@ -322,7 +337,7 @@ class Handler(BaseHTTPRequestHandler):
         if "note" in data:
             day["note"] = data["note"]
         if "extras" in data:
-            day["extras"] = data["extras"]
+            day["extras"] = extras_view(store, data["extras"])
         if "completed" in data:
             day["completed"] = bool(data["completed"])
             if day["completed"]:
@@ -353,7 +368,7 @@ class Handler(BaseHTTPRequestHandler):
                     day["consumeTrack"] = False
 
         if data.get("addExtra"):
-            extra = data["addExtra"]
+            extra = hydrate_extra(store, data["addExtra"])
             day.setdefault("extras", []).append(extra)
             vid = extra.get("videoId") or extra.get("id")
             if vid and extra.get("title"):
