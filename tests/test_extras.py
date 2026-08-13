@@ -110,7 +110,10 @@ def test_repair_fetches_unknown_youtube_extra():
         assert "kIwUE2qmR5M" in url
         return {"type": "video", "videos": [fetched]}
 
-    with patch("app.youtube.parse_url", fake_parse):
+    with (
+        patch("app.youtube.oembed_lookup", return_value=None),
+        patch("app.youtube.parse_url", fake_parse),
+    ):
         assert repair_store_extras(store) == 1
     extra = store["days"]["2026-07-24"]["extras"][0]
     assert extra["title"] == "15 Min Standing Abs Workout"
@@ -118,8 +121,64 @@ def test_repair_fetches_unknown_youtube_extra():
     assert extra["videoId"] == "kIwUE2qmR5M"
     assert extra["url"] == UNKNOWN_URL
     assert store["library"]["videos"]["kIwUE2qmR5M"]["title"] == "15 Min Standing Abs Workout"
-    with patch("app.youtube.parse_url", fake_parse):
+    with (
+        patch("app.youtube.oembed_lookup", return_value=None),
+        patch("app.youtube.parse_url", fake_parse),
+    ):
         assert repair_store_extras(store) == 0
+
+
+def test_repair_uses_oembed_when_ytdlp_blocked():
+    store = base_store()
+    store["days"]["2026-07-24"] = _day_with_extra(
+        {"title": UNKNOWN_URL, "url": UNKNOWN_URL, "durationSec": None}
+    )
+
+    def boom(_url):
+        raise ParseError("Sign in to confirm you’re not a bot")
+
+    with (
+        patch("app.youtube.parse_url", boom),
+        patch(
+            "app.youtube.oembed_lookup",
+            return_value={
+                "id": "kIwUE2qmR5M",
+                "title": "20 Min NO REPEAT Full Body HYROX Workout | Dumbbells Only | PROJECT ROX",
+                "url": "https://www.youtube.com/watch?v=kIwUE2qmR5M",
+                "durationSec": 1200,
+                "keywords": ["hyrox"],
+                "dayLabel": None,
+            },
+        ),
+    ):
+        assert repair_store_extras(store) == 1
+    extra = store["days"]["2026-07-24"]["extras"][0]
+    assert extra["title"].startswith("20 Min NO REPEAT")
+    assert extra["durationSec"] == 1200
+    assert extra["videoId"] == "kIwUE2qmR5M"
+
+
+def test_parse_or_library_falls_back_to_oembed():
+    def boom(*_a, **_k):
+        raise ParseError("Sign in to confirm you’re not a bot")
+
+    with (
+        patch("app.youtube._run_yt_dlp", boom),
+        patch(
+            "app.youtube.oembed_lookup",
+            return_value={
+                "id": "kIwUE2qmR5M",
+                "title": "20 Min NO REPEAT Full Body HYROX Workout",
+                "url": "https://www.youtube.com/watch?v=kIwUE2qmR5M",
+                "durationSec": 1200,
+                "keywords": [],
+                "dayLabel": None,
+            },
+        ),
+    ):
+        result = parse_or_library(UNKNOWN_URL, {})
+    assert result["videos"][0]["title"].startswith("20 Min")
+    assert result["videos"][0]["durationSec"] == 1200
 
 
 def test_repair_unknown_extra_keeps_url_if_fetch_fails():
@@ -131,7 +190,10 @@ def test_repair_unknown_extra_keeps_url_if_fetch_fails():
     def boom(_url):
         raise ParseError("yt-dlp failed")
 
-    with patch("app.youtube.parse_url", boom):
+    with (
+        patch("app.youtube.parse_url", boom),
+        patch("app.youtube.oembed_lookup", return_value=None),
+    ):
         repair_store_extras(store)
     extra = store["days"]["2026-07-24"]["extras"][0]
     assert extra["title"] == UNKNOWN_URL

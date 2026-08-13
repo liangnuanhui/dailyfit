@@ -124,13 +124,18 @@ def fetch_and_fill_extra(store: dict[str, Any], extra: dict[str, Any] | None) ->
     extra = hydrate_extra(store, extra)
     if not extra_needs_fetch(extra):
         return extra
-    from app.youtube import ParseError, parse_url
+    from app.youtube import ParseError, oembed_lookup, parse_url
 
     url = extra.get("url") if _looks_like_url(extra.get("url")) else None
     if not url and extra_video_id(extra):
         url = f"https://www.youtube.com/watch?v={extra_video_id(extra)}"
     if not url:
         return extra
+    oe = oembed_lookup(url)
+    if oe:
+        extra = apply_fetched_video(store, extra, oe)
+        if not extra_needs_fetch(extra):
+            return extra
     try:
         result = parse_url(url)
     except ParseError:

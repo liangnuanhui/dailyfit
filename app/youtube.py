@@ -6,7 +6,8 @@ import json
 import re
 import subprocess
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
+from urllib.request import Request, urlopen
 
 from app.keywords import duration_from_title, extract_day_label, extract_keywords
 
@@ -83,24 +84,62 @@ def _normalize_video(entry: dict[str, Any], playlist_id: str | None = None, sour
     }
 
 
+def oembed_lookup(url: str) -> dict[str, Any] | None:
+    """Title (and title-derived duration) via YouTube oEmbed — works when yt-dlp is bot-blocked."""
+    vid = video_id_from_url(url)
+    watch = f"https://www.youtube.com/watch?v={vid}" if vid else (url or "").strip()
+    if not watch:
+        return None
+    endpoint = "https://www.youtube.com/oembed?format=json&url=" + quote(watch, safe="")
+    try:
+        req = Request(endpoint, headers={"User-Agent": "ForgeBoard/1.0"})
+        with urlopen(req, timeout=12) as resp:
+            data = json.loads(resp.read().decode("utf-8") or "{}")
+    except Exception:
+        return None
+    title = (data.get("title") or "").strip()
+    if not title:
+        return None
+    duration = duration_from_title(title)
+    return {
+        "id": vid,
+        "title": title,
+        "url": watch,
+        "durationSec": int(duration) if duration is not None else None,
+        "keywords": extract_keywords(title),
+        "dayLabel": extract_day_label(title),
+        "playlistId": playlist_id_from_url(url),
+        "sourceName": data.get("author_name") or "",
+    }
+
+
 def parse_or_library(
     url: str,
     library_videos: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Parse a YouTube URL; if yt-dlp fails, reuse a library video with the same id."""
+    """Parse a YouTube URL; if yt-dlp fails, reuse library then oEmbed."""
     try:
         return parse_url(url)
     except ParseError:
         vid = video_id_from_url(url)
         lib = (library_videos or {}).get(vid) if vid else None
-        if not lib:
+        if lib:
+            return {
+                "type": "video",
+                "playlistId": lib.get("playlistId"),
+                "title": lib.get("title"),
+                "url": lib.get("url") or url,
+                "videos": [{**lib, "id": vid}],
+            }
+        oe = oembed_lookup(url)
+        if not oe:
             raise
         return {
             "type": "video",
-            "playlistId": lib.get("playlistId"),
-            "title": lib.get("title"),
-            "url": lib.get("url") or url,
-            "videos": [{**lib, "id": vid}],
+            "playlistId": oe.get("playlistId"),
+            "title": oe.get("title"),
+            "url": oe.get("url") or url,
+            "videos": [oe],
         }
 
 
