@@ -11,7 +11,9 @@
     /** When true, calendar month tracks server `today` (until user flips months) */
     calFollowToday: true,
     dragDate: null,
-    /** @type {string|null} first day selected for tap-to-swap (iPad/touch) */
+    /** When true, calendar taps pick days to swap instead of opening the drawer. */
+    swapMode: false,
+    /** @type {string|null} first day selected while swapMode is on */
     swapPick: null,
     auth: { authRequired: false, authenticated: true },
   };
@@ -54,30 +56,96 @@
     }
   }
 
+  function shortMd(dateStr) {
+    if (!dateStr || dateStr.length < 10) return dateStr || "";
+    return `${+dateStr.slice(5, 7)}/${+dateStr.slice(8, 10)}`;
+  }
+
+  function updateSwapUi() {
+    const toggle = $("#swap-toggle");
+    const cancel = $("#swap-cancel");
+    const hint = $("#swap-hint");
+    const grid = $("#cal-grid");
+    if (toggle) {
+      toggle.classList.toggle("swap-on", !!state.swapMode);
+      toggle.textContent = state.swapMode ? "交换中" : "交换";
+      toggle.setAttribute("aria-pressed", state.swapMode ? "true" : "false");
+    }
+    if (cancel) cancel.hidden = !state.swapMode;
+    if (grid) grid.classList.toggle("swap-mode", !!state.swapMode);
+    $$("#cal-grid .swap-selected").forEach((el) => el.classList.remove("swap-selected"));
+    if (state.swapPick) {
+      const el = $(`#cal-grid [data-date="${state.swapPick}"]`);
+      if (el) el.classList.add("swap-selected");
+    }
+    if (hint) {
+      if (!state.swapMode) {
+        hint.hidden = true;
+        hint.textContent = "";
+      } else if (state.swapPick) {
+        hint.hidden = false;
+        hint.textContent = `已选 ${shortMd(state.swapPick)} · 再点另一天，确认后交换`;
+      } else {
+        hint.hidden = false;
+        hint.textContent = "交换模式：点第一天，再点第二天。点「取消」退出。";
+      }
+    }
+  }
+
   function clearSwapPick() {
     state.swapPick = null;
-    $$("#cal-grid .swap-selected").forEach((el) => el.classList.remove("swap-selected"));
-    const btn = $("#swap-cancel");
-    if (btn) btn.hidden = true;
-    const hint = $("#swap-hint");
-    if (hint) {
-      hint.hidden = true;
-      hint.textContent = "";
-    }
+    updateSwapUi();
+  }
+
+  function exitSwapMode(msg) {
+    state.swapMode = false;
+    state.swapPick = null;
+    updateSwapUi();
+    if (msg) toast(msg);
+  }
+
+  function enterSwapMode() {
+    state.swapMode = true;
+    state.swapPick = null;
+    updateSwapUi();
+    toast("交换模式：先点一天，再点另一天");
   }
 
   function setSwapPick(dateStr) {
     state.swapPick = dateStr;
-    $$("#cal-grid .swap-selected").forEach((el) => el.classList.remove("swap-selected"));
-    const el = $(`#cal-grid [data-date="${dateStr}"]`);
-    if (el) el.classList.add("swap-selected");
-    const btn = $("#swap-cancel");
-    if (btn) btn.hidden = false;
-    const hint = $("#swap-hint");
-    if (hint) {
-      hint.hidden = false;
-      hint.textContent = `已选 ${dateStr.slice(5)} · 再点另一天交换，点同一天打开详情`;
-    }
+    updateSwapUi();
+  }
+
+  function askConfirm(message) {
+    return new Promise((resolve) => {
+      const existing = $("#confirm-gate");
+      if (existing) existing.remove();
+      const wrap = document.createElement("div");
+      wrap.id = "confirm-gate";
+      wrap.className = "confirm-gate";
+      wrap.innerHTML = `
+        <div class="confirm-card" role="dialog" aria-modal="true">
+          <p>${escapeHtml(message)}</p>
+          <div class="confirm-actions">
+            <button class="btn" type="button" data-confirm="no">取消</button>
+            <button class="btn primary" type="button" data-confirm="yes">交换</button>
+          </div>
+        </div>`;
+      const finish = (ok) => {
+        wrap.remove();
+        resolve(ok);
+      };
+      wrap.addEventListener("click", (e) => {
+        if (e.target === wrap) finish(false);
+      });
+      wrap.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") finish(false);
+      });
+      wrap.querySelector('[data-confirm="no"]').onclick = () => finish(false);
+      wrap.querySelector('[data-confirm="yes"]').onclick = () => finish(true);
+      document.body.appendChild(wrap);
+      wrap.querySelector('[data-confirm="yes"]').focus();
+    });
   }
 
   const $ = (sel, el = document) => el.querySelector(sel);
@@ -163,6 +231,10 @@
   }
 
   function showView(name) {
+    if (name !== "plan" && state.swapMode) {
+      state.swapMode = false;
+      state.swapPick = null;
+    }
     state.view = name;
     $$("#nav button").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
     VIEWS.forEach((v) => $(`#view-${v}`).classList.toggle("active", v === name));
@@ -584,6 +656,7 @@
         method: "POST",
         body: JSON.stringify({ dateA: a, dateB: b }),
       });
+      state.swapMode = false;
       state.swapPick = null;
       toast("已交换两天内容");
       render();
@@ -806,9 +879,9 @@
         if (r?.kind === "rest") cls += " rest";
         if (r?.completed) cls += " done";
         if (!r) cls += " muted";
-        // Desktop with fine pointer: HTML5 drag. Touch/iPad: tap-to-swap only.
+        // Desktop with fine pointer: HTML5 drag. Touch uses the 交换 button.
         const draggable = !!r && !isCoarsePointer();
-        if (state.swapPick === ds) cls += " swap-selected";
+        if (state.swapMode && state.swapPick === ds) cls += " swap-selected";
         const tag = r ? calendarTag(r) : "";
         const dots =
           r?.kind === "rest"
@@ -818,7 +891,7 @@
                   (r.extras || []).length ? '<i class="dot extra"></i>' : ""
                 }</div>`
               : "";
-        // No data-open: calendar uses tap-to-swap / open-on-second-tap (see bindCalInteractions)
+        // Clicks: open drawer, or pick days when 交换 mode is on.
         const disabled = !r && ds < startPlan;
         return `<button class="${cls}" type="button" data-date="${ds}"
           ${draggable ? 'draggable="true"' : ""} ${disabled ? "disabled" : ""}>
@@ -856,8 +929,8 @@
       .join("");
 
     const touchHelp = isCoarsePointer()
-      ? "点选两天交换内容；再点同一天打开详情。左右翻月。"
-      : "点选两天交换，或拖拽有安排的日期；再点同一天打开详情。";
+      ? "点一天打开详情。要换天：点「交换」，再点两天并确认。"
+      : "点一天打开详情；拖拽可换天。也可点「交换」后点选两天。";
 
     $("#view-plan").innerHTML = `
       <div class="topbar">
@@ -876,20 +949,25 @@
             <button class="btn ghost" type="button" id="cal-prev">‹ 上月</button>
             <button class="btn ghost" type="button" id="cal-today">本月</button>
             <button class="btn ghost" type="button" id="cal-next">下月 ›</button>
-            <button class="btn ghost" type="button" id="swap-cancel" ${state.swapPick ? "" : "hidden"}>取消选择</button>
+            <button class="btn ${state.swapMode ? "swap-on" : "ghost"}" type="button" id="swap-toggle" aria-pressed="${
+              state.swapMode ? "true" : "false"
+            }">${state.swapMode ? "交换中" : "交换"}</button>
+            <button class="btn ghost" type="button" id="swap-cancel" ${state.swapMode ? "" : "hidden"}>取消</button>
           </div>
         </div>
-        <p id="swap-hint" class="swap-hint" ${state.swapPick ? "" : "hidden"}>${
+        <p id="swap-hint" class="swap-hint" ${state.swapMode ? "" : "hidden"}>${
           state.swapPick
-            ? `已选 ${state.swapPick.slice(5)} · 再点另一天交换，点同一天打开详情`
-            : ""
+            ? `已选 ${shortMd(state.swapPick)} · 再点另一天，确认后交换`
+            : state.swapMode
+              ? "交换模式：点第一天，再点第二天。点「取消」退出。"
+              : ""
         }</p>
-        <div class="cal-grid" id="cal-grid">
+        <div class="cal-grid${state.swapMode ? " swap-mode" : ""}" id="cal-grid">
           <div class="cal-dow">一</div><div class="cal-dow">二</div><div class="cal-dow">三</div>
           <div class="cal-dow">四</div><div class="cal-dow">五</div><div class="cal-dow">六</div><div class="cal-dow">日</div>
           ${calHtml}
         </div>
-        <p class="cal-legend">点选交换 · 桌面可拖拽 · 酸绿主课 · 蓝点加练 · 虚线休息</p>
+        <p class="cal-legend">点日期看详情 · 桌面拖拽换天 · 「交换」点选换天 · 酸绿主课 · 蓝点加练 · 虚线休息</p>
       </div>
       <div class="card">
         <h2>排期列表 · ${year}-${String(month + 1).padStart(2, "0")}</h2>
@@ -925,9 +1003,12 @@
       syncCalToToday();
       renderPlan();
     };
+    $("#swap-toggle").onclick = () => {
+      if (state.swapMode) exitSwapMode("已退出交换");
+      else enterSwapMode();
+    };
     $("#swap-cancel").onclick = () => {
-      clearSwapPick();
-      toast("已取消选择");
+      exitSwapMode("已退出交换");
     };
     $("#export-md").onclick = async () => {
       try {
@@ -940,11 +1021,9 @@
   }
 
   function bindCalInteractions() {
-    // Tap-to-swap (works on iPad / touch / desktop)
     $$("#cal-grid button[data-date]").forEach((el) => {
-      el.addEventListener("click", (e) => {
+      el.addEventListener("click", async () => {
         if (el.dataset.dragging === "1") return;
-        // Ignore synthetic click right after a successful HTML5 drop
         if (state._ignoreNextCalClick) {
           state._ignoreNextCalClick = false;
           return;
@@ -952,19 +1031,25 @@
         const ds = el.dataset.date;
         if (!ds || el.disabled) return;
 
-        if (!state.swapPick) {
-          setSwapPick(ds);
-          toast(`已选 ${ds.slice(5)} · 再点另一天交换`);
-          return;
-        }
-        if (state.swapPick === ds) {
-          clearSwapPick();
+        if (!state.swapMode) {
           openDrawer(ds);
           return;
         }
+        if (!state.swapPick) {
+          setSwapPick(ds);
+          toast(`已选 ${shortMd(ds)} · 再点另一天`);
+          return;
+        }
+        if (state.swapPick === ds) {
+          toast("再点另一天交换，或点「取消」退出");
+          return;
+        }
         const from = state.swapPick;
-        // clear UI selection before async swap (render will rebuild)
-        state.swapPick = null;
+        const ok = await askConfirm(`交换 ${shortMd(from)} 和 ${shortMd(ds)} 的训练内容？`);
+        if (!ok) {
+          toast("已取消交换");
+          return;
+        }
         swapDates(from, ds);
       });
     });

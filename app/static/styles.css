@@ -488,6 +488,43 @@
       box-shadow: inset 0 0 0 1px rgba(214, 243, 74, 0.5);
     }
     .day-cell.dragging { opacity: 0.45; }
+    .btn.swap-on {
+      background: var(--acid-dim);
+      border-color: rgba(214, 243, 74, 0.45);
+      color: var(--acid);
+    }
+    .cal-grid.swap-mode .day-cell:not(:disabled) {
+      cursor: cell;
+    }
+    .confirm-gate {
+      position: fixed;
+      inset: 0;
+      z-index: 220;
+      display: grid;
+      place-items: center;
+      background: rgba(8, 9, 7, 0.72);
+      padding: 20px;
+    }
+    .confirm-card {
+      width: min(400px, 92vw);
+      padding: 22px 22px 18px;
+      border-radius: 16px;
+      background: var(--bg-card);
+      border: 1px solid var(--line);
+      box-shadow: var(--shadow);
+    }
+    .confirm-card p {
+      margin: 0 0 16px;
+      font-size: 15px;
+      line-height: 1.45;
+      color: var(--text);
+    }
+    .confirm-actions {
+      display: flex;
+      gap: 10px;
+      justify-content: flex-end;
+    }
+    .confirm-actions .btn { min-width: 88px; min-height: 44px; }
     .swap-hint {
       margin: 0 0 12px;
       padding: 10px 12px;
