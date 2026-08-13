@@ -87,3 +87,52 @@ def test_parse_or_library_reraises_when_unknown_video():
             assert "yt-dlp" in str(e)
         else:
             raise AssertionError("expected ParseError")
+
+
+UNKNOWN_URL = "https://www.youtube.com/watch?v=kIwUE2qmR5M&t=568s"
+
+
+def test_repair_fetches_unknown_youtube_extra():
+    store = base_store()
+    store["days"]["2026-07-24"] = _day_with_extra(
+        {"title": UNKNOWN_URL, "url": UNKNOWN_URL, "durationSec": None}
+    )
+    fetched = {
+        "id": "kIwUE2qmR5M",
+        "title": "15 Min Standing Abs Workout",
+        "url": "https://www.youtube.com/watch?v=kIwUE2qmR5M",
+        "durationSec": 960,
+        "keywords": ["腹肌"],
+        "dayLabel": None,
+    }
+
+    def fake_parse(url):
+        assert "kIwUE2qmR5M" in url
+        return {"type": "video", "videos": [fetched]}
+
+    with patch("app.youtube.parse_url", fake_parse):
+        assert repair_store_extras(store) == 1
+    extra = store["days"]["2026-07-24"]["extras"][0]
+    assert extra["title"] == "15 Min Standing Abs Workout"
+    assert extra["durationSec"] == 960
+    assert extra["videoId"] == "kIwUE2qmR5M"
+    assert extra["url"] == UNKNOWN_URL
+    assert store["library"]["videos"]["kIwUE2qmR5M"]["title"] == "15 Min Standing Abs Workout"
+    with patch("app.youtube.parse_url", fake_parse):
+        assert repair_store_extras(store) == 0
+
+
+def test_repair_unknown_extra_keeps_url_if_fetch_fails():
+    store = base_store()
+    store["days"]["2026-07-24"] = _day_with_extra(
+        {"title": UNKNOWN_URL, "url": UNKNOWN_URL, "durationSec": None}
+    )
+
+    def boom(_url):
+        raise ParseError("yt-dlp failed")
+
+    with patch("app.youtube.parse_url", boom):
+        repair_store_extras(store)
+    extra = store["days"]["2026-07-24"]["extras"][0]
+    assert extra["title"] == UNKNOWN_URL
+    assert extra["durationSec"] is None

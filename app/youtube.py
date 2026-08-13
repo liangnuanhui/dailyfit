@@ -62,11 +62,14 @@ def _normalize_video(entry: dict[str, Any], playlist_id: str | None = None, sour
     duration = entry.get("duration")
     if duration is None:
         duration = duration_from_title(title)
-    url = entry.get("url") or entry.get("webpage_url")
-    if not url and vid:
-        url = f"https://www.youtube.com/watch?v={vid}"
-        if playlist_id:
-            url += f"&list={playlist_id}"
+    url = entry.get("webpage_url") or entry.get("original_url")
+    if not url or (vid and "googlevideo.com" in str(url)):
+        if vid:
+            url = f"https://www.youtube.com/watch?v={vid}"
+            if playlist_id:
+                url += f"&list={playlist_id}"
+        else:
+            url = entry.get("url")
     return {
         "id": vid,
         "title": title,

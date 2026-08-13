@@ -18,9 +18,8 @@ from app.export_md import export_markdown
 from app.models import ROOT, ensure_day, load_store, save_store
 from app.schedule import (
     build_schedule,
-    extras_view,
+    fetch_and_fill_extra,
     find_day,
-    hydrate_extra,
     repair_store_extras,
     review_weeks,
     track_progress,
@@ -337,7 +336,7 @@ class Handler(BaseHTTPRequestHandler):
         if "note" in data:
             day["note"] = data["note"]
         if "extras" in data:
-            day["extras"] = extras_view(store, data["extras"])
+            day["extras"] = [fetch_and_fill_extra(store, ex) for ex in data["extras"] or []]
         if "completed" in data:
             day["completed"] = bool(data["completed"])
             if day["completed"]:
@@ -368,7 +367,7 @@ class Handler(BaseHTTPRequestHandler):
                     day["consumeTrack"] = False
 
         if data.get("addExtra"):
-            extra = hydrate_extra(store, data["addExtra"])
+            extra = fetch_and_fill_extra(store, data["addExtra"])
             day.setdefault("extras", []).append(extra)
             vid = extra.get("videoId") or extra.get("id")
             if vid and extra.get("title"):

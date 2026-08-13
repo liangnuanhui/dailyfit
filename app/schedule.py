@@ -68,14 +68,87 @@ def extras_view(store: dict[str, Any], extras: list[dict[str, Any]] | None) -> l
     return [hydrate_extra(store, ex) for ex in extras or []]
 
 
+def extra_needs_fetch(extra: dict[str, Any] | None) -> bool:
+    extra = extra or {}
+    if not extra_video_id(extra) and not _looks_like_url(extra.get("url") or extra.get("title")):
+        return False
+    if not extra.get("title") or _looks_like_url(extra.get("title")):
+        return True
+    return extra.get("durationSec") is None
+
+
+def _remember_library_video(store: dict[str, Any], video: dict[str, Any]) -> None:
+    vid = video.get("id")
+    if not vid:
+        return
+    lib = store.setdefault("library", {}).setdefault("videos", {})
+    prev = lib.get(vid, {})
+    merged = {**prev, **{k: video[k] for k in video if video.get(k) is not None}, "id": vid}
+    if _looks_like_url(merged.get("title")):
+        return
+    lib[vid] = merged
+
+
+def apply_fetched_video(
+    store: dict[str, Any], extra: dict[str, Any], video: dict[str, Any]
+) -> dict[str, Any]:
+    extra = dict(extra)
+    vid = video.get("id") or extra_video_id(extra)
+    if vid:
+        extra["id"] = vid
+        extra["videoId"] = vid
+    if not extra.get("title") or _looks_like_url(extra.get("title")):
+        extra["title"] = video.get("title") or extra.get("title")
+    if extra.get("durationSec") is None and video.get("durationSec") is not None:
+        extra["durationSec"] = video.get("durationSec")
+    if not extra.get("keywords"):
+        extra["keywords"] = list(video.get("keywords") or [])
+    if extra.get("dayLabel") is None and video.get("dayLabel") is not None:
+        extra["dayLabel"] = video.get("dayLabel")
+    if not extra.get("url"):
+        extra["url"] = (
+            video.get("url")
+            if video.get("url") and "googlevideo.com" not in str(video.get("url"))
+            else (f"https://www.youtube.com/watch?v={vid}" if vid else extra.get("url"))
+        )
+    if vid:
+        watch = video.get("url") or ""
+        if "youtube.com" not in watch and "youtu.be" not in watch:
+            watch = f"https://www.youtube.com/watch?v={vid}"
+        _remember_library_video(store, {**video, "id": vid, "url": watch})
+    return extra
+
+
+def fetch_and_fill_extra(store: dict[str, Any], extra: dict[str, Any] | None) -> dict[str, Any]:
+    """Library first, then yt-dlp for extras that still lack a real title or duration."""
+    extra = hydrate_extra(store, extra)
+    if not extra_needs_fetch(extra):
+        return extra
+    from app.youtube import ParseError, parse_url
+
+    url = extra.get("url") if _looks_like_url(extra.get("url")) else None
+    if not url and extra_video_id(extra):
+        url = f"https://www.youtube.com/watch?v={extra_video_id(extra)}"
+    if not url:
+        return extra
+    try:
+        result = parse_url(url)
+    except ParseError:
+        return extra
+    videos = result.get("videos") or []
+    if not videos:
+        return extra
+    return apply_fetched_video(store, extra, videos[0])
+
+
 def repair_store_extras(store: dict[str, Any]) -> int:
-    """Persist library metadata onto URL-only extras. Returns extras changed."""
+    """Persist title/duration onto URL-only extras. Returns extras changed."""
     changed = 0
     for rec in (store.get("days") or {}).values():
         extras = rec.get("extras") or []
         if not extras:
             continue
-        repaired = extras_view(store, extras)
+        repaired = [fetch_and_fill_extra(store, ex) for ex in extras]
         if repaired != extras:
             rec["extras"] = repaired
             changed += sum(1 for a, b in zip(repaired, extras) if a != b)

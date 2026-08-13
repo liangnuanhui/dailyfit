@@ -533,15 +533,22 @@
       } catch (e) {
         if (mode === "extra") {
           const resolved = extraFromLibrary(url, titleHint);
-          await patchDay(dateStr, {
-            addExtra: resolved || { title: titleHint || url, url, durationSec: null },
-          });
-          toast(
-            resolved?.durationSec != null
-              ? "解析失败，已从片库补全加练"
-              : "解析失败，已添加加练（无时长）"
-          );
-        } else toast("解析失败: " + e.message);
+          if (resolved?.title && resolved.title !== url) {
+            await patchDay(dateStr, { addExtra: resolved });
+            toast(
+              resolved.durationSec != null
+                ? "解析失败，已从片库补全加练"
+                : "解析失败，已从片库添加加练（无时长）"
+            );
+            return;
+          }
+          if (titleHint && !/^https?:\/\//i.test(titleHint)) {
+            await patchDay(dateStr, { addExtra: { title: titleHint, url, durationSec: null } });
+            toast("解析失败，已用标题添加加练（无时长）");
+            return;
+          }
+        }
+        toast("解析失败: " + e.message);
       }
     };
   }
