@@ -6,7 +6,60 @@ from copy import deepcopy
 from typing import Any
 
 from app.models import ensure_day
-from app.schedule import build_schedule, find_day
+from app.schedule import (
+    build_schedule,
+    extra_video_id,
+    fetch_and_fill_extra,
+    find_day,
+    hydrate_extra,
+    ensure_extra_duration,
+)
+
+
+class DuplicateExtra(ValueError):
+    pass
+
+
+def replace_day_extras(store: dict[str, Any], extras: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Replace extras with library/title hydration only — never hit YouTube."""
+    return [ensure_extra_duration(hydrate_extra(store, ex)) for ex in extras or []]
+
+
+def add_day_extra(store: dict[str, Any], date_str: str, extra: dict[str, Any] | None) -> dict[str, Any]:
+    """Fetch metadata, reject the same video twice on one day, then append."""
+    day = ensure_day(store, date_str)
+    filled = fetch_and_fill_extra(store, extra)
+    vid = extra_video_id(filled)
+    if vid:
+        for existing in day.get("extras") or []:
+            if extra_video_id(existing) == vid:
+                raise DuplicateExtra("该视频已加练")
+    day.setdefault("extras", []).append(filled)
+    if vid and filled.get("title") and not _looks_like_url_title(filled.get("title")):
+        lib = store.setdefault("library", {}).setdefault("videos", {})
+        prev = lib.get(vid, {})
+        lib[vid] = {
+            **prev,
+            "id": vid,
+            "title": filled.get("title") or prev.get("title"),
+            "url": filled.get("url") or prev.get("url"),
+            "durationSec": filled.get("durationSec")
+            if filled.get("durationSec") is not None
+            else prev.get("durationSec"),
+            "keywords": filled.get("keywords") or prev.get("keywords") or [],
+            "dayLabel": filled.get("dayLabel")
+            if filled.get("dayLabel") is not None
+            else prev.get("dayLabel"),
+            "sourceName": filled.get("sourceName") or prev.get("sourceName") or "加练",
+        }
+    return filled
+
+
+def _looks_like_url_title(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    t = value.strip().lower()
+    return t.startswith("http://") or t.startswith("https://") or "youtube.com/" in t or "youtu.be/" in t
 
 
 def _default_rec(date_str: str) -> dict[str, Any]:

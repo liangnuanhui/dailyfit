@@ -197,6 +197,11 @@
       border-color: rgba(255, 122, 69, 0.35);
       color: #ffb090;
     }
+    .btn:disabled {
+      opacity: 0.5;
+      cursor: wait;
+      pointer-events: none;
+    }
 
     .view { display: none; animation: fade 0.25s ease; }
     .view.active { display: block; }

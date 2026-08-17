@@ -16,6 +16,8 @@
     /** @type {string|null} first day selected while swapMode is on */
     swapPick: null,
     auth: { authRequired: false, authenticated: true },
+    /** True while a day mutation is in flight — blocks double submit. */
+    busy: false,
   };
 
   /** Local calendar date YYYY-MM-DD (avoid UTC from toISOString near midnight). */
@@ -151,12 +153,54 @@
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
-  function toast(msg) {
+  function toast(msg, ms = 2800) {
     const t = $("#toast");
     t.textContent = msg;
     t.classList.add("show");
     clearTimeout(toast._t);
-    toast._t = setTimeout(() => t.classList.remove("show"), 2800);
+    if (ms == null || ms === 0) return;
+    toast._t = setTimeout(() => t.classList.remove("show"), ms);
+  }
+
+  function extraAlreadyOnDay(dateStr, urlOrId) {
+    const vid = videoIdFromUrl(urlOrId) || urlOrId;
+    if (!vid) return false;
+    return (dayMap()[dateStr]?.extras || []).some((ex) => (ex.videoId || ex.id) === vid);
+  }
+
+  function durationFromTitle(title) {
+    const m = String(title || "").match(/(\d+)\s*min\b/i);
+    return m ? parseInt(m[1], 10) * 60 : null;
+  }
+
+  function setDrawerBusy(on, label) {
+    state.busy = !!on;
+    const drawer = $("#drawer");
+    if (!drawer) return;
+    $$("button", drawer).forEach((btn) => {
+      if (btn.hasAttribute("data-close")) return;
+      btn.disabled = !!on;
+    });
+    const go = $("#link-go");
+    if (go) {
+      if (on && label) {
+        if (!go.dataset.prevLabel) go.dataset.prevLabel = go.textContent;
+        go.textContent = label;
+      } else if (go.dataset.prevLabel) {
+        go.textContent = go.dataset.prevLabel;
+        delete go.dataset.prevLabel;
+      }
+    }
+  }
+
+  async function runBusy(label, fn) {
+    if (state.busy) return;
+    setDrawerBusy(true, label);
+    try {
+      await fn();
+    } finally {
+      setDrawerBusy(false);
+    }
   }
 
   async function api(path, opts = {}) {
@@ -523,23 +567,25 @@
     const dateStr = row.date;
     try {
       if (act === "rest" || act === "rest-skip") {
-        if (row.kind === "rest" || row.status === "rest") {
-          await patchDay(dateStr, {
-            status: "planned",
-            restReason: "",
-            shiftSchedule: true,
-          });
-          toast("已取消休息");
-        } else {
-          const skip = act === "rest-skip";
-          await patchDay(dateStr, {
-            status: "rest",
-            restReason: skip ? "跳过" : "休息",
-            shiftSchedule: !skip,
-            completed: false,
-          });
-          toast(skip ? "已跳过今日课（不顺延）" : "已设为休息（顺延）");
-        }
+        await runBusy("保存中…", async () => {
+          if (row.kind === "rest" || row.status === "rest") {
+            await patchDay(dateStr, {
+              status: "planned",
+              restReason: "",
+              shiftSchedule: true,
+            });
+            toast("已取消休息");
+          } else {
+            const skip = act === "rest-skip";
+            await patchDay(dateStr, {
+              status: "rest",
+              restReason: skip ? "跳过" : "休息",
+              shiftSchedule: !skip,
+              completed: false,
+            });
+            toast(skip ? "已跳过今日课（不顺延）" : "已设为休息（顺延）");
+          }
+        });
         return;
       }
       if (act === "complete") {
@@ -547,8 +593,10 @@
           toast("休息日无需标记完成");
           return;
         }
-        await patchDay(dateStr, { completed: !row.completed });
-        toast(row.completed ? "已取消完成" : "已标记完成");
+        await runBusy("保存中…", async () => {
+          await patchDay(dateStr, { completed: !row.completed });
+          toast(row.completed ? "已取消完成" : "已标记完成");
+        });
         return;
       }
       if (act === "override" || act === "extra") showLinkForm(act, dateStr);
@@ -577,75 +625,91 @@
     $("#link-go").onclick = async () => {
       const url = $("#link-url").value.trim();
       if (!url) return toast("请输入链接");
-      const titleHint = $("#link-title").value.trim();
-      try {
-        const fromLib = extraFromLibrary(url, titleHint);
-        if (mode === "extra" && fromLib?.title && fromLib.title !== url && fromLib.durationSec != null) {
-          await patchDay(dateStr, { addExtra: fromLib });
-          toast("已添加加练");
-          return;
-        }
-        toast("解析中…");
-        const parsed = await api("/api/parse", {
-          method: "POST",
-          body: JSON.stringify({ url, enrichDurations: true }),
-        });
-        const v = parsed.videos?.[0];
-        if (!v) throw new Error("未解析到视频");
-        if (mode === "override") {
-          const consumeTrack = !!$("#link-consume")?.checked;
-          await patchDay(dateStr, {
-            overrideVideo: v,
-            mainOverrideVideoId: v.id,
-            consumeTrack,
-          });
-          toast(
-            consumeTrack
-              ? "主课已替换（已推进 Track）"
-              : "主课已替换（自定义，不推进 Track）"
-          );
-        } else {
-          await patchDay(dateStr, {
-            addExtra: {
-              videoId: v.id,
-              id: v.id,
-              title: v.title,
-              url: watchUrl(v.id, v.url),
-              durationSec: v.durationSec,
-              keywords: v.keywords,
-            },
-          });
-          toast("已添加加练");
-        }
-      } catch (e) {
-        if (mode === "extra") {
-          const resolved = extraFromLibrary(url, titleHint);
-          if (resolved?.title && resolved.title !== url) {
-            await patchDay(dateStr, { addExtra: resolved });
-            toast(
-              resolved.durationSec != null
-                ? "解析失败，已从片库补全加练"
-                : "解析失败，已从片库添加加练（无时长）"
-            );
-            return;
-          }
-          if (titleHint && !/^https?:\/\//i.test(titleHint)) {
-            await patchDay(dateStr, { addExtra: { title: titleHint, url, durationSec: null } });
-            toast("解析失败，已用标题添加加练（无时长）");
-            return;
-          }
-        }
-        toast("解析失败: " + e.message);
+      if (mode === "extra" && extraAlreadyOnDay(dateStr, url)) {
+        return toast("该视频已加练");
       }
+      const titleHint = $("#link-title").value.trim();
+      await runBusy("解析中…", async () => {
+        try {
+          const fromLib = extraFromLibrary(url, titleHint);
+          if (mode === "extra" && fromLib?.title && fromLib.title !== url && fromLib.durationSec != null) {
+            await patchDay(dateStr, { addExtra: fromLib });
+            toast("已添加加练");
+            return;
+          }
+          toast("解析中…", 0);
+          const parsed = await api("/api/parse", {
+            method: "POST",
+            body: JSON.stringify({ url, enrichDurations: true }),
+          });
+          const v = parsed.videos?.[0];
+          if (!v) throw new Error("未解析到视频");
+          if (mode === "override") {
+            const consumeTrack = !!$("#link-consume")?.checked;
+            await patchDay(dateStr, {
+              overrideVideo: v,
+              mainOverrideVideoId: v.id,
+              consumeTrack,
+            });
+            toast(
+              consumeTrack
+                ? "主课已替换（已推进 Track）"
+                : "主课已替换（自定义，不推进 Track）"
+            );
+          } else {
+            await patchDay(dateStr, {
+              addExtra: {
+                videoId: v.id,
+                id: v.id,
+                title: v.title,
+                url: watchUrl(v.id, v.url),
+                durationSec: v.durationSec ?? durationFromTitle(v.title),
+                keywords: v.keywords,
+              },
+            });
+            toast("已添加加练");
+          }
+        } catch (e) {
+          if (mode === "extra") {
+            const resolved = extraFromLibrary(url, titleHint);
+            if (resolved?.title && resolved.title !== url) {
+              if (!resolved.durationSec) {
+                resolved.durationSec = durationFromTitle(resolved.title || titleHint);
+              }
+              await patchDay(dateStr, { addExtra: resolved });
+              toast(
+                resolved.durationSec != null
+                  ? "解析失败，已从片库补全加练"
+                  : "解析失败，已从片库添加加练"
+              );
+              return;
+            }
+            if (titleHint && !/^https?:\/\//i.test(titleHint)) {
+              await patchDay(dateStr, {
+                addExtra: {
+                  title: titleHint,
+                  url,
+                  durationSec: durationFromTitle(titleHint),
+                },
+              });
+              toast("解析失败，已用标题添加加练");
+              return;
+            }
+          }
+          toast("解析失败: " + e.message);
+        }
+      });
     };
   }
 
   async function deleteExtra(dateStr, index) {
-    const row = dayMap()[dateStr];
-    const extras = [...(row.extras || [])];
-    extras.splice(index, 1);
-    await patchDay(dateStr, { extras });
-    toast("已删除加练");
+    await runBusy("保存中…", async () => {
+      const row = dayMap()[dateStr];
+      const extras = [...(row.extras || [])];
+      extras.splice(index, 1);
+      await patchDay(dateStr, { extras });
+      toast("已删除加练");
+    });
   }
 
   async function swapDates(a, b) {
@@ -835,9 +899,12 @@
     bindOpen($("#view-today"));
     $$("[data-quick-complete]", $("#view-today")).forEach((btn) => {
       btn.onclick = async () => {
+        if (state.busy) return;
         const r = dayMap()[btn.dataset.quickComplete];
-        await patchDay(btn.dataset.quickComplete, { completed: !r?.completed });
-        toast("已更新完成状态");
+        await runBusy("保存中…", async () => {
+          await patchDay(btn.dataset.quickComplete, { completed: !r?.completed });
+          toast("已更新完成状态");
+        });
       };
     });
   }

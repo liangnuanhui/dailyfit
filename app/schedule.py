@@ -77,6 +77,19 @@ def extra_needs_fetch(extra: dict[str, Any] | None) -> bool:
     return extra.get("durationSec") is None
 
 
+def ensure_extra_duration(extra: dict[str, Any] | None) -> dict[str, Any]:
+    """Fill durationSec from the title ('35 MIN') when still missing."""
+    extra = dict(extra or {})
+    if extra.get("durationSec") is not None:
+        return extra
+    from app.keywords import duration_from_title
+
+    sec = duration_from_title(extra.get("title") or "")
+    if sec is not None:
+        extra["durationSec"] = sec
+    return extra
+
+
 def _remember_library_video(store: dict[str, Any], video: dict[str, Any]) -> None:
     vid = video.get("id")
     if not vid:
@@ -115,7 +128,7 @@ def apply_fetched_video(
 
 def fetch_and_fill_extra(store: dict[str, Any], extra: dict[str, Any] | None) -> dict[str, Any]:
     """Library first, then yt-dlp for extras that still lack a real title or duration."""
-    extra = hydrate_extra(store, extra)
+    extra = ensure_extra_duration(hydrate_extra(store, extra))
     if not extra_needs_fetch(extra):
         return extra
     from app.youtube import ParseError, oembed_lookup, parse_url
@@ -124,20 +137,35 @@ def fetch_and_fill_extra(store: dict[str, Any], extra: dict[str, Any] | None) ->
     if not url and extra_video_id(extra):
         url = f"https://www.youtube.com/watch?v={extra_video_id(extra)}"
     if not url:
-        return extra
+        return ensure_extra_duration(extra)
     oe = oembed_lookup(url)
     if oe:
         extra = apply_fetched_video(store, extra, oe)
+        extra = ensure_extra_duration(extra)
         if not extra_needs_fetch(extra):
             return extra
     try:
         result = parse_url(url)
     except ParseError:
-        return extra
+        return ensure_extra_duration(extra)
     videos = result.get("videos") or []
     if not videos:
-        return extra
-    return apply_fetched_video(store, extra, videos[0])
+        return ensure_extra_duration(extra)
+    return ensure_extra_duration(apply_fetched_video(store, extra, videos[0]))
+
+
+def hydrate_store_extras(store: dict[str, Any]) -> int:
+    """Library + title-duration only. No YouTube network. Returns extras changed."""
+    changed = 0
+    for rec in (store.get("days") or {}).values():
+        extras = rec.get("extras") or []
+        if not extras:
+            continue
+        repaired = [ensure_extra_duration(hydrate_extra(store, ex)) for ex in extras]
+        if repaired != extras:
+            rec["extras"] = repaired
+            changed += sum(1 for a, b in zip(repaired, extras) if a != b)
+    return changed
 
 
 def repair_store_extras(store: dict[str, Any]) -> int:

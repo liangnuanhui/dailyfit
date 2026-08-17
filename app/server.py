@@ -13,14 +13,13 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from app import auth
-from app.days_ops import swap_days
+from app.days_ops import DuplicateExtra, add_day_extra, replace_day_extras, swap_days
 from app.export_md import export_markdown
 from app.models import ROOT, ensure_day, load_store, save_store
 from app.schedule import (
     build_schedule,
-    fetch_and_fill_extra,
     find_day,
-    repair_store_extras,
+    hydrate_store_extras,
     review_weeks,
     track_progress,
 )
@@ -81,7 +80,7 @@ def read_json(handler: BaseHTTPRequestHandler) -> dict[str, Any]:
 
 
 def state_payload(store: dict[str, Any]) -> dict[str, Any]:
-    if repair_store_extras(store):
+    if hydrate_store_extras(store):
         save_store(store)
     schedule = build_schedule(store)
     today = date.today().isoformat()
@@ -336,7 +335,7 @@ class Handler(BaseHTTPRequestHandler):
         if "note" in data:
             day["note"] = data["note"]
         if "extras" in data:
-            day["extras"] = [fetch_and_fill_extra(store, ex) for ex in data["extras"] or []]
+            day["extras"] = replace_day_extras(store, data["extras"] or [])
         if "completed" in data:
             day["completed"] = bool(data["completed"])
             if day["completed"]:
@@ -367,20 +366,10 @@ class Handler(BaseHTTPRequestHandler):
                     day["consumeTrack"] = False
 
         if data.get("addExtra"):
-            extra = fetch_and_fill_extra(store, data["addExtra"])
-            day.setdefault("extras", []).append(extra)
-            vid = extra.get("videoId") or extra.get("id")
-            if vid and extra.get("title"):
-                store["library"]["videos"][vid] = {
-                    **store["library"]["videos"].get(vid, {}),
-                    "id": vid,
-                    "title": extra.get("title"),
-                    "url": extra.get("url"),
-                    "durationSec": extra.get("durationSec"),
-                    "keywords": extra.get("keywords") or [],
-                    "dayLabel": extra.get("dayLabel"),
-                    "sourceName": extra.get("sourceName") or "加练",
-                }
+            try:
+                add_day_extra(store, date_str, data["addExtra"])
+            except DuplicateExtra as e:
+                return json_response(self, 409, {"error": str(e)})
 
         save_store(store)
         payload = state_payload(store)

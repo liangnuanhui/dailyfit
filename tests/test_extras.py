@@ -213,3 +213,143 @@ def test_repair_unknown_extra_keeps_url_if_fetch_fails():
     extra = store["days"]["2026-07-24"]["extras"][0]
     assert extra["title"] == UNKNOWN_URL
     assert extra["durationSec"] is None
+
+
+def test_state_payload_does_not_network_repair_extras():
+    from app.server import state_payload
+
+    store = base_store()
+    store["days"]["2026-07-24"] = _day_with_extra(
+        {"title": UNKNOWN_URL, "url": UNKNOWN_URL, "durationSec": None}
+    )
+    net = []
+
+    def no_oembed(*_a, **_k):
+        net.append("oembed")
+        return None
+
+    def no_parse(*_a, **_k):
+        net.append("parse")
+        raise ParseError("network")
+
+    with (
+        patch("app.server.save_store"),
+        patch("app.youtube.parse_url", no_parse),
+        patch("app.youtube.oembed_lookup", no_oembed),
+    ):
+        payload = state_payload(store)
+    assert net == []
+    extra = payload["schedule"][0]["extras"][0]
+    assert extra["url"]
+    assert extra["durationSec"] is None
+
+
+def test_replace_day_extras_does_not_network_fetch():
+    from app.days_ops import replace_day_extras
+
+    store = base_store()
+    extras = [{"title": UNKNOWN_URL, "url": UNKNOWN_URL, "durationSec": None}]
+    net = []
+
+    def no_oembed(*_a, **_k):
+        net.append("oembed")
+        return None
+
+    def no_parse(*_a, **_k):
+        net.append("parse")
+        raise ParseError("network")
+
+    with (
+        patch("app.youtube.parse_url", no_parse),
+        patch("app.youtube.oembed_lookup", no_oembed),
+    ):
+        out = replace_day_extras(store, extras)
+    assert net == []
+    assert len(out) == 1
+    assert out[0]["url"]
+
+
+def test_add_day_extra_rejects_duplicate_video():
+    from app.days_ops import DuplicateExtra, add_day_extra
+
+    store = base_store()
+    store["days"]["2026-07-24"] = _day_with_extra(
+        {
+            "videoId": "a1",
+            "id": "a1",
+            "title": "A1",
+            "url": "https://youtu.be/a1",
+            "durationSec": 800,
+        }
+    )
+    try:
+        add_day_extra(
+            store,
+            "2026-07-24",
+            {
+                "videoId": "a1",
+                "id": "a1",
+                "title": "A1 again",
+                "url": "https://youtu.be/a1",
+                "durationSec": 800,
+            },
+        )
+    except DuplicateExtra as e:
+        assert "已加练" in str(e)
+    else:
+        raise AssertionError("expected DuplicateExtra")
+    assert len(store["days"]["2026-07-24"]["extras"]) == 1
+
+
+def test_add_day_extra_appends_new_video_and_fills_duration():
+    from app.days_ops import add_day_extra
+
+    store = base_store()
+    store["days"]["2026-07-24"] = _day_with_extra(
+        {
+            "videoId": "a1",
+            "id": "a1",
+            "title": "A1",
+            "url": "https://youtu.be/a1",
+            "durationSec": 800,
+        }
+    )
+    extra = add_day_extra(
+        store,
+        "2026-07-24",
+        {
+            "videoId": "a2",
+            "id": "a2",
+            "title": "A2",
+            "url": "https://youtu.be/a2",
+            "durationSec": 900,
+        },
+    )
+    assert extra["durationSec"] == 900
+    assert len(store["days"]["2026-07-24"]["extras"]) == 2
+
+
+def test_fetch_and_fill_uses_title_minutes_when_network_has_no_duration():
+    from app.schedule import fetch_and_fill_extra
+
+    store = base_store()
+    extra = {
+        "title": "10 Min Cardio Workout",
+        "url": "https://www.youtube.com/watch?v=unknownVid",
+        "durationSec": None,
+    }
+    with (
+        patch(
+            "app.youtube.oembed_lookup",
+            return_value={
+                "id": "unknownVid",
+                "title": "10 Min Cardio Workout",
+                "url": extra["url"],
+                "durationSec": None,
+                "keywords": [],
+            },
+        ),
+        patch("app.youtube.parse_url", side_effect=ParseError("blocked")),
+    ):
+        filled = fetch_and_fill_extra(store, extra)
+    assert filled["durationSec"] == 600
