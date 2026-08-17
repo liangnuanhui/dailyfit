@@ -64,6 +64,8 @@ export GITHUB_TOKEN=ghp_xxx                # 云同步
 export GITHUB_REPO=liangnuanhui/dailyfit
 export GITHUB_STORE_PATH=data/store.json
 export GITHUB_BRANCH=main
+export MODELSCOPE_TOKEN=ms-xxxxxxxx   # 可选：用标题补关键词；不设则仍用规则
+export MODELSCOPE_MODEL=deepseek-ai/DeepSeek-V4-Flash-0731
 ```
 
 ## 测试

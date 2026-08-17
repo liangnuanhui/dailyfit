@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import os
 import re
+from typing import Any
+from urllib.request import Request, urlopen
 
 
 def clean_title(title: str) -> str:
@@ -117,6 +121,98 @@ def extract_keywords(title: str, limit: int = 5) -> list[str]:
     if ("burn" in t or "burning" in t) and "力量" not in tags:
         add("燃脂")
     return tags[:limit]
+
+
+MODELSCOPE_URL = "https://api-inference.modelscope.cn/v1/chat/completions"
+DEFAULT_MODEL = "deepseek-ai/DeepSeek-V4-Flash-0731"
+
+
+def _clean_tag(tag: str) -> str:
+    t = re.sub(r"\s+", " ", str(tag or "")).strip().strip("\"'`")
+    if not t or len(t) > 24:
+        return ""
+    if t.startswith("http://") or t.startswith("https://"):
+        return ""
+    return t
+
+
+def parse_keyword_payload(text: str, limit: int = 8) -> list[str]:
+    """Pull a JSON string array out of model output. Tags are free-form."""
+    raw = (text or "").strip()
+    if not raw:
+        return []
+    start = raw.find("[")
+    end = raw.rfind("]")
+    blob = raw[start : end + 1] if start != -1 and end > start else raw
+    try:
+        data = json.loads(blob)
+    except json.JSONDecodeError:
+        parts = re.findall(r"[\"']([^\"']+)[\"']", raw)
+        data = parts
+    if not isinstance(data, list):
+        return []
+    out: list[str] = []
+    for item in data:
+        tag = _clean_tag(item)
+        if tag and tag not in out:
+            out.append(tag)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _message_text(data: dict[str, Any]) -> str:
+    msg = ((data.get("choices") or [{}])[0].get("message") or {})
+    return (msg.get("content") or msg.get("reasoning_content") or "") or ""
+
+
+def _modelscope_chat(title: str) -> dict[str, Any]:
+    token = os.environ.get("MODELSCOPE_TOKEN", "").strip()
+    if not token:
+        raise RuntimeError("MODELSCOPE_TOKEN missing")
+    model = os.environ.get("MODELSCOPE_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
+    body = {
+        "model": model,
+        "stream": False,
+        "temperature": 0,
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    "你是健身视频标签器。只根据标题提取 3 到 8 个简短关键词，中英文均可。"
+                    "不要使用固定词表，按部位、器械、风格、训练类型如实概括。"
+                    "只输出 JSON 字符串数组，不要解释、不要 markdown。"
+                ),
+            },
+            {"role": "user", "content": (title or "")[:300]},
+        ],
+    }
+    req = Request(
+        MODELSCOPE_URL,
+        data=json.dumps(body).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    with urlopen(req, timeout=15) as resp:
+        return json.loads(resp.read().decode("utf-8") or "{}")
+
+
+def refine_keywords(title: str, limit: int = 8) -> list[str]:
+    """Prefer ModelScope tags from the title; fall back to local title rules."""
+    fallback = extract_keywords(title, limit=limit)
+    if not os.environ.get("MODELSCOPE_TOKEN", "").strip():
+        return fallback
+    try:
+        data = _modelscope_chat(title)
+        tags = parse_keyword_payload(_message_text(data), limit=limit)
+        if tags:
+            return tags
+    except Exception:
+        return fallback
+    return fallback
 
 
 def extract_day_label(title: str) -> int | None:

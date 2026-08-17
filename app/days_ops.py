@@ -6,6 +6,7 @@ from copy import deepcopy
 from typing import Any
 
 from app.models import ensure_day
+from app.keywords import refine_keywords
 from app.schedule import (
     build_schedule,
     extra_video_id,
@@ -29,6 +30,9 @@ def add_day_extra(store: dict[str, Any], date_str: str, extra: dict[str, Any] | 
     """Fetch metadata, reject the same video twice on one day, then append."""
     day = ensure_day(store, date_str)
     filled = fetch_and_fill_extra(store, extra)
+    title = (filled.get("title") or "").strip()
+    if title and not _looks_like_url_title(title) and not filled.get("keywords"):
+        filled["keywords"] = refine_keywords(title)
     vid = extra_video_id(filled)
     if vid:
         for existing in day.get("extras") or []:

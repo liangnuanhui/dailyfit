@@ -9,7 +9,7 @@ from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 from urllib.request import Request, urlopen
 
-from app.keywords import duration_from_title, extract_day_label, extract_keywords
+from app.keywords import duration_from_title, extract_day_label, extract_keywords, refine_keywords
 
 
 class ParseError(Exception):
@@ -110,7 +110,7 @@ def oembed_lookup(url: str) -> dict[str, Any] | None:
         "title": title,
         "url": watch,
         "durationSec": int(duration) if duration is not None else None,
-        "keywords": extract_keywords(title),
+        "keywords": refine_keywords(title),
         "dayLabel": extract_day_label(title),
         "playlistId": playlist_id_from_url(url),
         "sourceName": data.get("author_name") or "",
@@ -202,6 +202,7 @@ def parse_video(url: str) -> dict[str, Any]:
     out = _run_yt_dlp(["--dump-single-json", "--no-playlist", url], timeout=90)
     data = json.loads(out)
     v = _normalize_video(data, playlist_id=playlist_id_from_url(url), source_name="")
+    v["keywords"] = refine_keywords(v.get("title") or "")
     return {
         "type": "video",
         "playlistId": v.get("playlistId"),
