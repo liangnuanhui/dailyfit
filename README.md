@@ -2,21 +2,23 @@
 
 综合 **训练记录 / 计划 / 回顾** 的本地 Web App。数据存 `data/store.json`，可导出 `workout.md`。
 
+线上：<https://workout.251125.xyz/>（VPS + Docker + Caddy；推 `main` 自动 CD）。
+
 ## 依赖
 
 - Python 3.10+
-- [yt-dlp](https://github.com/yt-dlp/yt-dlp)（解析 YouTube）
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp)（解析 YouTube 标题 / 时长）
 
 ```bash
 brew install yt-dlp   # 若尚未安装
 ```
 
-无需 pip 安装 Web 框架（stdlib `http.server`）。
+无需 pip 安装 Web 框架（stdlib `http.server`）。魔搭关键词可选，也不额外装 SDK。
 
 ## 快速开始
 
 ```bash
-cd ~/dailyfit
+cd /path/to/dailyworkout
 
 # 首次：从三个 playlist 生成计划（需网络）
 python3 scripts/seed_store.py
@@ -43,17 +45,34 @@ python3 -m app.server
 
 | 能力 | 说明 |
 | --- | --- |
-| 双轨排期 | Track B（Level Up→HIIT Hard）与 Track A（FORGE）隔天交替 |
+| 双轨排期 | Track A（FORGE）与 Track B（Level Up → HIIT Hard）隔天交替。2026-08-20 起：FORGE Day15 / HIIT Day2 / FORGE Day16… FORGE 播完从 Day1 再排 |
 | 当天休息 | **休息/顺延**（不消耗队列）或 **跳过今日课**（消耗槽位、不顺延） |
-| 改主课 / 加练 | 粘贴 YouTube 单集链接 |
-| 片库导入 | Playlist / 单集解析；**默认批量 yt-dlp 补全全部 duration** |
-| 计划日历 | **多月翻页**；**拖拽两天交换**内容 |
-| 回顾 | 近 12 周 **次数 + 总时长**；可一键补全片库时长 |
+| 改主课 / 加练 | 粘贴 YouTube 单集链接。提交中按钮锁定，避免连点重复加练 |
+| 解析 | **标题** oEmbed / yt-dlp；**时长** yt-dlp 或标题里的 `N min`（加练都会尽量写入时长） |
+| 关键词 | 默认用标题规则。配了 `MODELSCOPE_TOKEN` 后，单集解析把**标题**交给魔搭自由抽词，不限旧词表；失败退回规则。时长不走 AI |
+| 片库导入 | Playlist / 单集解析；**默认批量 yt-dlp 补全全部 duration**（playlist 仍用规则关键词，避免刷爆额度） |
+| 计划日历 | **多月翻页**；点「交换」再点两天，或拖拽交换 |
+| 回顾 | 本周 / 本月 / 自选日期合计时长（默认分钟，可切小时）；近 5 周双轴折线（左次数、右时长）；近 12 周柱状图 |
 | 账号 | 可选 `FORGEBOARD_PASSWORD` 登录墙 |
 | 云同步 | 可选 GitHub Contents API 推送/拉取 `store.json`；本地 JSON 备份上传 |
 | 导出 | 写入项目根目录 `workout.md` |
 
+网站六个页面对应：
+
+| 页面 | 你能看到 / 做什么 |
+| --- | --- |
+| **今日** | 当天主课（系列 + Day、时长、关键词）、打开视频、标记完成；加练列表；Track 进度；接下来几天 |
+| **计划** | 多月日历，点一天打开抽屉。休息/顺延、跳过今日课、改主课（默认真自定义、不推进 Track）、加练、删加练。点「交换」再点两天确认换课，桌面也可拖拽 |
+| **记录** | 到今天为止的完成 / 休息 / 计划流水（新→旧），可导出 Markdown |
+| **回顾** | 本周、本月、自选时段的训练时长（默认 min，可切 h）；近 5 周折线（左轴次数、右轴时长）；近 12 周次数+时长柱；关键词热度；节奏快照（休息 / 加练 / 改课） |
+| **片库** | 粘贴 Playlist 或单集 URL，勾选后入库或接到 Track A / B；可一键补全片库时长 |
+| **账号 / 同步** | 登录状态下改不了密码（密码在服务器 `.env`）；可选推送到 / 从 GitHub 拉回 `store.json`；下载或上传本地 JSON 备份；退出登录 |
+
+抽屉里同一条 YouTube 不能重复加练。解析中按钮会锁住，成功后页面自动刷新，不用手动 F5。
+
 ## 可选环境变量
+
+本地 `export`，或 VPS `/opt/forgeboard/.env`（`chmod 600`）。CD **不会覆盖** `.env`。
 
 ```bash
 export FORGEBOARD_PASSWORD='your-secret'   # 启用登录
@@ -64,11 +83,19 @@ export GITHUB_TOKEN=ghp_xxx                # 云同步
 export GITHUB_REPO=liangnuanhui/dailyfit
 export GITHUB_STORE_PATH=data/store.json
 export GITHUB_BRANCH=main
-export MODELSCOPE_TOKEN=ms-xxxxxxxx   # 可选：用标题补关键词；不设则仍用规则
+export MODELSCOPE_TOKEN=ms-xxxxxxxx        # 可选：标题抽关键词；不设则用规则
 export MODELSCOPE_MODEL=deepseek-ai/DeepSeek-V4-Flash-0731
 ```
 
+魔搭 Token 在 [ModelScope 令牌页](https://modelscope.cn/my/myaccesstoken) 创建，**不要提交进 Git**。VPS 改完 `.env` 后：
+
+```bash
+cd /opt/forgeboard && docker compose up -d
+```
+
 ## 测试
+
+`tests/` 只在仓库里跑，**CD 不会同步到 VPS**。改排期、加练、关键词后请先跑：
 
 ```bash
 python3 -c "
@@ -93,16 +120,22 @@ print('OK')
 
 ```bash
 # 1. 项目拷到 VPS 的 /opt/forgeboard
-# 2. 自己设密码
-cp .env.example .env && nano .env   # 改 FORGEBOARD_PASSWORD=...
+# 2. 自己设密码（以及可选的 MODELSCOPE_TOKEN）
+cp .env.example .env && nano .env
 # 3. 启动
 docker compose up -d --build
-# 4. Caddy 反代 127.0.0.1:8765 → https://你的域名
+# 4. Caddy 反代 127.0.0.1:8765 → https://workout.251125.xyz
 ```
 
-**持续部署（可选）**：推送到 GitHub `main` 后自动在 VPS 更新。  
-工作流：`.github/workflows/deploy.yml` —— **VPS 不需要 git clone**（Actions 拉代码再 rsync 上去，私有仓库也行）。  
-会保护 `data/store.json` 和 `.env`，不会盖掉你的打卡与密码。
+**持续部署**：推送到 GitHub `main` 后，Actions（`.github/workflows/deploy.yml`）rsync 到 VPS 再 `docker compose up -d --build`。**VPS 不需要 git clone**。
+
+rsync **排除**（不会被本次 push 覆盖）：
+
+- `.env`（密码、魔搭 Token）
+- `data/store.json`（打卡与计划数据；排期改动若只在这份 JSON 里，要单独在 VPS 改）
+- `tests/`、`docs/`、`.git/`
+
+页面左下角版本徽章来自 `app/static/build-info.json`（CD 写入），形如 `main@` 加短 SHA。
 
 CD 故障复盘（私钥 / IdentitiesOnly 两连坑）：**[docs/cd-ssh-postmortem.md](docs/cd-ssh-postmortem.md)**
 
