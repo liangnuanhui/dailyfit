@@ -388,6 +388,75 @@
     return secs;
   }
 
+  function weekSpan(w) {
+    if (!w?.weekStart || !w?.weekEnd) return "";
+    return `${w.weekStart.slice(5).replace("-", "/")}–${w.weekEnd.slice(5).replace("-", "/")}`;
+  }
+
+  function niceCeiling(value, ticks = 4) {
+    if (!value || value <= 0) return ticks;
+    const raw = value / ticks;
+    const pow = 10 ** Math.floor(Math.log10(raw));
+    const n = raw / pow;
+    const nice = n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10;
+    return nice * pow * ticks;
+  }
+
+  function durationAxisValue(sec, unit) {
+    if (unit === "h") return (sec || 0) / 3600;
+    return Math.round((sec || 0) / 60);
+  }
+
+  function dualLineChartSvg(weeks, unit) {
+    const W = 720;
+    const H = 228;
+    const pad = { l: 40, r: 48, t: 18, b: 30 };
+    const iw = W - pad.l - pad.r;
+    const ih = H - pad.t - pad.b;
+    const n = weeks.length || 1;
+    const counts = weeks.map((w) => w.sessions || 0);
+    const durs = weeks.map((w) => durationAxisValue(w.durationSec || 0, unit));
+    const maxC = niceCeiling(Math.max(...counts, 1), 4);
+    const maxD = niceCeiling(Math.max(...durs, 1), 4);
+    const xAt = (i) => pad.l + (n === 1 ? iw / 2 : (i / (n - 1)) * iw);
+    const yC = (v) => pad.t + ih - (v / maxC) * ih;
+    const yD = (v) => pad.t + ih - (v / maxD) * ih;
+    const ticks = [0, 1, 2, 3, 4];
+    const grid = ticks
+      .map((t) => {
+        const y = pad.t + ih - (t / 4) * ih;
+        const left = Math.round((maxC * t) / 4);
+        const right = maxD * (t / 4);
+        const rightLabel = unit === "h" ? (right < 10 ? right.toFixed(1) : String(Math.round(right))) : String(Math.round(right));
+        return `<line x1="${pad.l}" y1="${y}" x2="${pad.l + iw}" y2="${y}" class="grid"/>
+          <text x="${pad.l - 8}" y="${y + 3}" text-anchor="end" class="axis-l">${left}</text>
+          <text x="${pad.l + iw + 8}" y="${y + 3}" text-anchor="start" class="axis-r">${rightLabel}</text>`;
+      })
+      .join("");
+    const ptsC = counts.map((v, i) => `${xAt(i).toFixed(1)},${yC(v).toFixed(1)}`).join(" ");
+    const ptsD = durs.map((v, i) => `${xAt(i).toFixed(1)},${yD(v).toFixed(1)}`).join(" ");
+    const dotsC = counts
+      .map((v, i) => `<circle cx="${xAt(i).toFixed(1)}" cy="${yC(v).toFixed(1)}" r="4" class="dot-c"><title>${weeks[i].label}：${v} 次</title></circle>`)
+      .join("");
+    const dotsD = durs
+      .map((v, i) => {
+        const label = fmtDuration(weeks[i].durationSec || 0, unit);
+        return `<circle cx="${xAt(i).toFixed(1)}" cy="${yD(v).toFixed(1)}" r="4" class="dot-d"><title>${weeks[i].label}：${label}</title></circle>`;
+      })
+      .join("");
+    const xLabels = weeks
+      .map((w, i) => `<text x="${xAt(i).toFixed(1)}" y="${H - 8}" text-anchor="middle" class="axis-x">${escapeHtml(w.label)}</text>`)
+      .join("");
+    return `<svg class="dual-line-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="近5周次数与时长">
+      ${grid}
+      <text x="${pad.l}" y="12" class="axis-l cap">次数</text>
+      <text x="${pad.l + iw}" y="12" text-anchor="end" class="axis-r cap">${unit === "h" ? "小时" : "分钟"}</text>
+      <polyline class="line-d" fill="none" points="${ptsD}"/>
+      <polyline class="line-c" fill="none" points="${ptsC}"/>
+      ${dotsD}${dotsC}${xLabels}
+    </svg>`;
+  }
+
   function kws(main) {
     return (main?.keywords || []).map((k) => `<span>${escapeHtml(k)}</span>`).join("");
   }
@@ -1281,6 +1350,7 @@
         .map(([k, n]) => `<span>${escapeHtml(k)}<em>${n}</em></span>`)
         .join("") || `<span style="color:var(--faint)">完成训练后显示</span>`;
 
+    const last5 = weeks.slice(-5);
     const cols = weeks
       .map((w) => {
         const hs = Math.max(8, Math.round(((w.sessions || 0) / maxS) * 100));
@@ -1297,30 +1367,15 @@
       })
       .join("");
 
-    const weekRows = [...weeks]
-      .reverse()
+    const week5Rows = last5
       .map((w) => {
-        const span =
-          w.weekStart && w.weekEnd
-            ? `${w.weekStart.slice(5).replace("-", "/")}–${w.weekEnd.slice(5).replace("-", "/")}`
-            : "";
-        return `<tr>
-          <td>${escapeHtml(w.label)}</td>
-          <td class="muted">${escapeHtml(span)}</td>
-          <td class="num">${fmtDuration(w.durationSec || 0, unit)}</td>
-        </tr>`;
+        return `<div class="week5-row">
+          <strong>${escapeHtml(w.label)}</strong>
+          <span class="muted">${escapeHtml(weekSpan(w))}</span>
+          <span>${w.sessions || 0} 次</span>
+          <span class="num">${fmtDuration(w.durationSec || 0, unit)}</span>
+        </div>`;
       })
-      .join("");
-
-    const monthRows = [...months]
-      .reverse()
-      .map(
-        (m) => `<tr>
-          <td>${escapeHtml(m.label)}</td>
-          <td class="muted">${m.sessions || 0} 次</td>
-          <td class="num">${fmtDuration(m.durationSec || 0, unit)}</td>
-        </tr>`
-      )
       .join("");
 
     const vids = Object.values(state.data.store.library?.videos || {});
@@ -1367,21 +1422,18 @@
           <label>从 <input id="range-start" type="date" value="${escapeHtml(state.reviewRangeStart)}" /></label>
           <label>到 <input id="range-end" type="date" value="${escapeHtml(state.reviewRangeEnd)}" /></label>
         </div>
-        <div class="dur-split">
-          <div>
-            <h3>每周</h3>
-            <table class="dur-table">
-              <thead><tr><th>周</th><th>日期</th><th>时长</th></tr></thead>
-              <tbody>${weekRows}</tbody>
-            </table>
+        <div class="week5-block">
+          <div class="card-head" style="padding:0 0 8px">
+            <h3>近 5 周</h3>
+            <div style="display:flex;gap:8px">
+              <span class="pill acid">次数</span>
+              <span class="pill sky">时长</span>
+            </div>
           </div>
-          <div>
-            <h3>每月</h3>
-            <table class="dur-table">
-              <thead><tr><th>月</th><th>次数</th><th>时长</th></tr></thead>
-              <tbody>${monthRows}</tbody>
-            </table>
+          <div class="dual-line-wrap">
+            ${dualLineChartSvg(last5, unit)}
           </div>
+          <div class="week5-rows">${week5Rows}</div>
         </div>
       </div>
       <div class="grid-2">

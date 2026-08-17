@@ -744,43 +744,73 @@
       font: 500 13px/1 var(--font-body);
       color-scheme: dark;
     }
-    .dur-split {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 18px;
-      margin-top: 12px;
-    }
-    .dur-split h3 {
-      margin: 0 0 8px;
-      font: 600 14px/1.2 var(--font-display);
+    .week5-block { margin-top: 18px; }
+    .week5-block h3 {
+      margin: 0;
+      font: 600 16px/1.2 var(--font-display);
       letter-spacing: 0.04em;
       text-transform: uppercase;
-      color: var(--muted);
     }
-    .dur-table {
+    .dual-line-wrap { margin: 4px 0 10px; }
+    .dual-line-svg {
       width: 100%;
-      border-collapse: collapse;
-      font-size: 13px;
+      height: auto;
+      display: block;
     }
-    .dur-table th,
-    .dur-table td {
-      padding: 7px 6px;
-      border-bottom: 1px solid var(--line);
-      text-align: left;
+    .dual-line-svg .grid {
+      stroke: var(--line);
+      stroke-width: 1;
     }
-    .dur-table th {
-      color: var(--faint);
-      font-weight: 500;
+    .dual-line-svg .axis-l,
+    .dual-line-svg .axis-r,
+    .dual-line-svg .axis-x {
+      font-family: var(--font-body);
       font-size: 11px;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
+      fill: var(--faint);
     }
-    .dur-table td.muted { color: var(--muted); }
-    .dur-table td.num {
-      text-align: right;
-      color: var(--sky);
-      font-variant-numeric: tabular-nums;
+    .dual-line-svg .axis-l { fill: var(--acid); }
+    .dual-line-svg .axis-r { fill: var(--sky); }
+    .dual-line-svg .axis-l.cap,
+    .dual-line-svg .axis-r.cap {
+      font-size: 11px;
       font-weight: 600;
+      letter-spacing: 0.06em;
+    }
+    .dual-line-svg .line-c {
+      stroke: var(--acid);
+      stroke-width: 2.4;
+      stroke-linejoin: round;
+      stroke-linecap: round;
+    }
+    .dual-line-svg .line-d {
+      stroke: var(--sky);
+      stroke-width: 2.4;
+      stroke-linejoin: round;
+      stroke-linecap: round;
+    }
+    .dual-line-svg .dot-c { fill: var(--acid); }
+    .dual-line-svg .dot-d { fill: var(--sky); }
+    .week5-rows {
+      display: grid;
+      gap: 0;
+    }
+    .week5-row {
+      display: grid;
+      grid-template-columns: 36px 1fr auto auto;
+      gap: 12px;
+      align-items: baseline;
+      padding: 8px 2px;
+      border-bottom: 1px solid var(--line);
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+    }
+    .week5-row:last-child { border-bottom: 0; }
+    .week5-row .muted { color: var(--muted); }
+    .week5-row .num {
+      color: var(--sky);
+      font-weight: 600;
+      min-width: 64px;
+      text-align: right;
     }
 
     .tag-cloud {
@@ -951,7 +981,8 @@
         gap: 12px;
       }
       .top-actions .btn { min-height: 44px; }
-      .grid-2, .grid-3, .dur-split { grid-template-columns: 1fr; }
+      .grid-2, .grid-3 { grid-template-columns: 1fr; }
+      .week5-row { grid-template-columns: 36px 1fr auto auto; }
       .main-session { grid-template-columns: 1fr; }
       .session-actions { flex-direction: row; flex-wrap: wrap; }
       .session-actions .btn { width: auto; flex: 1 1 auto; min-width: 120px; }
