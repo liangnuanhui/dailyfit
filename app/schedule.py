@@ -565,64 +565,135 @@ def track_progress(store: dict[str, Any], schedule: list[dict[str, Any]] | None 
     return ordered
 
 
-def review_weeks(
-    store: dict[str, Any],
-    n: int = 12,
-    schedule: list[dict[str, Any]] | None = None,
-) -> list[dict[str, Any]]:
-    """Aggregate completed sessions and duration for last n ISO weeks (Mon-start)."""
-    schedule = schedule if schedule is not None else build_schedule(store)
-    today = date.today()
-    # map date -> duration
+def row_duration_sec(row: dict[str, Any]) -> int:
+    secs = 0
+    main = row.get("main") or {}
+    if main.get("durationSec"):
+        secs += int(main["durationSec"])
+    for ex in row.get("extras") or []:
+        if ex.get("durationSec"):
+            secs += int(ex["durationSec"])
+    return secs
+
+
+def completed_duration_by_day(
+    schedule: list[dict[str, Any]],
+) -> dict[str, dict[str, int]]:
     by_day: dict[str, dict[str, int]] = {}
     for row in schedule:
         if not row.get("completed"):
             continue
-        secs = 0
-        main = row.get("main") or {}
-        if main.get("durationSec"):
-            secs += int(main["durationSec"])
-        for ex in row.get("extras") or []:
-            if ex.get("durationSec"):
-                secs += int(ex["durationSec"])
         by_day[row["date"]] = {
             "sessions": 1 + len(row.get("extras") or []),
             "mainSessions": 1,
-            "durationSec": secs,
+            "durationSec": row_duration_sec(row),
         }
+    return by_day
 
-    # build n weeks ending this week
-    # Monday of current week
+
+def _sum_by_day(
+    by_day: dict[str, dict[str, int]], start: date, end: date
+) -> dict[str, int]:
+    sessions = 0
+    main_sessions = 0
+    duration = 0
+    d = start
+    while d <= end:
+        rec = by_day.get(d.isoformat())
+        if rec:
+            sessions += rec["sessions"]
+            main_sessions += rec["mainSessions"]
+            duration += rec["durationSec"]
+        d += timedelta(days=1)
+    return {
+        "sessions": sessions,
+        "mainSessions": main_sessions,
+        "durationSec": duration,
+    }
+
+
+def duration_in_range(
+    store: dict[str, Any],
+    start: date,
+    end: date,
+    schedule: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Inclusive completed-session duration between start and end."""
+    if end < start:
+        start, end = end, start
+    schedule = schedule if schedule is not None else build_schedule(store)
+    totals = _sum_by_day(completed_duration_by_day(schedule), start, end)
+    return {
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        **totals,
+    }
+
+
+def review_weeks(
+    store: dict[str, Any],
+    n: int = 12,
+    schedule: list[dict[str, Any]] | None = None,
+    today: date | None = None,
+) -> list[dict[str, Any]]:
+    """Aggregate completed sessions and duration for last n ISO weeks (Mon-start)."""
+    schedule = schedule if schedule is not None else build_schedule(store)
+    today = today or date.today()
+    by_day = completed_duration_by_day(schedule)
     monday = today - timedelta(days=today.weekday())
     weeks = []
     for i in range(n - 1, -1, -1):
         start = monday - timedelta(days=7 * i)
         end = start + timedelta(days=6)
-        sessions = 0
-        main_sessions = 0
-        duration = 0
-        d = start
-        while d <= end:
-            key = d.isoformat()
-            if key in by_day:
-                sessions += by_day[key]["sessions"]
-                main_sessions += by_day[key]["mainSessions"]
-                duration += by_day[key]["durationSec"]
-            d += timedelta(days=1)
+        totals = _sum_by_day(by_day, start, end)
         weeks.append(
             {
                 "weekStart": start.isoformat(),
                 "weekEnd": end.isoformat(),
                 "label": f"W{n - i}" if i else "今",
-                "sessions": sessions,
-                "mainSessions": main_sessions,
-                "durationSec": duration,
+                **totals,
             }
         )
-    # fix labels: last is 今, others W1.. from oldest
     for i, w in enumerate(weeks):
         w["label"] = "今" if i == len(weeks) - 1 else f"W{i + 1}"
     return weeks
+
+
+def review_months(
+    store: dict[str, Any],
+    n: int = 12,
+    schedule: list[dict[str, Any]] | None = None,
+    today: date | None = None,
+) -> list[dict[str, Any]]:
+    """Aggregate completed duration for the last n calendar months."""
+    schedule = schedule if schedule is not None else build_schedule(store)
+    today = today or date.today()
+    by_day = completed_duration_by_day(schedule)
+    months: list[dict[str, Any]] = []
+    y, m = today.year, today.month
+    for _ in range(n):
+        start = date(y, m, 1)
+        if m == 12:
+            end = date(y, 12, 31)
+        else:
+            end = date(y, m + 1, 1) - timedelta(days=1)
+        totals = _sum_by_day(by_day, start, end)
+        months.append(
+            {
+                "year": y,
+                "month": m,
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+                "label": f"{y}年{m}月",
+                **totals,
+            }
+        )
+        if m == 1:
+            y, m = y - 1, 12
+        else:
+            m -= 1
+    months.reverse()
+    return months
 
 
 def find_day(schedule: list[dict[str, Any]], date_str: str) -> dict[str, Any] | None:

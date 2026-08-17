@@ -280,3 +280,48 @@ def test_extras_do_not_consume():
         "b2",
         "a2",
     ]
+
+
+def _complete(store, date_str, extras=None):
+    store["days"][date_str] = {
+        "date": date_str,
+        "status": "completed",
+        "shiftSchedule": True,
+        "mainOverrideVideoId": None,
+        "extras": extras or [],
+        "completed": True,
+        "completedAt": f"{date_str}T20:00:00",
+        "note": "",
+    }
+
+
+def test_duration_in_range_sums_completed_main_and_extras():
+    from datetime import date
+
+    from app.schedule import duration_in_range
+
+    store = base_store()
+    _complete(store, "2026-07-24", [{"title": "core", "durationSec": 600}])
+    _complete(store, "2026-07-25")
+    # 7/24 B1 600 + extra 600; 7/25 A1 800; later days unfinished
+    one = duration_in_range(store, date(2026, 7, 24), date(2026, 7, 24))
+    assert one["durationSec"] == 1200
+    both = duration_in_range(store, date(2026, 7, 24), date(2026, 7, 25))
+    assert both["durationSec"] == 2000
+    empty = duration_in_range(store, date(2026, 7, 26), date(2026, 7, 27))
+    assert empty["durationSec"] == 0
+
+
+def test_review_months_groups_calendar_months():
+    from datetime import date
+
+    from app.schedule import review_months
+
+    store = base_store()
+    _complete(store, "2026-07-24", [{"title": "core", "durationSec": 600}])
+    months = review_months(store, n=2, today=date(2026, 8, 17))
+    assert [m["month"] for m in months] == [7, 8]
+    assert months[0]["year"] == 2026
+    assert months[0]["durationSec"] == 1200
+    assert months[1]["durationSec"] == 0
+    assert months[1]["label"] == "2026年8月"

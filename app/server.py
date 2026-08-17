@@ -20,6 +20,7 @@ from app.schedule import (
     build_schedule,
     find_day,
     hydrate_store_extras,
+    review_months,
     review_weeks,
     track_progress,
 )
@@ -93,6 +94,7 @@ def state_payload(store: dict[str, Any]) -> dict[str, Any]:
         "todayRow": today_row,
         # Reuse schedule — avoid a second full simulation on every /api/state
         "reviewWeeks": review_weeks(store, 12, schedule),
+        "reviewMonths": review_months(store, 12, schedule),
         "auth": auth.auth_status(None),  # filled by handler with real token
         "sync": sync_status(),
     }

@@ -18,6 +18,10 @@
     auth: { authRequired: false, authenticated: true },
     /** True while a day mutation is in flight — blocks double submit. */
     busy: false,
+    /** Review page duration unit: "min" (default) or "h". */
+    reviewUnit: "min",
+    reviewRangeStart: "",
+    reviewRangeEnd: "",
   };
 
   /** Local calendar date YYYY-MM-DD (avoid UTC from toISOString near midnight). */
@@ -350,6 +354,38 @@
     const m = Math.round(sec / 60);
     if (m < 60) return `${m} min`;
     return `${(m / 60).toFixed(1)} h`;
+  }
+
+  function fmtDuration(sec, unit = state.reviewUnit) {
+    if (sec == null) return "—";
+    if (unit === "h") {
+      const h = sec / 3600;
+      if (h === 0) return "0 h";
+      return `${h < 10 ? h.toFixed(1) : Math.round(h)} h`;
+    }
+    return `${Math.round(sec / 60)} min`;
+  }
+
+  function rowDurationSec(row) {
+    let secs = 0;
+    if (row?.main?.durationSec) secs += Number(row.main.durationSec) || 0;
+    for (const ex of row?.extras || []) {
+      if (ex.durationSec) secs += Number(ex.durationSec) || 0;
+    }
+    return secs;
+  }
+
+  function durationInRange(startStr, endStr) {
+    if (!startStr || !endStr) return 0;
+    let a = startStr;
+    let b = endStr;
+    if (a > b) [a, b] = [b, a];
+    let secs = 0;
+    for (const r of schedule()) {
+      if (!r.completed || r.date < a || r.date > b) continue;
+      secs += rowDurationSec(r);
+    }
+    return secs;
   }
 
   function kws(main) {
@@ -1220,6 +1256,14 @@
 
   function renderReview() {
     const weeks = state.data.reviewWeeks || [];
+    const months = state.data.reviewMonths || [];
+    const today = state.data.today;
+    if (!state.reviewRangeStart) state.reviewRangeStart = `${today.slice(0, 8)}01`;
+    if (!state.reviewRangeEnd) state.reviewRangeEnd = today;
+    const unit = state.reviewUnit === "h" ? "h" : "min";
+    const thisWeek = weeks[weeks.length - 1] || { durationSec: 0, weekStart: "", weekEnd: "" };
+    const thisMonth = months[months.length - 1] || { durationSec: 0, label: "" };
+    const rangeSec = durationInRange(state.reviewRangeStart, state.reviewRangeEnd);
     const maxS = Math.max(1, ...weeks.map((w) => w.sessions || 0));
     const maxD = Math.max(1, ...weeks.map((w) => w.durationSec || 0));
     const totalS = weeks.reduce((a, w) => a + (w.sessions || 0), 0);
@@ -1241,29 +1285,103 @@
       .map((w) => {
         const hs = Math.max(8, Math.round(((w.sessions || 0) / maxS) * 100));
         const hd = Math.max(8, Math.round(((w.durationSec || 0) / maxD) * 100));
-        const tip = `${w.label}：${w.sessions || 0} 次 · ${fmtMin(w.durationSec || 0)}`;
+        const tip = `${w.label}：${w.sessions || 0} 次 · ${fmtDuration(w.durationSec || 0, unit)}`;
         return `<div class="col" title="${tip}">
           <div class="pair">
             <i class="bar-count" style="height:${hs}%"></i>
             <i class="bar-dur" style="height:${hd}%"></i>
           </div>
           <span>${escapeHtml(w.label)}</span>
+          <em>${fmtDuration(w.durationSec || 0, unit)}</em>
         </div>`;
       })
       .join("");
 
-    // library duration coverage
+    const weekRows = [...weeks]
+      .reverse()
+      .map((w) => {
+        const span =
+          w.weekStart && w.weekEnd
+            ? `${w.weekStart.slice(5).replace("-", "/")}–${w.weekEnd.slice(5).replace("-", "/")}`
+            : "";
+        return `<tr>
+          <td>${escapeHtml(w.label)}</td>
+          <td class="muted">${escapeHtml(span)}</td>
+          <td class="num">${fmtDuration(w.durationSec || 0, unit)}</td>
+        </tr>`;
+      })
+      .join("");
+
+    const monthRows = [...months]
+      .reverse()
+      .map(
+        (m) => `<tr>
+          <td>${escapeHtml(m.label)}</td>
+          <td class="muted">${m.sessions || 0} 次</td>
+          <td class="num">${fmtDuration(m.durationSec || 0, unit)}</td>
+        </tr>`
+      )
+      .join("");
+
     const vids = Object.values(state.data.store.library?.videos || {});
     const withDur = vids.filter((v) => v.durationSec != null).length;
+    const rangeLabel =
+      state.reviewRangeStart && state.reviewRangeEnd
+        ? `${state.reviewRangeStart.replace(/-/g, "/")} – ${state.reviewRangeEnd.replace(/-/g, "/")}`
+        : "选择日期";
 
     $("#view-review").innerHTML = `
       <div class="topbar">
         <div>
           <h1>训练回顾</h1>
-          <p>次数 + 时长（视频 duration；导入时批量补全）。片库时长覆盖 ${withDur}/${vids.length}</p>
+          <p>完成课的主课 + 加练时长。片库覆盖 ${withDur}/${vids.length}</p>
         </div>
         <div class="top-actions">
+          <div class="unit-toggle" role="group" aria-label="时长单位">
+            <button class="btn ${unit === "min" ? "primary" : ""}" type="button" data-unit="min">分钟/min</button>
+            <button class="btn ${unit === "h" ? "primary" : ""}" type="button" data-unit="h">小时/h</button>
+          </div>
           <button class="btn" type="button" id="enrich-all">补全片库时长</button>
+        </div>
+      </div>
+      <div class="card dur-board">
+        <div class="card-head"><h2>训练时长</h2></div>
+        <div class="grid-3">
+          <div class="stat">
+            <div class="label">本周</div>
+            <div class="value" style="font-size:28px;color:var(--sky)">${fmtDuration(thisWeek.durationSec || 0, unit)}</div>
+            <div class="sub">${thisWeek.weekStart ? `${thisWeek.weekStart.slice(5)} – ${thisWeek.weekEnd.slice(5)}` : ""}</div>
+          </div>
+          <div class="stat">
+            <div class="label">本月</div>
+            <div class="value" style="font-size:28px;color:var(--sky)">${fmtDuration(thisMonth.durationSec || 0, unit)}</div>
+            <div class="sub">${escapeHtml(thisMonth.label || "")}</div>
+          </div>
+          <div class="stat">
+            <div class="label">所选时段</div>
+            <div class="value" style="font-size:28px;color:var(--acid)">${fmtDuration(rangeSec, unit)}</div>
+            <div class="sub">${escapeHtml(rangeLabel)}</div>
+          </div>
+        </div>
+        <div class="range-row">
+          <label>从 <input id="range-start" type="date" value="${escapeHtml(state.reviewRangeStart)}" /></label>
+          <label>到 <input id="range-end" type="date" value="${escapeHtml(state.reviewRangeEnd)}" /></label>
+        </div>
+        <div class="dur-split">
+          <div>
+            <h3>每周</h3>
+            <table class="dur-table">
+              <thead><tr><th>周</th><th>日期</th><th>时长</th></tr></thead>
+              <tbody>${weekRows}</tbody>
+            </table>
+          </div>
+          <div>
+            <h3>每月</h3>
+            <table class="dur-table">
+              <thead><tr><th>月</th><th>次数</th><th>时长</th></tr></thead>
+              <tbody>${monthRows}</tbody>
+            </table>
+          </div>
         </div>
       </div>
       <div class="grid-2">
@@ -1283,7 +1401,7 @@
             </div>
             <div class="stat" style="flex:1">
               <div class="label">12 周合计 · 时长</div>
-              <div class="value" style="font-size:28px;color:var(--sky)">${fmtMin(totalD)}</div>
+              <div class="value" style="font-size:28px;color:var(--sky)">${fmtDuration(totalD, unit)}</div>
             </div>
           </div>
         </div>
@@ -1320,6 +1438,26 @@
         </div>
       </div>`;
 
+    $$("[data-unit]", $("#view-review")).forEach((btn) => {
+      btn.onclick = () => {
+        state.reviewUnit = btn.dataset.unit === "h" ? "h" : "min";
+        renderReview();
+      };
+    });
+    const rangeStart = $("#range-start");
+    const rangeEnd = $("#range-end");
+    if (rangeStart) {
+      rangeStart.onchange = () => {
+        state.reviewRangeStart = rangeStart.value;
+        renderReview();
+      };
+    }
+    if (rangeEnd) {
+      rangeEnd.onchange = () => {
+        state.reviewRangeEnd = rangeEnd.value;
+        renderReview();
+      };
+    }
     $("#enrich-all").onclick = async () => {
       try {
         toast("正在用 yt-dlp 补全时长，请稍候…");
