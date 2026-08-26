@@ -1,6 +1,6 @@
 from copy import deepcopy
 
-from app.days_ops import snapshot_day, swap_days
+from app.days_ops import swap_days
 from app.schedule import build_schedule
 
 

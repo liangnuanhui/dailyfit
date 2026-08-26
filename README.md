@@ -46,12 +46,12 @@ python3 -m app.server
 | 能力 | 说明 |
 | --- | --- |
 | 双轨排期 | Track A（FORGE）与 Track B（Level Up → HIIT Hard）隔天交替。2026-08-20 起：FORGE Day15 / HIIT Day2 / FORGE Day16… FORGE 播完从 Day1 再排 |
-| 当天休息 | **休息/顺延**（不消耗队列）或 **跳过今日课**（消耗槽位、不顺延） |
+| 当天休息 | **休息/顺延**（不消耗队列）或 **跳过今日课**（消耗槽位、不顺延）。交换过的日子照样能顺延 |
 | 改主课 / 加练 | 粘贴 YouTube 单集链接。提交中按钮锁定，避免连点重复加练 |
 | 解析 | **标题** oEmbed / yt-dlp；**时长** yt-dlp 或标题里的 `N min`（加练都会尽量写入时长） |
 | 关键词 | 默认用标题规则。配了 `MODELSCOPE_TOKEN` 后，单集解析把**标题**交给魔搭自由抽词，不限旧词表；失败退回规则。时长不走 AI |
 | 片库导入 | Playlist / 单集解析；**默认批量 yt-dlp 补全全部 duration**（playlist 仍用规则关键词，避免刷爆额度） |
-| 计划日历 | **多月翻页**；点「交换」再点两天，或拖拽交换 |
+| 计划日历 | **多月翻页**；点「交换」再点两天，或拖拽交换。交换改的是队列顺序，不往日期上钉视频 |
 | 回顾 | 本周 / 本月 / 自选日期合计时长（默认分钟，可切小时）；近 5 周双轴折线（左次数、右时长）；近 12 周柱状图 |
 | 账号 | 可选 `FORGEBOARD_PASSWORD` 登录墙 |
 | 云同步 | 可选 GitHub Contents API 推送/拉取 `store.json`；本地 JSON 备份上传 |
@@ -69,6 +69,23 @@ python3 -m app.server
 | **账号 / 同步** | 登录状态下改不了密码（密码在服务器 `.env`）；可选推送到 / 从 GitHub 拉回 `store.json`；下载或上传本地 JSON 备份；退出登录 |
 
 抽屉里同一条 YouTube 不能重复加练。解析中按钮会锁住，成功后页面自动刷新，不用手动 F5。
+
+## 天与课是分开的
+
+课住在 `tracks[].queue` 里，**日期上不钉视频**。日历是「日期按顺序消费队列」推导出来的：
+
+| 操作 | 改的是什么 |
+| --- | --- |
+| 休息 / 顺延 | 这天不消费，后面整体后移 |
+| 跳过今日课 | 这天不显示，但仍吃掉一个槽位 |
+| 交换课程 | **队列顺序**（两项对调，可跨 Track） |
+| 改主课 · 勾选替换课表 | **队列里的那一项**被换掉 |
+| 改主课 · 不勾选 | 只在这天记一节自定义主课，不消费槽位（唯一绑日期的东西） |
+| 加练 / 备注 / 完成标记 | 属于日期，交换时不跟着课走 |
+
+这样拆开之前，交换是把视频钉在日期上的（`days[D].mainOverrideVideoId` + `consumeTrack: true`），而顺延滑的是队列——两者对不上：**在交换过的日子点休息，那节课会凭空消失，交换的另一半则重复出现一次**。`app/migrations.py` 的 v1→v2 把这些日期钉烘焙回队列，日历逐日不变。
+
+Track 名只是「课从哪条队列取的」。标签一律按视频自己的系列显示（`HIIT Hard Day4`），因为 Track B 是两个 playlist 接起来的，交换后一条队列里也可能躺着另一系列的课。
 
 ## 可选环境变量
 
@@ -100,7 +117,7 @@ cd /opt/forgeboard && docker compose up -d
 ```bash
 python3 -c "
 import importlib
-for mod in ('tests.test_schedule', 'tests.test_swap', 'tests.test_keywords', 'tests.test_extras', 'tests.test_rest_extras'):
+for mod in ('tests.test_schedule', 'tests.test_swap', 'tests.test_keywords', 'tests.test_extras', 'tests.test_rest_extras', 'tests.test_decoupled_days'):
     m = importlib.import_module(mod)
     for name in dir(m):
         if name.startswith('test_') and callable(getattr(m, name)):
@@ -149,5 +166,5 @@ CD 故障复盘（私钥 / IdentitiesOnly 两连坑）：**[docs/cd-ssh-postmort
 
 ## 数据
 
-- `data/store.json` — 真相源（library / tracks / days）
-- 日历由 `app/schedule.py` 根据 tracks + 休息/覆盖 **推导**
+- `data/store.json` — 真相源（library / tracks / days），`version` 决定要不要跑 `app/migrations.py`
+- 日历由 `app/schedule.py` 根据 tracks 队列 + 每天的休息/自定义 **推导**

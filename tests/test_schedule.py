@@ -199,8 +199,9 @@ def test_override_freestyle_does_not_consume_track():
     assert prog["B"]["remaining"] == 2
 
 
-def test_override_consume_track_skips_original():
-    """Explicit consumeTrack=True: replace video but burn the slot."""
+def test_override_consume_track_replaces_the_queue_item():
+    """改主课 · 推进 Track edits the program itself — the date keeps no pin."""
+    from app.days_ops import normalize_day_pin
     from app.schedule import track_progress
 
     store = base_store()
@@ -215,17 +216,24 @@ def test_override_consume_track_skips_original():
         "completedAt": "2026-07-24T12:00:00",
         "note": "",
     }
+    normalize_day_pin(store, "2026-07-24")
+
+    # The pin is gone; x1 now *is* the first item of the B queue.
+    rec = store["days"]["2026-07-24"]
+    assert rec["mainOverrideVideoId"] is None
+    assert rec["consumeTrack"] is None
+    assert store["tracks"]["B"]["queue"][0] == "x1"
+
     sched = build_schedule(store)
     assert sched[0]["main"]["id"] == "x1"
-    assert sched[0]["scheduledVideoId"] == "b1"
+    assert sched[0]["scheduledVideoId"] == "x1"
     assert sched[0]["trackId"] == "B"
     assert sched[0]["consumesTrack"] is True
     prog = track_progress(store, sched)
     assert prog["B"]["completedCount"] == 1
     assert prog["B"]["remaining"] == 1
-    # b1 was consumed; next B day is b2
+    # the replaced slot is used up; the next B day moves on to b2
     b_rows = [r for r in sched if r.get("trackId") == "B"]
-    assert b_rows[0]["scheduledVideoId"] == "b1"
     assert b_rows[1]["main"]["id"] == "b2"
 
 

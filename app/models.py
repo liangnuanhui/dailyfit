@@ -9,12 +9,14 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
+from app.migrations import STORE_VERSION, run_migrations
+
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
 STORE_PATH = DATA_DIR / "store.json"
 
 DEFAULT_STORE: dict[str, Any] = {
-    "version": 1,
+    "version": STORE_VERSION,
     "settings": {
         "startDate": "2026-07-24",
         "trackOrder": ["B", "A"],
@@ -55,6 +57,9 @@ def load_store(path: Path | None = None) -> dict[str, Any]:
     if "days" in data:
         base["days"] = data["days"]
     base["version"] = data.get("version", 1)
+
+    if run_migrations(base) is not None:
+        save_store(base, p)
     return base
 
 

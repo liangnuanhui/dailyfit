@@ -218,28 +218,27 @@ def main_display_label(row: dict[str, Any]) -> str:
     """
     Human label for a schedule row's main session.
 
-    Normal days: track name + DayN (from the video on that track).
-    Overridden days: video's own series/source (or title) — never keep the old
-    track branding, which is only the calendar slot that was consumed.
+    The video's own series wins. A track is only the slot a course was drawn from —
+    after a 交换 it may well hold a course from the other series, and Track B is two
+    playlists glued together ("Level Up → HIIT Hard"), so its name says less than the
+    video does. Fall back to the track only when the video carries no series.
     """
     main = row.get("main") or {}
     day = main.get("dayLabel")
     day_s = f" Day{day}" if day is not None else ""
-    overridden = bool(row.get("overridden"))
 
-    if overridden:
-        src = short_source_name(main.get("sourceName") or "")
-        if src:
-            return f"{src}{day_s}"
-        title = (main.get("title") or "").strip()
-        return title[:72] if title else "自定义视频"
+    src = short_source_name(main.get("sourceName") or "")
+    if src:
+        return f"{src}{day_s}"
 
     track = (row.get("trackName") or "").strip()
-    label = f"{track}{day_s}".strip()
-    if label:
-        return label
+    if day is not None and track:
+        return f"{track}{day_s}"
+
     title = (main.get("title") or "").strip()
-    return title[:72] if title else "—"
+    if title:
+        return title[:72]
+    return track or "—"
 
 
 def day_record(store: dict[str, Any], d: date) -> dict[str, Any]:
@@ -463,10 +462,10 @@ def build_forward_schedule(
         cursors[chosen] = cursors[chosen] + 1
         workout_i += 1
 
-        override = rec.get("mainOverrideVideoId")
-        main_id = override or vid
-        overridden = bool(override) and override != vid
-        main = video_view(store, main_id)
+        # The course is whatever sits in the queue slot. Nothing is pinned to a date
+        # any more (see days_ops.normalize_day_pin), so 休息/顺延 can slide the whole
+        # program without stranding a video on the day it was parked on.
+        main = video_view(store, vid)
         track_name = tracks.get(chosen, {}).get("name", chosen)
 
         status = "completed" if is_completed(rec) else (rec.get("status") or "planned")
@@ -479,7 +478,9 @@ def build_forward_schedule(
             "trackId": chosen,
             "trackName": track_name,
             "scheduledVideoId": vid,
-            "overridden": overridden,
+            # Courses are not attached to dates, so a day cannot be "overridden".
+            # Only a 自定义主课 row (kind "custom") carries its video on the date.
+            "overridden": False,
             "consumesTrack": True,
             "fromHistory": False,
             "main": main,

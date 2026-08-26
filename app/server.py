@@ -13,7 +13,13 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from app import auth
-from app.days_ops import DuplicateExtra, add_day_extra, replace_day_extras, swap_days
+from app.days_ops import (
+    DuplicateExtra,
+    add_day_extra,
+    normalize_day_pin,
+    replace_day_extras,
+    swap_days,
+)
 from app.export_md import export_markdown
 from app.models import ROOT, ensure_day, load_store, save_store
 from app.schedule import (
@@ -359,8 +365,8 @@ class Handler(BaseHTTPRequestHandler):
                     "id": vid,
                 }
                 day["mainOverrideVideoId"] = vid
-                # Default: freestyle — do not burn the Track program.
-                # Caller can pass consumeTrack=true to skip original + advance.
+                # Default: freestyle — do not burn the Track program. consumeTrack=true
+                # is normalized below into an edit of the queue item itself.
                 if "consumeTrack" in data:
                     ct = data["consumeTrack"]
                     day["consumeTrack"] = None if ct is None else bool(ct)
@@ -372,6 +378,9 @@ class Handler(BaseHTTPRequestHandler):
                 add_day_extra(store, date_str, data["addExtra"])
             except DuplicateExtra as e:
                 return json_response(self, 409, {"error": str(e)})
+
+        # 改主课 · 推进 Track edits the program, not the date — see normalize_day_pin.
+        normalize_day_pin(store, date_str)
 
         save_store(store)
         payload = state_payload(store)

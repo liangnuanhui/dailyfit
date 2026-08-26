@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from copy import deepcopy
 from typing import Any
 
 from app.models import ensure_day
@@ -81,117 +80,147 @@ def _default_rec(date_str: str) -> dict[str, Any]:
     }
 
 
-def snapshot_day(
+def _consumes_slot(row: dict[str, Any] | None) -> bool:
+    """True when this day pulls one item off a track queue."""
+    if not row or row.get("fromHistory"):
+        return False
+    return bool(row.get("trackId")) and row.get("consumesTrack", True)
+
+
+# Day-level facts. These belong to the *date* and never travel with a course.
+_DAY_MARKS = (
+    "status",
+    "restReason",
+    "shiftSchedule",
+    "mainOverrideVideoId",
+    "consumeTrack",
+    "completed",
+    "completedAt",
+)
+
+
+def _swap_day_marks(store: dict[str, Any], date_a: str, date_b: str) -> None:
+    """Move 休息 / 跳过 / 自定义主课 / 完成 between two dates. Extras and notes stay."""
+    a = ensure_day(store, date_a)
+    b = ensure_day(store, date_b)
+    blank = _default_rec("")
+    for key in _DAY_MARKS:
+        a[key], b[key] = b.get(key, blank[key]), a.get(key, blank[key])
+
+
+def _slots(schedule: list[dict[str, Any]]) -> list[tuple[str, str, int]]:
+    from app.migrations import consuming_slots
+
+    return consuming_slots(schedule)
+
+
+def _queue_slot(store: dict[str, Any], tid: str, idx: int) -> list[Any] | None:
+    queue = (store.get("tracks", {}).get(tid) or {}).get("queue") or []
+    return queue if 0 <= idx < len(queue) else None
+
+
+def _videos_in_range(
+    store: dict[str, Any], schedule: list[dict[str, Any]], start: str, end: str
+) -> list[str]:
+    out = []
+    for date_str, tid, idx in _slots(schedule):
+        if start <= date_str <= end:
+            queue = _queue_slot(store, tid, idx)
+            if queue is not None:
+                out.append(queue[idx])
+    return out
+
+
+def _write_videos_in_range(
     store: dict[str, Any],
-    date_str: str,
-    schedule: list[dict[str, Any]] | None = None,
-) -> dict[str, Any]:
-    """Capture what the user sees on a date (for swap)."""
-    schedule = schedule if schedule is not None else build_schedule(store)
-    row = find_day(schedule, date_str)
-    rec = store.get("days", {}).get(date_str) or _default_rec(date_str)
-
-    if not row:
-        return {
-            "kind": "empty",
-            "extras": list(rec.get("extras") or []),
-            "note": rec.get("note") or "",
-            "completed": bool(rec.get("completed")),
-            "completedAt": rec.get("completedAt"),
-            "restReason": "",
-            "videoId": None,
-            "status": rec.get("status") or "planned",
-            "consumeTrack": rec.get("consumeTrack"),
-        }
-
-    if row.get("kind") == "rest":
-        shift = row.get("shiftSchedule", True)
-        if shift is None:
-            shift = True
-        return {
-            "kind": "rest",
-            "extras": list(row.get("extras") or []),
-            "note": row.get("note") or "",
-            "completed": False,
-            "completedAt": None,
-            "restReason": row.get("restReason") or rec.get("restReason") or "休息",
-            "videoId": None,
-            "status": "rest",
-            # Skip-rest consumes a track slot; defer-rest does not
-            "consumeTrack": shift is False,
-            "shiftSchedule": shift is not False,
-        }
-
-    main = row.get("main") or {}
-    # Preserve freestyle vs track-slot when swapping
-    consumes = row.get("consumesTrack")
-    if consumes is None:
-        consumes = row.get("kind") != "custom"
-    return {
-        "kind": "workout" if consumes else "custom",
-        "extras": list(row.get("extras") or []),
-        "note": row.get("note") or "",
-        "completed": bool(row.get("completed")),
-        "completedAt": row.get("completedAt"),
-        "restReason": "",
-        "videoId": main.get("id") or row.get("scheduledVideoId"),
-        "status": "completed" if row.get("completed") else "planned",
-        "consumeTrack": bool(consumes),
-    }
-
-
-def apply_snapshot(store: dict[str, Any], date_str: str, snap: dict[str, Any]) -> None:
-    day = ensure_day(store, date_str)
-    day["extras"] = deepcopy(snap.get("extras") or [])
-    day["note"] = snap.get("note") or ""
-    day["shiftSchedule"] = True
-
-    kind = snap.get("kind") or "empty"
-    if kind == "rest":
-        day["status"] = "rest"
-        day["restReason"] = snap.get("restReason") or "休息"
-        day["mainOverrideVideoId"] = None
-        day["consumeTrack"] = False
-        # Prefer explicit shiftSchedule; fall back to consumeTrack (skip = no shift)
-        if "shiftSchedule" in snap and snap["shiftSchedule"] is not None:
-            day["shiftSchedule"] = bool(snap["shiftSchedule"])
-        elif snap.get("consumeTrack") is True:
-            day["shiftSchedule"] = False
-        else:
-            day["shiftSchedule"] = True
-        day["completed"] = False
-        day["completedAt"] = None
-        return
-
-    if kind == "empty":
-        day["status"] = "planned"
-        day["restReason"] = ""
-        day["mainOverrideVideoId"] = None
-        day["consumeTrack"] = None
-        day["completed"] = bool(snap.get("completed"))
-        day["completedAt"] = snap.get("completedAt")
-        return
-
-    # workout / custom — pin video so swap survives reflow
-    day["status"] = "completed" if snap.get("completed") else "planned"
-    day["restReason"] = ""
-    day["mainOverrideVideoId"] = snap.get("videoId")
-    # Default True for normal track workouts; freestyle snaps pass consumeTrack=False
-    if "consumeTrack" in snap and snap["consumeTrack"] is not None:
-        day["consumeTrack"] = bool(snap["consumeTrack"])
-    else:
-        day["consumeTrack"] = kind != "custom"
-    day["completed"] = bool(snap.get("completed"))
-    day["completedAt"] = snap.get("completedAt") if snap.get("completed") else None
+    schedule: list[dict[str, Any]],
+    start: str,
+    end: str,
+    videos: list[str],
+) -> None:
+    targets = [t for t in _slots(schedule) if start <= t[0] <= end]
+    for (date_str, tid, idx), vid in zip(targets, videos):
+        queue = _queue_slot(store, tid, idx)
+        if queue is not None:
+            queue[idx] = vid
 
 
 def swap_days(store: dict[str, Any], date_a: str, date_b: str) -> dict[str, Any]:
+    """
+    Exchange what two dates show.
+
+    A course lives in a track queue, not on a date, so swapping two training days
+    swaps the two *queue entries*. Nothing is pinned to a date, which is what lets
+    休息/顺延 keep working afterwards: it still just skips one slot and everything
+    slides intact.
+
+    When one side is a 休息 / 跳过 / 自定义主课 day, that day-level marker moves to
+    the other date and the courses between the two dates rotate by one, so only the
+    two chosen dates change and every course in between stays put. 加练 and notes
+    belong to the date and never move.
+    """
     if date_a == date_b:
         raise ValueError("不能与自己交换")
-    # One simulation for both sides (swap is view-based)
+
+    early, late = sorted((date_a, date_b))
     schedule = build_schedule(store)
-    snap_a = snapshot_day(store, date_a, schedule)
-    snap_b = snapshot_day(store, date_b, schedule)
-    apply_snapshot(store, date_a, snap_b)
-    apply_snapshot(store, date_b, snap_a)
+    row_early = find_day(schedule, early)
+    row_late = find_day(schedule, late)
+    early_consumed = _consumes_slot(row_early)
+    late_consumed = _consumes_slot(row_late)
+
+    if early_consumed and late_consumed:
+        slots = {d: (tid, idx) for d, tid, idx in _slots(schedule)}
+        tid_a, idx_a = slots[early]
+        tid_b, idx_b = slots[late]
+        qa = _queue_slot(store, tid_a, idx_a)
+        qb = _queue_slot(store, tid_b, idx_b)
+        if qa is None or qb is None:
+            raise ValueError("这一天的课不在队列里，无法交换")
+        qa[idx_a], qb[idx_b] = qb[idx_b], qa[idx_a]
+        return store
+
+    before = _videos_in_range(store, schedule, early, late)
+    _swap_day_marks(store, early, late)
+
+    if early_consumed != late_consumed and before:
+        # The rest marker moved across the window: rotate the courses to match, so
+        # only the two chosen dates change and the days between keep their course.
+        rotated = before[1:] + before[:1] if early_consumed else before[-1:] + before[:-1]
+        _write_videos_in_range(store, build_schedule(store), early, late, rotated)
+
     return store
+
+
+def set_day_course(store: dict[str, Any], date_str: str, video_id: str) -> bool:
+    """Replace the course this date pulls off its track queue. False if it pulls none."""
+    schedule = build_schedule(store)
+    row = find_day(schedule, date_str)
+    if not _consumes_slot(row):
+        return False
+    for d, tid, idx in _slots(schedule):
+        if d != date_str:
+            continue
+        queue = _queue_slot(store, tid, idx)
+        if queue is None:
+            return False
+        queue[idx] = video_id
+        return True
+    return False
+
+
+def normalize_day_pin(store: dict[str, Any], date_str: str) -> None:
+    """
+    Enforce the invariant: a date never pins a course that also eats a queue slot.
+
+    Such a pin is what used to break 休息/顺延 — the queue slid but the pinned video
+    stayed behind on its date and was dropped. 改主课 · 推进 Track now edits the
+    program itself; only 自定义主课 (which consumes nothing) stays on the date.
+    """
+    day = (store.get("days") or {}).get(date_str) or {}
+    vid = day.get("mainOverrideVideoId")
+    if day.get("consumeTrack") is not True or not vid:
+        return
+    day["mainOverrideVideoId"] = None
+    day["consumeTrack"] = None
+    set_day_course(store, date_str, vid)

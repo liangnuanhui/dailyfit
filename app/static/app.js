@@ -495,16 +495,11 @@
     // Backend precomputes displayLabel so override never keeps old track branding
     if (row.displayLabel) return row.displayLabel;
     const day = row.main.dayLabel != null ? ` Day${row.main.dayLabel}` : "";
-    const overridden =
-      row.overridden ||
-      (row.scheduledVideoId && row.main.id && row.scheduledVideoId !== row.main.id);
-    if (overridden) {
-      const src = shortSourceName(row.main.sourceName);
-      if (src) return `${src}${day}`.trim();
-      return (row.main.title || "自定义视频").slice(0, 72);
-    }
+    const src = shortSourceName(row.main.sourceName);
+    if (src) return `${src}${day}`.trim();
     const track = row.trackName || "";
-    return `${track}${day}`.trim() || row.main.title || "—";
+    if (day && track) return `${track}${day}`.trim();
+    return (row.main.title || "").slice(0, 72) || track || "—";
   }
 
   /** Short playlist/series name for calendar cells (not Track A/B). */
@@ -581,12 +576,7 @@
           ${
             !isRest && (row.kind === "custom" || row.consumesTrack === false)
               ? `<span class="pill sky">自定义 · 不推进 Track</span>`
-              : row.overridden ||
-                  (row.scheduledVideoId &&
-                    row.main?.id &&
-                    row.scheduledVideoId !== row.main.id)
-                ? `<span class="pill sky">已改主课 · 推进 Track</span>`
-                : ""
+              : ""
           }
         </div>
       </section>
@@ -750,7 +740,7 @@
         mode === "override"
           ? `<label class="field" style="display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--muted);cursor:pointer">
               <input id="link-consume" type="checkbox" style="margin-top:3px" />
-              <span><b style="color:var(--text)">同时推进 Track</b><br/>勾选 = 跳过原计划视频并算进该 Track 进度；默认不勾选 = 只记自定义训练，Level Up / FORGE 队列不动。</span>
+              <span><b style="color:var(--text)">替换课表里的这节课</b><br/>勾选 = 改掉课表里的这一节，之后顺延/交换都跟着它走；默认不勾选 = 只记为当天的自定义训练，课表不动。</span>
             </label>`
           : ""
       }
@@ -787,8 +777,8 @@
             });
             toast(
               consumeTrack
-                ? "主课已替换（已推进 Track）"
-                : "主课已替换（自定义，不推进 Track）"
+                ? "课表里的这一节已替换"
+                : "已记为当天自定义训练（课表不动）"
             );
           } else {
             await patchDay(dateStr, {
