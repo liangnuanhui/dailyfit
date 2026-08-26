@@ -100,7 +100,7 @@ cd /opt/forgeboard && docker compose up -d
 ```bash
 python3 -c "
 import importlib
-for mod in ('tests.test_schedule', 'tests.test_swap', 'tests.test_keywords', 'tests.test_extras'):
+for mod in ('tests.test_schedule', 'tests.test_swap', 'tests.test_keywords', 'tests.test_extras', 'tests.test_rest_extras'):
     m = importlib.import_module(mod)
     for name in dir(m):
         if name.startswith('test_') and callable(getattr(m, name)):

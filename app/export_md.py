@@ -16,7 +16,8 @@ def export_markdown(store: dict[str, Any], path: Path | None = None) -> str:
     settings = store.get("settings", {})
     start = settings.get("startDate", "")
     workouts = [r for r in schedule if r["kind"] == "workout"]
-    rests = [r for r in schedule if r["kind"] == "rest"]
+    # 休息天数 excludes rest days that carry 加练 — those count as training.
+    rests = [r for r in schedule if r["kind"] == "rest" and not r.get("extrasOnly")]
     end_label = schedule[-1]["dateLabel"] if schedule else "—"
 
     lines = [
@@ -46,9 +47,12 @@ def export_markdown(store: dict[str, Any], path: Path | None = None) -> str:
 
     for row in schedule:
         if row["kind"] == "rest":
-            lines.append(
-                f"| {row['dateLabel']} | — | 休息 · {row.get('restReason') or '休息'} |"
-            )
+            if row.get("extrasOnly"):
+                overview = "加练日 · 主课顺延" if row.get("shiftSchedule") else "加练日 · 跳过主课"
+                overview += f" · +加练×{len(row.get('extras') or [])}"
+            else:
+                overview = f"休息 · {row.get('restReason') or '休息'}"
+            lines.append(f"| {row['dateLabel']} | — | {overview} |")
             continue
         main = row.get("main") or {}
         url = main.get("url") or "—"

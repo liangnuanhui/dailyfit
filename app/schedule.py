@@ -311,6 +311,7 @@ def build_history_rows(store: dict[str, Any]) -> list[dict[str, Any]]:
                 "fromHistory": True,
                 "main": main,
                 "extras": extras_view(store, h.get("extras") or []),
+                "extrasOnly": False,
                 "completed": bool(completed),
                 "completedAt": h.get("completedAt") or (f"{date_str}T12:00:00" if completed else None),
                 "note": h.get("note") or "历史完成（计划开始前）",
@@ -375,6 +376,7 @@ def build_forward_schedule(
             "fromHistory": False,
             "main": main,
             "extras": extras_view(store, rec.get("extras") or []),
+            "extrasOnly": False,
             "completed": is_completed(rec),
             "completedAt": rec.get("completedAt"),
             "note": rec.get("note") or "",
@@ -402,6 +404,11 @@ def build_forward_schedule(
                         cursors[tid] = c + 1
                         workout_i += 1
                         break
+            # 加了就算: a rest day carrying 加练 counts as training on its own,
+            # no manual 标记完成 needed. Derived here only — the store record and
+            # the queue semantics (顺延 / 跳过) stay exactly as they were.
+            rest_extras = extras_view(store, rec.get("extras") or [])
+            extras_only = bool(rest_extras)
             out.append(
                 {
                     "date": date_str,
@@ -413,8 +420,9 @@ def build_forward_schedule(
                     "trackName": None,
                     "main": None,
                     "consumesTrack": shift is False,
-                    "extras": extras_view(store, rec.get("extras") or []),
-                    "completed": is_completed(rec),
+                    "extras": rest_extras,
+                    "extrasOnly": extras_only,
+                    "completed": is_completed(rec) or extras_only,
                     "completedAt": rec.get("completedAt"),
                     "note": rec.get("note") or "",
                     "shiftSchedule": shift is not False,
@@ -476,6 +484,7 @@ def build_forward_schedule(
             "fromHistory": False,
             "main": main,
             "extras": extras_view(store, rec.get("extras") or []),
+            "extrasOnly": False,
             "completed": is_completed(rec),
             "completedAt": rec.get("completedAt"),
             "note": rec.get("note") or "",
@@ -583,9 +592,15 @@ def completed_duration_by_day(
     for row in schedule:
         if not row.get("completed"):
             continue
+        # A rest day with 加练 has no main session — never credit one.
+        has_main = bool(row.get("main"))
+        extras = row.get("extras") or []
+        sessions = (1 if has_main else 0) + len(extras)
+        if not sessions:
+            continue
         by_day[row["date"]] = {
-            "sessions": 1 + len(row.get("extras") or []),
-            "mainSessions": 1,
+            "sessions": sessions,
+            "mainSessions": 1 if has_main else 0,
             "durationSec": row_duration_sec(row),
         }
     return by_day

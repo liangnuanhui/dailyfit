@@ -375,6 +375,17 @@
     return secs;
   }
 
+  function extrasSummary(row) {
+    const list = row?.extras || [];
+    const secs = list.reduce((n, ex) => n + (Number(ex.durationSec) || 0), 0);
+    return `加练 ×${list.length}${secs ? ` · ${fmtMin(secs)}` : ""}`;
+  }
+
+  // 跳过 keeps its own wording: only 顺延 rows push the main course forward.
+  function extrasOnlyNote(row) {
+    return row?.shiftSchedule === false ? "主课已跳过" : "主课顺延";
+  }
+
   function durationInRange(startStr, endStr) {
     if (!startStr || !endStr) return 0;
     let a = startStr;
@@ -529,6 +540,13 @@
   function calendarTag(row) {
     if (!row) return "";
     if (row.kind === "rest") {
+      if (row.extrasOnly) {
+        const exKws = (row.extras || [])
+          .flatMap((ex) => ex.keywords || [])
+          .slice(0, 2)
+          .join(" ");
+        return `<b>加练</b>${exKws ? `<br/>${escapeHtml(exKws)}` : ""}`;
+      }
       if (row.shiftSchedule === false) return escapeHtml(row.restReason || "跳过");
       return escapeHtml(row.restReason || "休息");
     }
@@ -542,6 +560,7 @@
     const row = dayMap()[dateStr] || { date: dateStr, kind: "empty" };
     const d = $("#drawer");
     const isRest = row.kind === "rest" || row.status === "rest";
+    const extrasOnly = !!row.extrasOnly;
     d.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
         <div>
@@ -553,12 +572,14 @@
       <section>
         <h3>状态</h3>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <span class="pill ${isRest ? "rest" : row.completed ? "ok" : "acid"}">${
-            isRest ? "休息" : row.completed ? "已完成" : "计划中"
+          <span class="pill ${
+            extrasOnly ? "sky" : isRest ? "rest" : row.completed ? "ok" : "acid"
+          }">${
+            extrasOnly ? "加练日" : isRest ? "休息" : row.completed ? "已完成" : "计划中"
           }</span>
           ${row.trackId ? `<span class="pill">Track ${escapeHtml(row.trackId)}</span>` : ""}
           ${
-            row.kind === "custom" || row.consumesTrack === false
+            !isRest && (row.kind === "custom" || row.consumesTrack === false)
               ? `<span class="pill sky">自定义 · 不推进 Track</span>`
               : row.overridden ||
                   (row.scheduledVideoId &&
@@ -573,7 +594,13 @@
         <h3>主课</h3>
         ${
           isRest
-            ? `<p style="color:var(--muted);font-size:13px">${escapeHtml(row.restReason || "休息")}</p>`
+            ? `<p style="color:var(--muted);font-size:13px">${
+                extrasOnly
+                  ? row.shiftSchedule === false
+                    ? "主课已跳过；这天只有加练。"
+                    : "主课已顺延到后面，没有丢；这天只有加练。"
+                  : escapeHtml(row.restReason || "休息")
+              }</p>`
             : `<div class="main-session" style="grid-template-columns:1fr">
                 <div>
                   <h4 style="margin:0 0 6px;font-size:16px">${escapeHtml(mainLabel(row))}</h4>
@@ -617,7 +644,9 @@
                 row.shiftSchedule === false
                   ? "跳过：已消耗当日 Track 槽位，后续计划不顺延。"
                   : "休息顺延：不消耗 Track，后面的课整体后移。"
-              } 可取消休息或加练。</p>`
+              } 可取消休息或加练。${
+                extrasOnly ? "当天加练已计入次数与时长。" : ""
+              }</p>`
             : `<p style="margin:10px 0 0;font-size:12px;color:var(--faint)">休息/顺延：后面的课后移。跳过今日课：丢掉当天计划，后续日期不变。</p>`
         }
       </section>
@@ -858,6 +887,7 @@
       schedule()[0];
     const dateStr = row?.date || today;
     const isRest = row?.kind === "rest";
+    const extrasOnly = !!row?.extrasOnly;
 
     const progHtml = Object.values(progress || {})
       .map((p) => {
@@ -883,17 +913,23 @@
         (r) => `
       <div class="tl-item" style="grid-template-columns:72px 12px 1fr;padding:8px 0">
         <div class="tl-date">${escapeHtml(r.date.slice(5))}</div>
-        <div class="tl-rail"><div class="tl-dot ${r.kind === "rest" ? "rest" : ""}"></div></div>
+        <div class="tl-rail"><div class="tl-dot ${
+          r.kind === "rest" && !r.extrasOnly ? "rest" : ""
+        }"></div></div>
         <div class="tl-body" style="padding:10px 12px;cursor:pointer" data-open="${r.date}">
           <strong>${
-            r.kind === "rest"
-              ? escapeHtml(r.restReason || "休息")
-              : escapeHtml(mainLabel(r))
+            r.extrasOnly
+              ? "加练日"
+              : r.kind === "rest"
+                ? escapeHtml(r.restReason || "休息")
+                : escapeHtml(mainLabel(r))
           }</strong>
           <p>${
-            r.kind === "rest"
-              ? "不消耗队列"
-              : escapeHtml((r.main?.keywords || []).join(" · "))
+            r.extrasOnly
+              ? escapeHtml(extrasSummary(r))
+              : r.kind === "rest"
+                ? "不消耗队列"
+                : escapeHtml((r.main?.keywords || []).join(" · "))
           }</p>
         </div>
       </div>`
@@ -938,21 +974,40 @@
         <div class="grid-2">
           <div class="card hero">
             <div class="card-head">
-              <h2>主课</h2>
-              <span class="pill ${isRest ? "rest" : "acid"}">${
-                isRest
-                  ? "休息"
-                  : row?.trackId
-                    ? `Track ${row.trackId}`
-                    : row?.kind === "custom" || row?.consumesTrack === false
-                      ? "自定义"
-                      : "—"
+              <h2>${extrasOnly ? "加练" : "主课"}</h2>
+              <span class="pill ${extrasOnly ? "sky" : isRest ? "rest" : "acid"}">${
+                extrasOnly
+                  ? "加练日"
+                  : isRest
+                    ? "休息"
+                    : row?.trackId
+                      ? `Track ${row.trackId}`
+                      : row?.kind === "custom" || row?.consumesTrack === false
+                        ? "自定义"
+                        : "—"
               }</span>
             </div>
             <div class="hero-date">${escapeHtml(row?.dateLabel || dateStr)}</div>
             ${
               isRest
-                ? `<p style="color:var(--muted)">${escapeHtml(row.restReason || "休息")}</p>
+                ? `<p style="color:var(--muted)">${
+                     extrasOnly
+                       ? `${extrasOnlyNote(row)}，这天只做了加练，已计入次数与时长。`
+                       : escapeHtml(row.restReason || "休息")
+                   }</p>
+                   ${
+                     extrasOnly
+                       ? `<div class="extras">${(row?.extras || [])
+                           .map(
+                             (ex) =>
+                               `<div class="extra-row"><span>${extraTitleLink(
+                                 ex,
+                                 "＋ "
+                               )} · ${fmtMin(ex.durationSec)}</span></div>`
+                           )
+                           .join("")}</div>`
+                       : ""
+                   }
                    <button class="btn" type="button" data-open="${dateStr}">管理当天</button>`
                 : `<div class="main-session">
                     <div>
@@ -1048,15 +1103,17 @@
         const isToday = ds === state.data.today;
         let cls = "day-cell";
         if (isToday) cls += " today";
-        if (r?.kind === "rest") cls += " rest";
+        const extrasOnly = !!r?.extrasOnly;
+        if (r?.kind === "rest" && !extrasOnly) cls += " rest";
         if (r?.completed) cls += " done";
         if (!r) cls += " muted";
         // Desktop with fine pointer: HTML5 drag. Touch uses the 交换 button.
         const draggable = !!r && !isCoarsePointer();
         if (state.swapMode && state.swapPick === ds) cls += " swap-selected";
         const tag = r ? calendarTag(r) : "";
-        const dots =
-          r?.kind === "rest"
+        const dots = extrasOnly
+          ? `<div class="dot-row"><i class="dot extra"></i></div>`
+          : r?.kind === "rest"
             ? `<div class="dot-row"><i class="dot rest"></i></div>`
             : r
               ? `<div class="dot-row"><i class="dot"></i>${
@@ -1082,19 +1139,26 @@
         (r) => `
       <div class="tl-item">
         <div class="tl-date">${escapeHtml(r.date.slice(5))}</div>
-        <div class="tl-rail"><div class="tl-dot ${r.kind === "rest" ? "rest" : ""}"></div></div>
+        <div class="tl-rail"><div class="tl-dot ${
+          r.kind === "rest" && !r.extrasOnly ? "rest" : ""
+        }"></div></div>
         <div class="tl-body" style="cursor:pointer" data-open="${r.date}">
           <strong>${
-            r.kind === "rest"
-              ? "休息 · " + escapeHtml(r.restReason || "")
-              : escapeHtml(mainLabel(r))
+            r.extrasOnly
+              ? "加练日"
+              : r.kind === "rest"
+                ? "休息 · " + escapeHtml(r.restReason || "")
+                : escapeHtml(mainLabel(r))
           }</strong>
           <p>${
-            r.kind === "rest"
-              ? "顺延"
-              : escapeHtml(r.main?.title || "").slice(0, 80) +
-                (r.main?.durationSec != null ? ` · ${fmtMin(r.main.durationSec)}` : "")
-          }${(r.extras || []).length ? ` · +加练×${r.extras.length}` : ""}</p>
+            r.extrasOnly
+              ? `${extrasOnlyNote(r)} · ${escapeHtml(extrasSummary(r))}`
+              : (r.kind === "rest"
+                  ? "顺延"
+                  : escapeHtml(r.main?.title || "").slice(0, 80) +
+                    (r.main?.durationSec != null ? ` · ${fmtMin(r.main.durationSec)}` : "")) +
+                ((r.extras || []).length ? ` · +加练×${r.extras.length}` : "")
+          }</p>
         </div>
       </div>`
       )
@@ -1272,8 +1336,9 @@
       .reverse();
     const html = rows
       .map((r) => {
-        const pills =
-          r.kind === "rest"
+        const pills = r.extrasOnly
+          ? `<span class="pill sky">加练日</span>`
+          : r.kind === "rest"
             ? `<span class="pill rest">${
                 r.shiftSchedule === false ? "跳过" : "休息"
               }</span>`
@@ -1281,27 +1346,34 @@
               ? `<span class="pill ok">已完成</span>`
               : `<span class="pill acid">计划中</span>`;
         const extra =
-          (r.extras || []).length > 0
+          (r.extras || []).length > 0 && !r.extrasOnly
             ? `<span class="pill sky">+${r.extras.length} 加练</span>`
             : "";
         return `
         <div class="tl-item">
           <div class="tl-date">${escapeHtml(r.dateLabel || r.date)}</div>
-          <div class="tl-rail"><div class="tl-dot ${r.kind === "rest" ? "rest" : ""}"></div></div>
+          <div class="tl-rail"><div class="tl-dot ${
+            r.kind === "rest" && !r.extrasOnly ? "rest" : ""
+          }"></div></div>
           <div class="tl-body" style="cursor:pointer" data-open="${r.date}">
             <div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap">${pills}${extra}</div>
             <strong>${
-              r.kind === "rest"
-                ? escapeHtml(r.restReason || "休息")
-                : escapeHtml(mainLabel(r))
+              r.extrasOnly
+                ? escapeHtml((r.extras || [])[0]?.title || "加练") +
+                  ((r.extras || []).length > 1 ? ` 等 ${r.extras.length} 项` : "")
+                : r.kind === "rest"
+                  ? escapeHtml(r.restReason || "休息")
+                  : escapeHtml(mainLabel(r))
             }</strong>
             <p>${
-              r.kind === "rest"
-                ? r.shiftSchedule === false
-                  ? "已跳过当日课 · 计划不顺延"
-                  : "休息顺延 · 队列未推进"
-                : escapeHtml(r.main?.title || "") +
-                  (r.main?.durationSec ? ` · ${fmtMin(r.main.durationSec)}` : "")
+              r.extrasOnly
+                ? `${extrasOnlyNote(r)} · ${escapeHtml(extrasSummary(r))} 已计入`
+                : r.kind === "rest"
+                  ? r.shiftSchedule === false
+                    ? "已跳过当日课 · 计划不顺延"
+                    : "休息顺延 · 队列未推进"
+                  : escapeHtml(r.main?.title || "") +
+                    (r.main?.durationSec ? ` · ${fmtMin(r.main.durationSec)}` : "")
             }</p>
           </div>
         </div>`;
@@ -1340,8 +1412,12 @@
 
     const heat = {};
     for (const r of schedule()) {
-      if (!r.completed || !r.main) continue;
-      for (const k of r.main.keywords || []) heat[k] = (heat[k] || 0) + 1;
+      if (!r.completed) continue;
+      // 加练日 has no main — count its extras so a training day still shows up.
+      const kws = r.main
+        ? r.main.keywords || []
+        : (r.extras || []).flatMap((ex) => ex.keywords || []);
+      for (const k of kws) heat[k] = (heat[k] || 0) + 1;
     }
     const tags =
       Object.entries(heat)
@@ -1468,7 +1544,7 @@
               <div class="stat">
                 <div class="label">休息日</div>
                 <div class="value" style="font-size:28px">${
-                  schedule().filter((r) => r.kind === "rest").length
+                  schedule().filter((r) => r.kind === "rest" && !r.extrasOnly).length
                 }</div>
               </div>
               <div class="stat">
