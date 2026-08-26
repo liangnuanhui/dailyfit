@@ -340,6 +340,13 @@ class Handler(BaseHTTPRequestHandler):
         if "consumeTrack" in data:
             ct = data["consumeTrack"]
             day["consumeTrack"] = None if ct is None else bool(ct)
+        if "courseCount" in data:
+            # 并课: how many courses this date pulls. The mirror of 休息, which pulls
+            # none — raising it moves the rest of the plan earlier.
+            try:
+                day["courseCount"] = max(1, int(data["courseCount"]))
+            except (TypeError, ValueError):
+                return json_response(self, 400, {"error": "courseCount 需要是整数"})
         if "note" in data:
             day["note"] = data["note"]
         if "extras" in data:

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from app.models import ROOT
-from app.schedule import build_schedule, main_display_label, track_progress
+from app.schedule import build_schedule, main_display_label, row_mains, track_progress
 
 
 def export_markdown(store: dict[str, Any], path: Path | None = None) -> str:
@@ -54,16 +54,17 @@ def export_markdown(store: dict[str, Any], path: Path | None = None) -> str:
                 overview = f"休息 · {row.get('restReason') or '休息'}"
             lines.append(f"| {row['dateLabel']} | — | {overview} |")
             continue
+        mains = row_mains(row)
         main = row.get("main") or {}
-        url = main.get("url") or "—"
+        # 并课 days hold several courses; list every link and label.
+        url = " ".join((m.get("video") or {}).get("url") or "—" for m in mains) or "—"
+        labels = [m.get("label") or "" for m in mains if m.get("label")]
+        label = " + ".join(labels) or row.get("displayLabel") or main_display_label(row)
         kws = " ".join(main.get("keywords") or [])
-        title_bit = main.get("title") or ""
-        # displayLabel prefers video series/title when main was overridden
-        label = row.get("displayLabel") or main_display_label(row)
-        if kws:
+        if kws and len(mains) <= 1:
             overview = f"{label} · {kws}" if label else kws
         else:
-            overview = label or title_bit[:80]
+            overview = label or (main.get("title") or "")[:80]
         if row.get("completed"):
             overview = f"✓ {overview}"
         extras = row.get("extras") or []

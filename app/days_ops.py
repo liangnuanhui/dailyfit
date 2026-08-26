@@ -166,6 +166,10 @@ def swap_days(store: dict[str, Any], date_a: str, date_b: str) -> dict[str, Any]
     schedule = build_schedule(store)
     row_early = find_day(schedule, early)
     row_late = find_day(schedule, late)
+    # "swap 2 courses with 1" has no single sensible meaning — ask rather than guess.
+    for row in (row_early, row_late):
+        if (row or {}).get("coursesConsumed", 0) > 1:
+            raise ValueError(f"{row['date']} 并了课，先拆开再交换")
     early_consumed = _consumes_slot(row_early)
     late_consumed = _consumes_slot(row_late)
 
@@ -193,7 +197,11 @@ def swap_days(store: dict[str, Any], date_a: str, date_b: str) -> dict[str, Any]
 
 
 def set_day_course(store: dict[str, Any], date_str: str, video_id: str) -> bool:
-    """Replace the course this date pulls off its track queue. False if it pulls none."""
+    """
+    Replace the course this date pulls off its track queue. False if it pulls none.
+
+    On a 并课 day this targets the first course.
+    """
     schedule = build_schedule(store)
     row = find_day(schedule, date_str)
     if not _consumes_slot(row):

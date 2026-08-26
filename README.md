@@ -48,6 +48,7 @@ python3 -m app.server
 | 双轨排期 | Track A（FORGE）与 Track B（Level Up → HIIT Hard）隔天交替。2026-08-20 起：FORGE Day15 / HIIT Day2 / FORGE Day16… FORGE 播完从 Day1 再排 |
 | 当天休息 | **休息/顺延**（不消耗队列）或 **跳过今日课**（消耗槽位、不顺延）。交换过的日子照样能顺延 |
 | 改主课 / 加练 | 粘贴 YouTube 单集链接。提交中按钮锁定，避免连点重复加练 |
+| 并课 | 短课可「并入下一节」，一天上两节以上，后面计划整体提前 |
 | 解析 | **标题** oEmbed / yt-dlp；**时长** yt-dlp 或标题里的 `N min`（加练都会尽量写入时长） |
 | 关键词 | 默认用标题规则。配了 `MODELSCOPE_TOKEN` 后，单集解析把**标题**交给魔搭自由抽词，不限旧词表；失败退回规则。时长不走 AI |
 | 片库导入 | Playlist / 单集解析；**默认批量 yt-dlp 补全全部 duration**（playlist 仍用规则关键词，避免刷爆额度） |
@@ -76,12 +77,15 @@ python3 -m app.server
 
 | 操作 | 改的是什么 |
 | --- | --- |
-| 休息 / 顺延 | 这天不消费，后面整体后移 |
+| 休息 / 顺延 | 这天消费 **0** 节，后面整体后移 |
+| 并入下一节 | 这天消费 **2 节以上**，后面整体提前（`days[D].courseCount`，不设上限） |
 | 跳过今日课 | 这天不显示，但仍吃掉一个槽位 |
 | 交换课程 | **队列顺序**（两项对调，可跨 Track） |
 | 改主课 · 勾选替换课表 | **队列里的那一项**被换掉 |
 | 改主课 · 不勾选 | 只在这天记一节自定义主课，不消费槽位（唯一绑日期的东西） |
 | 加练 / 备注 / 完成标记 | 属于日期，交换时不跟着课走 |
+
+一天消费几节是同一个轴：休息是 0、正常是 1、并课是 2 以上。短课（15 分钟的腹肌或拉伸）想和下一节一起练时，在抽屉里点「＋ 并入下一节」，这天显示两节，后面所有课提前一天；「拆开」还原。并了课的那天要先拆开才能交换——「2 节和 1 节交换」没有明确语义。
 
 这样拆开之前，交换是把视频钉在日期上的（`days[D].mainOverrideVideoId` + `consumeTrack: true`），而顺延滑的是队列——两者对不上：**在交换过的日子点休息，那节课会凭空消失，交换的另一半则重复出现一次**。`app/migrations.py` 的 v1→v2 把这些日期钉烘焙回队列，日历逐日不变。
 
@@ -117,7 +121,7 @@ cd /opt/forgeboard && docker compose up -d
 ```bash
 python3 -c "
 import importlib
-for mod in ('tests.test_schedule', 'tests.test_swap', 'tests.test_keywords', 'tests.test_extras', 'tests.test_rest_extras', 'tests.test_decoupled_days'):
+for mod in ('tests.test_schedule', 'tests.test_swap', 'tests.test_keywords', 'tests.test_extras', 'tests.test_rest_extras', 'tests.test_decoupled_days', 'tests.test_merged_courses'):
     m = importlib.import_module(mod)
     for name in dir(m):
         if name.startswith('test_') and callable(getattr(m, name)):

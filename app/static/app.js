@@ -367,8 +367,7 @@
   }
 
   function rowDurationSec(row) {
-    let secs = 0;
-    if (row?.main?.durationSec) secs += Number(row.main.durationSec) || 0;
+    let secs = mainsDurationSec(row);
     for (const ex of row?.extras || []) {
       if (ex.durationSec) secs += Number(ex.durationSec) || 0;
     }
@@ -490,21 +489,87 @@
     return s.length <= 32 ? s : s.slice(0, 29) + "…";
   }
 
-  function mainLabel(row) {
-    if (!row?.main) return "—";
-    // Backend precomputes displayLabel so override never keeps old track branding
-    if (row.displayLabel) return row.displayLabel;
-    const day = row.main.dayLabel != null ? ` Day${row.main.dayLabel}` : "";
-    const src = shortSourceName(row.main.sourceName);
+  /** Every main course of a day. One entry normally, 2+ when a day was merged. */
+  function mainsOf(row) {
+    if (Array.isArray(row?.mains)) return row.mains;
+    // Stale payload without `mains`: rebuild the single-course shape.
+    return row?.main
+      ? [
+          {
+            video: row.main,
+            label: row.displayLabel,
+            trackId: row.trackId,
+            trackName: row.trackName,
+            scheduledVideoId: row.scheduledVideoId,
+          },
+        ]
+      : [];
+  }
+
+  function mainsCountLabel(n) {
+    return n === 2 ? "两节" : `${n} 节`;
+  }
+
+  function mainEntryLabel(entry, row) {
+    const main = entry?.video;
+    if (!main) return "—";
+    // Backend precomputes the label so override never keeps old track branding
+    if (entry.label) return entry.label;
+    const day = main.dayLabel != null ? ` Day${main.dayLabel}` : "";
+    const src = shortSourceName(main.sourceName);
     if (src) return `${src}${day}`.trim();
-    const track = row.trackName || "";
+    const track = entry.trackName || row?.trackName || "";
     if (day && track) return `${track}${day}`.trim();
-    return (row.main.title || "").slice(0, 72) || track || "—";
+    return (main.title || "").slice(0, 72) || track || "—";
+  }
+
+  function mainLabel(row) {
+    return mainEntryLabel(mainsOf(row)[0], row);
+  }
+
+  /** List headline: every label when they fit, else the first + 等 N 节. */
+  function mainsHeadline(row) {
+    const list = mainsOf(row);
+    if (list.length <= 1) return mainLabel(row);
+    const labels = list.map((m) => mainEntryLabel(m, row));
+    const joined = labels.join(" + ");
+    return joined.length <= 34 ? joined : `${labels[0]} 等 ${labels.length} 节`;
+  }
+
+  function mainsDurationSec(row) {
+    return mainsOf(row).reduce((n, m) => n + (Number(m.video?.durationSec) || 0), 0);
+  }
+
+  /** null when no course of the day knows its duration. */
+  function mainsDurationLabel(row) {
+    const list = mainsOf(row);
+    if (!list.length || list.every((m) => m.video?.durationSec == null)) return null;
+    return fmtMin(mainsDurationSec(row));
+  }
+
+  function mainsTitles(row) {
+    return mainsOf(row)
+      .map((m) => m.video?.title || "")
+      .filter(Boolean)
+      .join(" + ");
+  }
+
+  function mainsKeywords(row) {
+    return mainsOf(row).flatMap((m) => m.video?.keywords || []);
+  }
+
+  /** Courses, not rows: a merged day holds 2+ courses. */
+  function countCourses(rows) {
+    return rows.reduce(
+      (n, r) => n + (r.kind === "workout" ? mainsOf(r).length || 1 : 0),
+      0
+    );
   }
 
   /** Short playlist/series name for calendar cells (not Track A/B). */
-  function calendarSeriesHead(row) {
-    const main = row?.main || {};
+  function calendarSeriesHead(row, entry) {
+    const main = (entry ? entry.video : row?.main) || {};
+    const trackName = (entry ? entry.trackName : row?.trackName) || "";
     const day = main.dayLabel != null ? ` D${main.dayLabel}` : "";
     const src = shortSourceName(main.sourceName);
     if (src) return `${src}${day}`;
@@ -518,15 +583,15 @@
     }
 
     // Fallback: infer from title, then track name
-    const t = `${main.title || ""} ${row.trackName || ""}`.toUpperCase();
+    const t = `${main.title || ""} ${trackName}`.toUpperCase();
     if (t.includes("FORGE")) return `FORGE${day}`;
     if (t.includes("HIIT IT HARD") || t.includes("HIIT HARD") || t.includes("COMEBACK"))
       return `HIIT Hard${day}`;
     if (t.includes("LEVEL UP")) return `Level Up${day}`;
-    if (row.trackName) {
-      const shortTrack = row.trackName.includes("→")
-        ? row.trackName.split("→")[0].trim()
-        : row.trackName;
+    if (trackName) {
+      const shortTrack = trackName.includes("→")
+        ? trackName.split("→")[0].trim()
+        : trackName;
       return `${shortTrack}${day}`;
     }
     return day ? day.trim() : "训练";
@@ -545,7 +610,17 @@
       if (row.shiftSchedule === false) return escapeHtml(row.restReason || "跳过");
       return escapeHtml(row.restReason || "休息");
     }
-    const kws = (row.main?.keywords || []).slice(0, 2).join(" ");
+    const list = mainsOf(row);
+    if (list.length > 1) {
+      // Merged day: the labels earn the cell's two lines, keywords drop out.
+      const heads = list.map((m) => calendarSeriesHead(row, m));
+      const body =
+        heads.join("").length <= 24
+          ? heads.map((h) => escapeHtml(h)).join("<br/>")
+          : `${escapeHtml(heads[0])} ×${heads.length}`;
+      return `<b>${body}</b>`;
+    }
+    const kws = mainsKeywords(row).slice(0, 2).join(" ");
     const head = calendarSeriesHead(row);
     return `<b>${escapeHtml(head)}</b>${kws ? `<br/>${escapeHtml(kws)}` : ""}`;
   }
@@ -556,6 +631,11 @@
     const d = $("#drawer");
     const isRest = row.kind === "rest" || row.status === "rest";
     const extrasOnly = !!row.extrasOnly;
+    const mains = mainsOf(row);
+    // Empty / legacy day keeps the placeholder card the old markup rendered.
+    const mainCards = mains.length ? mains : [{}];
+    const canMerge =
+      !isRest && mains.length > 0 && row.kind !== "custom" && row.consumesTrack !== false;
     d.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
         <div>
@@ -572,7 +652,12 @@
           }">${
             extrasOnly ? "加练日" : isRest ? "休息" : row.completed ? "已完成" : "计划中"
           }</span>
-          ${row.trackId ? `<span class="pill">Track ${escapeHtml(row.trackId)}</span>` : ""}
+          ${
+            // A 并课 day draws from both queues, so one Track pill would mislead.
+            row.trackId && mains.length <= 1
+              ? `<span class="pill">Track ${escapeHtml(row.trackId)}</span>`
+              : ""
+          }
           ${
             !isRest && (row.kind === "custom" || row.consumesTrack === false)
               ? `<span class="pill sky">自定义 · 不推进 Track</span>`
@@ -591,22 +676,34 @@
                     : "主课已顺延到后面，没有丢；这天只有加练。"
                   : escapeHtml(row.restReason || "休息")
               }</p>`
-            : `<div class="main-session" style="grid-template-columns:1fr">
-                <div>
-                  <h4 style="margin:0 0 6px;font-size:16px">${escapeHtml(mainLabel(row))}</h4>
-                  <p style="margin:0 0 8px;color:var(--muted);font-size:13px">${escapeHtml(row.main?.title || "")}</p>
-                  <div class="kw">${kws(row.main)}</div>
+            : mainCards
+                .map(
+                  (m, i) => `<div class="main-session" style="grid-template-columns:1fr${
+                    i ? ";margin-top:10px" : ""
+                  }">
+                <div>${
+                    mainCards.length > 1
+                      ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px"><span class="pill acid">第 ${
+                          i + 1
+                        } 节</span><span class="pill sky">${fmtMin(m.video?.durationSec)}</span></div>`
+                      : ""
+                  }
+                  <h4 style="margin:0 0 6px;font-size:16px">${escapeHtml(mainEntryLabel(m, row))}</h4>
+                  <p style="margin:0 0 8px;color:var(--muted);font-size:13px">${escapeHtml(m.video?.title || "")}</p>
+                  <div class="kw">${kws(m.video)}</div>
                   ${
-                    row.main?.url
+                    m.video?.url
                       ? `<p style="margin:10px 0 0;font-size:12px"><a style="color:var(--acid)" href="${escapeHtml(
-                          row.main.url
+                          m.video.url
                         )}" target="_blank" rel="noopener">打开视频</a> · ${fmtMin(
-                          row.main.durationSec
+                          m.video.durationSec
                         )}</p>`
                       : ""
                   }
                 </div>
               </div>`
+                )
+                .join("")
         }
       </section>
       <section>
@@ -617,7 +714,17 @@
               ? `<button class="btn danger" type="button" data-act="rest">取消休息</button>`
               : `<button class="btn danger" type="button" data-act="rest">休息 / 顺延</button>
                  <button class="btn" type="button" data-act="rest-skip">跳过今日课</button>
-                 <button class="btn" type="button" data-act="override">改主课视频</button>`
+                 <button class="btn" type="button" data-act="override">改主课视频</button>${
+                   canMerge
+                     ? `
+                 <button class="btn" type="button" data-act="merge-next">＋ 并入下一节</button>`
+                     : ""
+                 }${
+                   canMerge && mains.length > 1
+                     ? `
+                 <button class="btn" type="button" data-act="split-last">拆开（第 ${mains.length} 节移回下一天）</button>`
+                     : ""
+                 }`
           }
           <button class="btn" type="button" data-act="extra">＋ 加练</button>
           ${
@@ -637,7 +744,9 @@
               } 可取消休息或加练。${
                 extrasOnly ? "当天加练已计入次数与时长。" : ""
               }</p>`
-            : `<p style="margin:10px 0 0;font-size:12px;color:var(--faint)">休息/顺延：后面的课后移。跳过今日课：丢掉当天计划，后续日期不变。</p>`
+            : `<p style="margin:10px 0 0;font-size:12px;color:var(--faint)">休息/顺延：后面的课后移。跳过今日课：丢掉当天计划，后续日期不变。${
+                canMerge ? "并入下一节：当天多做一节，后面整体提前一天。" : ""
+              }</p>`
         }
       </section>
       <section>
@@ -709,6 +818,23 @@
             });
             toast(skip ? "已跳过今日课（不顺延）" : "已设为休息（顺延）");
           }
+        });
+        return;
+      }
+      if (act === "merge-next" || act === "split-last") {
+        const n = mainsOf(row).length || 1;
+        const count = act === "merge-next" ? n + 1 : n - 1;
+        if (count < 1) {
+          toast("当天只有一节，拆不了");
+          return;
+        }
+        await runBusy("保存中…", async () => {
+          await patchDay(dateStr, { courseCount: count });
+          toast(
+            act === "merge-next"
+              ? `已并入下一节 · 当天 ${mainsCountLabel(count)}`
+              : `已拆开 · 当天 ${mainsCountLabel(count)}`
+          );
         });
         return;
       }
@@ -878,6 +1004,10 @@
     const dateStr = row?.date || today;
     const isRest = row?.kind === "rest";
     const extrasOnly = !!row?.extrasOnly;
+    const mains = mainsOf(row);
+    // Empty / legacy day keeps the placeholder card the old markup rendered.
+    const mainCards = mains.length ? mains : [{}];
+    const multi = mainCards.length > 1;
 
     const progHtml = Object.values(progress || {})
       .map((p) => {
@@ -912,14 +1042,16 @@
               ? "加练日"
               : r.kind === "rest"
                 ? escapeHtml(r.restReason || "休息")
-                : escapeHtml(mainLabel(r))
+                : escapeHtml(mainsHeadline(r))
           }</strong>
           <p>${
             r.extrasOnly
               ? escapeHtml(extrasSummary(r))
               : r.kind === "rest"
                 ? "不消耗队列"
-                : escapeHtml((r.main?.keywords || []).join(" · "))
+                : mainsOf(r).length > 1
+                  ? `${mainsCountLabel(mainsOf(r).length)} · 合计 ${fmtMin(mainsDurationSec(r))}`
+                  : escapeHtml(mainsKeywords(r).join(" · "))
           }</p>
         </div>
       </div>`
@@ -947,11 +1079,11 @@
         <div class="grid-3">
           <div class="stat">
             <div class="label">计划总节数</div>
-            <div class="value">${schedule().filter((r) => r.kind === "workout").length}</div>
+            <div class="value">${countCourses(schedule())}</div>
           </div>
           <div class="stat">
             <div class="label">已完成主课</div>
-            <div class="value">${schedule().filter((r) => r.completed && r.kind === "workout").length}</div>
+            <div class="value">${countCourses(schedule().filter((r) => r.completed))}</div>
           </div>
           <div class="stat">
             <div class="label">加练次数</div>
@@ -975,7 +1107,7 @@
                       : row?.kind === "custom" || row?.consumesTrack === false
                         ? "自定义"
                         : "—"
-              }</span>
+              }</span>${multi ? `<span class="pill sky">${mainsCountLabel(mainCards.length)}</span>` : ""}
             </div>
             <div class="hero-date">${escapeHtml(row?.dateLabel || dateStr)}</div>
             ${
@@ -999,30 +1131,56 @@
                        : ""
                    }
                    <button class="btn" type="button" data-open="${dateStr}">管理当天</button>`
-                : `<div class="main-session">
+                : `${
+                    multi
+                      ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"><span class="pill ${
+                          row?.completed ? "ok" : "acid"
+                        }">${row?.completed ? "已完成" : "计划中"}</span></div>
+                  `
+                      : ""
+                  }${mainCards
+                    .map(
+                      (m, i) => `<div class="main-session"${i ? ` style="margin-top:12px"` : ""}>
                     <div>
                       <div class="meta">
-                        <span class="pill ${row?.completed ? "ok" : "acid"}">${
-                          row?.completed ? "已完成" : "计划中"
-                        }</span>
-                        <span class="pill sky">${fmtMin(row?.main?.durationSec)}</span>
+                        ${
+                          multi
+                            ? `<span class="pill acid">第 ${i + 1} 节</span>`
+                            : `<span class="pill ${row?.completed ? "ok" : "acid"}">${
+                                row?.completed ? "已完成" : "计划中"
+                              }</span>`
+                        }
+                        <span class="pill sky">${fmtMin(m.video?.durationSec)}</span>
                       </div>
-                      <h4>${escapeHtml(mainLabel(row))}</h4>
-                      <p>${escapeHtml(row?.main?.title || "")}</p>
-                      <div class="kw">${kws(row?.main)}</div>
+                      <h4>${escapeHtml(mainEntryLabel(m, row))}</h4>
+                      <p>${escapeHtml(m.video?.title || "")}</p>
+                      <div class="kw">${kws(m.video)}</div>
                     </div>
                     <div class="session-actions">
                       ${
-                        row?.main?.url
+                        m.video?.url
                           ? `<a class="btn primary" href="${escapeHtml(
-                              row.main.url
+                              m.video.url
                             )}" target="_blank" rel="noopener">打开视频</a>`
                           : ""
                       }
-                      <button class="btn" type="button" data-open="${dateStr}">改视频 / 加练</button>
-                      <button class="btn danger" type="button" data-open="${dateStr}">休息</button>
+                      ${multi ? "" : `<button class="btn" type="button" data-open="${dateStr}">改视频 / 加练</button>`}
+                      ${multi ? "" : `<button class="btn danger" type="button" data-open="${dateStr}">休息</button>`}
                     </div>
-                  </div>
+                  </div>`
+                    )
+                    .join("")}${
+                    multi
+                      ? `
+                  <p style="margin:12px 0 0;font-size:13px;color:var(--muted)">合计 ${fmtMin(
+                    mainsDurationSec(row)
+                  )} · ${mainCards.length} 次</p>
+                  <div class="action-grid" style="margin-top:12px">
+                    <button class="btn" type="button" data-open="${dateStr}">改视频 / 加练</button>
+                    <button class="btn danger" type="button" data-open="${dateStr}">休息</button>
+                  </div>`
+                      : ""
+                  }
                   <div class="extras">
                     ${(row?.extras || [])
                       .map(
@@ -1106,9 +1264,9 @@
           : r?.kind === "rest"
             ? `<div class="dot-row"><i class="dot rest"></i></div>`
             : r
-              ? `<div class="dot-row"><i class="dot"></i>${
-                  (r.extras || []).length ? '<i class="dot extra"></i>' : ""
-                }</div>`
+              ? `<div class="dot-row">${'<i class="dot"></i>'.repeat(
+                  Math.max(1, mainsOf(r).length)
+                )}${(r.extras || []).length ? '<i class="dot extra"></i>' : ""}</div>`
               : "";
         // Clicks: open drawer, or pick days when 交换 mode is on.
         const disabled = !r && ds < startPlan;
@@ -1138,15 +1296,15 @@
               ? "加练日"
               : r.kind === "rest"
                 ? "休息 · " + escapeHtml(r.restReason || "")
-                : escapeHtml(mainLabel(r))
+                : escapeHtml(mainsHeadline(r))
           }</strong>
           <p>${
             r.extrasOnly
               ? `${extrasOnlyNote(r)} · ${escapeHtml(extrasSummary(r))}`
               : (r.kind === "rest"
                   ? "顺延"
-                  : escapeHtml(r.main?.title || "").slice(0, 80) +
-                    (r.main?.durationSec != null ? ` · ${fmtMin(r.main.durationSec)}` : "")) +
+                  : escapeHtml(mainsTitles(r)).slice(0, 80) +
+                    (mainsDurationLabel(r) != null ? ` · ${mainsDurationLabel(r)}` : "")) +
                 ((r.extras || []).length ? ` · +加练×${r.extras.length}` : "")
           }</p>
         </div>
@@ -1353,7 +1511,7 @@
                   ((r.extras || []).length > 1 ? ` 等 ${r.extras.length} 项` : "")
                 : r.kind === "rest"
                   ? escapeHtml(r.restReason || "休息")
-                  : escapeHtml(mainLabel(r))
+                  : escapeHtml(mainsHeadline(r))
             }</strong>
             <p>${
               r.extrasOnly
@@ -1362,8 +1520,8 @@
                   ? r.shiftSchedule === false
                     ? "已跳过当日课 · 计划不顺延"
                     : "休息顺延 · 队列未推进"
-                  : escapeHtml(r.main?.title || "") +
-                    (r.main?.durationSec ? ` · ${fmtMin(r.main.durationSec)}` : "")
+                  : escapeHtml(mainsTitles(r)) +
+                    (mainsDurationSec(r) ? ` · ${fmtMin(mainsDurationSec(r))}` : "")
             }</p>
           </div>
         </div>`;
@@ -1404,8 +1562,8 @@
     for (const r of schedule()) {
       if (!r.completed) continue;
       // 加练日 has no main — count its extras so a training day still shows up.
-      const kws = r.main
-        ? r.main.keywords || []
+      const kws = mainsOf(r).length
+        ? mainsKeywords(r)
         : (r.extras || []).flatMap((ex) => ex.keywords || []);
       for (const k of kws) heat[k] = (heat[k] || 0) + 1;
     }

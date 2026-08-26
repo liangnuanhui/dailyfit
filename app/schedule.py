@@ -241,6 +241,39 @@ def main_display_label(row: dict[str, Any]) -> str:
     return track or "—"
 
 
+def main_entry(
+    store: dict[str, Any],
+    video_id: str | None,
+    *,
+    track_id: str | None = None,
+    track_name: str | None = None,
+) -> dict[str, Any]:
+    """One main session on a day. A day holds a list of these — usually just one."""
+    video = video_view(store, video_id)
+    entry = {
+        "trackId": track_id,
+        "trackName": track_name,
+        "scheduledVideoId": video_id if track_id else None,
+        "video": video,
+    }
+    entry["label"] = main_display_label({"main": video, "trackName": track_name})
+    return entry
+
+
+def course_count(rec: dict[str, Any]) -> int:
+    """
+    How many courses this date pulls off the queues. 1 unless 并课 raised it.
+
+    Reads the *store* field ``courseCount``. Schedule rows report what was actually
+    taken as ``coursesConsumed``, which differs at the end of the program and is 0
+    for 休息 and 自定义主课 days.
+    """
+    try:
+        return max(1, int(rec.get("courseCount") or 1))
+    except (TypeError, ValueError):
+        return 1
+
+
 def day_record(store: dict[str, Any], d: date) -> dict[str, Any]:
     return store.get("days", {}).get(d.isoformat(), {})
 
@@ -309,6 +342,8 @@ def build_history_rows(store: dict[str, Any]) -> list[dict[str, Any]]:
                 "consumesTrack": True,
                 "fromHistory": True,
                 "main": main,
+                "mains": [main_entry(store, vid, track_id=tid, track_name=name)] if main else [],
+                "coursesConsumed": 1 if main else 0,
                 "extras": extras_view(store, h.get("extras") or []),
                 "extrasOnly": False,
                 "completed": bool(completed),
@@ -359,8 +394,22 @@ def build_forward_schedule(
     def tracks_exhausted() -> bool:
         return all(cursors.get(tid, 0) >= len(queues.get(tid, [])) for tid in order)
 
+    def pull_course() -> tuple[str, str] | None:
+        """Take the next course off the alternating queues. None once all are spent."""
+        nonlocal workout_i
+        preferred = order[workout_i % len(order)]
+        for tid in [preferred] + [t for t in order if t != preferred]:
+            q = queues.get(tid, [])
+            c = cursors.get(tid, 0)
+            if c < len(q):
+                cursors[tid] = c + 1
+                workout_i += 1
+                return tid, q[c]
+        return None
+
     def emit_custom(date_str: str, d: date, rec: dict[str, Any]) -> dict[str, Any]:
         main = video_view(store, rec.get("mainOverrideVideoId"))
+        mains = [main_entry(store, rec.get("mainOverrideVideoId"))] if main else []
         custom = {
             "date": date_str,
             "dateLabel": fmt_date_cn(d),
@@ -374,6 +423,8 @@ def build_forward_schedule(
             "consumesTrack": False,
             "fromHistory": False,
             "main": main,
+            "mains": mains,
+            "coursesConsumed": 0,
             "extras": extras_view(store, rec.get("extras") or []),
             "extrasOnly": False,
             "completed": is_completed(rec),
@@ -418,6 +469,8 @@ def build_forward_schedule(
                     "trackId": None,
                     "trackName": None,
                     "main": None,
+                    "mains": [],
+                    "coursesConsumed": 1 if shift is False else 0,
                     "consumesTrack": shift is False,
                     "extras": rest_extras,
                     "extrasOnly": extras_only,
@@ -444,30 +497,29 @@ def build_forward_schedule(
                 continue
             break
 
-        # pick track with remaining items, alternating preferred order
-        chosen = None
-        preferred = order[workout_i % len(order)]
-        candidates = [preferred] + [t for t in order if t != preferred]
-        for tid in candidates:
-            q = queues.get(tid, [])
-            c = cursors.get(tid, 0)
-            if c < len(q):
-                chosen = tid
-                break
-
-        if chosen is None:
-            break
-
-        vid = queues[chosen][cursors[chosen]]
-        cursors[chosen] = cursors[chosen] + 1
-        workout_i += 1
-
         # The course is whatever sits in the queue slot. Nothing is pinned to a date
         # any more (see days_ops.normalize_day_pin), so 休息/顺延 can slide the whole
         # program without stranding a video on the day it was parked on.
-        main = video_view(store, vid)
-        track_name = tracks.get(chosen, {}).get("name", chosen)
+        # 并课 (courseCount > 1) pulls several in a row — the mirror of 休息, which
+        # pulls none: the plan moves earlier instead of later.
+        mains = []
+        while len(mains) < course_count(rec):
+            picked = pull_course()
+            if picked is None:
+                break
+            tid, vid = picked
+            mains.append(
+                main_entry(
+                    store,
+                    vid,
+                    track_id=tid,
+                    track_name=tracks.get(tid, {}).get("name", tid),
+                )
+            )
+        if not mains:
+            break
 
+        first = mains[0]
         status = "completed" if is_completed(rec) else (rec.get("status") or "planned")
         row = {
             "date": date_str,
@@ -475,15 +527,17 @@ def build_forward_schedule(
             "kind": "workout",
             "status": status,
             "restReason": "",
-            "trackId": chosen,
-            "trackName": track_name,
-            "scheduledVideoId": vid,
+            "trackId": first["trackId"],
+            "trackName": first["trackName"],
+            "scheduledVideoId": first["scheduledVideoId"],
             # Courses are not attached to dates, so a day cannot be "overridden".
             # Only a 自定义主课 row (kind "custom") carries its video on the date.
             "overridden": False,
             "consumesTrack": True,
             "fromHistory": False,
-            "main": main,
+            "main": first["video"],
+            "mains": mains,
+            "coursesConsumed": len(mains),
             "extras": extras_view(store, rec.get("extras") or []),
             "extrasOnly": False,
             "completed": is_completed(rec),
@@ -491,7 +545,7 @@ def build_forward_schedule(
             "note": rec.get("note") or "",
             "shiftSchedule": True,
         }
-        row["displayLabel"] = main_display_label(row)
+        row["displayLabel"] = first["label"]
         out.append(row)
         d += timedelta(days=1)
 
@@ -527,20 +581,24 @@ def track_progress(store: dict[str, Any], schedule: list[dict[str, Any]] | None 
         name = tracks[tid].get("name", tid)
         hist = tracks[tid].get("history") or []
         history_done = sum(1 for h in hist if h.get("completed", True))
-        # forward: consumed a queue slot and completed (not history rows)
+        # forward: courses that consumed a queue slot. A 并课 day holds several, so
+        # count courses rather than rows.
         forward_done = sum(
             1
             for row in schedule
-            if row.get("trackId") == tid
-            and row.get("completed")
+            if row.get("completed")
             and row.get("consumesTrack", True)
             and not row.get("fromHistory")
+            for entry in row_mains(row)
+            if entry.get("trackId") == tid
         )
         done = history_done + forward_done
         placed = sum(
             1
             for row in schedule
-            if row.get("trackId") == tid and not row.get("fromHistory")
+            if not row.get("fromHistory")
+            for entry in row_mains(row)
+            if entry.get("trackId") == tid
         )
         next_row = next(
             (
@@ -575,11 +633,21 @@ def track_progress(store: dict[str, Any], schedule: list[dict[str, Any]] | None 
     return ordered
 
 
+def row_mains(row: dict[str, Any]) -> list[dict[str, Any]]:
+    """Main sessions on a day — several when 并课 merged courses into one date."""
+    mains = row.get("mains")
+    if mains is not None:
+        return mains
+    main = row.get("main")
+    return [{"video": main}] if main else []
+
+
 def row_duration_sec(row: dict[str, Any]) -> int:
     secs = 0
-    main = row.get("main") or {}
-    if main.get("durationSec"):
-        secs += int(main["durationSec"])
+    for entry in row_mains(row):
+        video = entry.get("video") or {}
+        if video.get("durationSec"):
+            secs += int(video["durationSec"])
     for ex in row.get("extras") or []:
         if ex.get("durationSec"):
             secs += int(ex["durationSec"])
@@ -593,15 +661,15 @@ def completed_duration_by_day(
     for row in schedule:
         if not row.get("completed"):
             continue
-        # A rest day with 加练 has no main session — never credit one.
-        has_main = bool(row.get("main"))
+        # A rest day with 加练 has no main session; a 并课 day has several.
+        main_count = len(row_mains(row))
         extras = row.get("extras") or []
-        sessions = (1 if has_main else 0) + len(extras)
+        sessions = main_count + len(extras)
         if not sessions:
             continue
         by_day[row["date"]] = {
             "sessions": sessions,
-            "mainSessions": 1 if has_main else 0,
+            "mainSessions": main_count,
             "durationSec": row_duration_sec(row),
         }
     return by_day

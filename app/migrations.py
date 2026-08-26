@@ -14,20 +14,27 @@ STORE_VERSION = 2
 
 def consuming_slots(schedule: list[dict[str, Any]]) -> list[tuple[str, str, int]]:
     """
-    ``(date, trackId, index)`` for every day that pulls an item off a track queue.
+    ``(date, trackId, index)`` for every course pulled off a track queue.
 
-    ``index`` is the position inside that track's queue: the Nth day drawing on a
-    track consumes ``queue[N]``. History rows never consume.
+    ``index`` is the position inside that track's queue: the Nth course drawn from a
+    track is ``queue[N]``. A 并课 date appears once per course it pulls; history rows
+    never consume.
     """
+    from app.schedule import row_mains
+
     counters: dict[str, int] = {}
     out: list[tuple[str, str, int]] = []
     for row in schedule:
-        tid = row.get("trackId")
-        if not tid or row.get("fromHistory") or not row.get("consumesTrack", True):
+        if row.get("fromHistory") or not row.get("consumesTrack", True):
             continue
-        idx = counters.get(tid, 0)
-        counters[tid] = idx + 1
-        out.append((row["date"], tid, idx))
+        # A 并课 day consumes several slots, so it appears here more than once.
+        for entry in row_mains(row):
+            tid = entry.get("trackId")
+            if not tid:
+                continue
+            idx = counters.get(tid, 0)
+            counters[tid] = idx + 1
+            out.append((row["date"], tid, idx))
     return out
 
 
