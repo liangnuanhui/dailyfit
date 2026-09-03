@@ -6,10 +6,11 @@ import json
 import mimetypes
 import os
 import traceback
+from contextlib import nullcontext
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, ContextManager
 from urllib.parse import parse_qs, urlparse
 
 from app import auth
@@ -21,7 +22,7 @@ from app.days_ops import (
     swap_days,
 )
 from app.export_md import export_markdown
-from app.models import ROOT, ensure_day, load_store, save_store
+from app.models import ROOT, ensure_day, load_store, save_store, store_lock
 from app.schedule import (
     build_schedule,
     find_day,
@@ -49,6 +50,26 @@ PUBLIC_PREFIXES = (
     "/api/auth/login",
 )
 PUBLIC_EXACT = frozenset({"/", "/index.html"})
+
+# /api/parse shells out to yt-dlp and can run for minutes without ever writing
+# the store, so it must not hold the write lock and stall every other request.
+UNLOCKED_API = frozenset(
+    {"/api/parse", "/api/auth/status", "/api/auth/login", "/api/auth/logout"}
+)
+
+# 并课 pulls this many courses onto one date. An unbounded value is always a
+# typo or a probe — the real ceiling is a handful of short sessions.
+MAX_COURSE_COUNT = 10
+
+
+def parse_iso_date(value: Any) -> str:
+    """Return a normalized YYYY-MM-DD string, or raise ValueError."""
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("需要日期 YYYY-MM-DD")
+    try:
+        return date.fromisoformat(value.strip()).isoformat()
+    except ValueError as e:
+        raise ValueError(f"日期格式不对: {value!r}，需要 YYYY-MM-DD") from e
 
 
 def json_response(
@@ -137,16 +158,28 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Credentials", "true")
         self.end_headers()
 
+    def _store_guard(self, path: str) -> ContextManager[Any]:
+        """Hold the store lock for requests that read-modify-write it.
+
+        Static files stay outside the lock so a long import cannot make the page
+        itself unloadable.
+        """
+        if not path.startswith("/api/") or path in UNLOCKED_API:
+            return nullcontext()
+        return store_lock()
+
     def do_GET(self) -> None:  # noqa: N802
         try:
-            self._handle_get()
+            with self._store_guard(urlparse(self.path).path):
+                self._handle_get()
         except Exception as e:
             traceback.print_exc()
             json_response(self, 500, {"error": str(e)})
 
     def do_POST(self) -> None:  # noqa: N802
         try:
-            self._handle_post()
+            with self._store_guard(urlparse(self.path).path):
+                self._handle_post()
         except ParseError as e:
             json_response(self, 400, {"error": str(e)})
         except SyncError as e:
@@ -159,7 +192,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_PATCH(self) -> None:  # noqa: N802
         try:
-            self._handle_patch()
+            with self._store_guard(urlparse(self.path).path):
+                self._handle_patch()
+        except ValueError as e:
+            json_response(self, 400, {"error": str(e)})
         except Exception as e:
             traceback.print_exc()
             json_response(self, 500, {"error": str(e)})
@@ -183,11 +219,9 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/"):
             return self._api_get(path, parse_qs(parsed.query))
 
-        candidate = STATIC_DIR / path.lstrip("/")
-        if candidate.is_file():
-            return self._serve_file(candidate)
-
-        json_response(self, 404, {"error": "not found"})
+        # Bare asset paths (/favicon.svg, /app.js) also come out of static, and
+        # go through the same containment check as /static/.
+        return self._serve_static(path.lstrip("/"))
 
     def _api_get(self, path: str, qs: dict[str, list[str]]) -> None:
         if path == "/api/auth/status":
@@ -266,10 +300,8 @@ class Handler(BaseHTTPRequestHandler):
             )
 
         if path == "/api/days/swap":
-            a = (data.get("dateA") or data.get("date_a") or "").strip()
-            b = (data.get("dateB") or data.get("date_b") or "").strip()
-            if not a or not b:
-                return json_response(self, 400, {"error": "需要 dateA 与 dateB"})
+            a = parse_iso_date(data.get("dateA") or data.get("date_a"))
+            b = parse_iso_date(data.get("dateB") or data.get("date_b"))
             swap_days(store, a, b)
             save_store(store)
             payload = state_payload(store)
@@ -277,9 +309,7 @@ class Handler(BaseHTTPRequestHandler):
             return json_response(self, 200, payload)
 
         if path == "/api/days/complete":
-            date_str = data.get("date")
-            if not date_str:
-                return json_response(self, 400, {"error": "date required"})
+            date_str = parse_iso_date(data.get("date"))
             day = ensure_day(store, date_str)
             day["completed"] = True
             day["completedAt"] = datetime.now().isoformat(timespec="seconds")
@@ -320,9 +350,9 @@ class Handler(BaseHTTPRequestHandler):
             return json_response(self, 401, {"error": "未登录", "authRequired": True})
         if not path.startswith("/api/days/"):
             return json_response(self, 404, {"error": "not found"})
-        date_str = path[len("/api/days/") :].strip("/")
-        if not date_str or date_str == "swap":
-            return json_response(self, 400, {"error": "date required"})
+        # An unvalidated date would create a days[] key the calendar never reads —
+        # invisible junk rather than a visible error.
+        date_str = parse_iso_date(path[len("/api/days/") :].strip("/"))
         data = read_json(self)
         store = load_store()
         day = ensure_day(store, date_str)
@@ -344,9 +374,14 @@ class Handler(BaseHTTPRequestHandler):
             # 并课: how many courses this date pulls. The mirror of 休息, which pulls
             # none — raising it moves the rest of the plan earlier.
             try:
-                day["courseCount"] = max(1, int(data["courseCount"]))
+                count = int(data["courseCount"])
             except (TypeError, ValueError):
                 return json_response(self, 400, {"error": "courseCount 需要是整数"})
+            if not 1 <= count <= MAX_COURSE_COUNT:
+                return json_response(
+                    self, 400, {"error": f"courseCount 需要在 1–{MAX_COURSE_COUNT} 之间"}
+                )
+            day["courseCount"] = count
         if "note" in data:
             day["note"] = data["note"]
         if "extras" in data:
@@ -471,9 +506,15 @@ class Handler(BaseHTTPRequestHandler):
         return payload
 
     def _serve_static(self, rel: str) -> None:
+        """Serve `rel` from STATIC_DIR. `..` never escapes it.
+
+        A prefix string compare would also accept a sibling like `static-evil/`,
+        so containment is checked on the resolved path itself.
+        """
         rel = rel or "index.html"
-        target = (STATIC_DIR / rel).resolve()
-        if not str(target).startswith(str(STATIC_DIR.resolve())):
+        root = STATIC_DIR.resolve()
+        target = (root / rel.lstrip("/")).resolve()
+        if not target.is_relative_to(root):
             return json_response(self, 403, {"error": "forbidden"})
         if not target.is_file():
             return json_response(self, 404, {"error": "not found"})

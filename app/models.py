@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import threading
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,18 @@ from app.migrations import STORE_VERSION, run_migrations
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
 STORE_PATH = DATA_DIR / "store.json"
+
+# Every write is a read-modify-write over one JSON file, and the server is
+# threaded. save_store itself is atomic, so the file never tears — but two
+# requests that load the same store and save it back would silently drop the
+# first one's edit. Handlers that touch the store hold this for the whole cycle.
+_STORE_LOCK = threading.RLock()
+
+
+def store_lock() -> threading.RLock:
+    """Guard a load_store -> mutate -> save_store cycle. Re-entrant."""
+    return _STORE_LOCK
+
 
 DEFAULT_STORE: dict[str, Any] = {
     "version": STORE_VERSION,
