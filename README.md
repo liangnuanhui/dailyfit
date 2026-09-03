@@ -1,6 +1,7 @@
 # ForgeBoard · 本地健身训练看板
 
-综合 **训练记录 / 计划 / 回顾** 的本地 Web App。数据存 `data/store.json`，可导出 `workout.md`。
+综合 **训练记录 / 计划 / 回顾** 的本地 Web App。数据存 SQLite `data/forgeboard.db`
+（`data/store.json` 降级为每次写后刷新的 JSON 镜像），可导出 `workout.md`。
 
 线上：<https://workout.251125.xyz/>（VPS + Docker + Caddy；推 `main` 自动 CD）。
 
@@ -15,7 +16,8 @@ B 站走官方 web JSON 接口，只用 stdlib，不需要 yt-dlp。
 brew install yt-dlp   # 若尚未安装
 ```
 
-无需 pip 安装 Web 框架（stdlib `http.server`）。魔搭关键词可选，也不额外装 SDK。
+无需 pip 安装 Web 框架（stdlib `http.server`），数据库也不用装驱动（stdlib `sqlite3`）。
+魔搭关键词可选，也不额外装 SDK。**整个项目依旧零 pip 依赖。**
 
 ## 快速开始
 
@@ -161,7 +163,8 @@ docker compose up -d --build
 rsync **排除**（不会被本次 push 覆盖）：
 
 - `.env`（密码、魔搭 Token）
-- `data/store.json`（打卡与计划数据；排期改动若只在这份 JSON 里，要单独在 VPS 改）
+- `data/forgeboard.db*`（事实源，连 `-wal` / `-shm`）——少这一条，`--delete` 会把线上的库删掉
+- `data/store.json`（JSON 镜像；排期改动若只在这份 JSON 里，要单独在 VPS 改）
 - `tests/`、`docs/`、`.git/`
 
 页面左下角版本徽章来自 `app/static/build-info.json`（CD 写入），形如 `main@` 加短 SHA。
@@ -190,13 +193,33 @@ CD 故障复盘（私钥 / IdentitiesOnly 两连坑）：**[docs/cd-ssh-postmort
 - 部署方案讨论：`docs/deployment-options.md`
 - 实现计划（P1，历史存档）：`docs/plans/2026-07-24-forgeboard-p1.md`
 - UI 原型（静态）：`mockup/dashboard.html`
-- **下一步**：SQLite + **FastAPI + Uvicorn** → `docs/future-fastapi-uvicorn.md`
+- P2a（`store.json` → SQLite）实施计划：`docs/plans/2026-09-03-p2a-sqlite.md`
+- **下一步**：P2a 的 SQLite 已落地，剩 **FastAPI + Uvicorn**（P2b）→ `docs/future-fastapi-uvicorn.md`
 
 ## 数据
 
-- `data/store.json` — 真相源（library / tracks / days），`version` 决定要不要跑 `app/migrations.py`（当前 `STORE_VERSION = 3`）
+- `data/forgeboard.db` — **事实源**（SQLite，六张表：`meta` / `settings` / `videos` / `playlists` / `tracks` / `days`）。
+  **不进 Git**：`.gitignore` 排除 `data/forgeboard.db*`（连 `-wal` / `-shm` 一起），CD 的 rsync 也排除它，
+  所以线上那份库不会被本地开发库冲掉
+- `data/store.json` — **JSON 镜像 + 首启种子**，仍然进 Git。每次写库后同步刷新一份，字节格式与旧版完全兼容；
+  空库启动时它会被自动导入建库。它现在是回滚保险与备份格式，**不再是真相源**
+- `version` 决定要不要跑 `app/migrations.py`（当前 `STORE_VERSION = 3`）；迁移在从库里读出 store 之后跑，
+  跑过了才重新落库并刷新镜像
 - 日历由 `app/schedule.py` 根据 tracks 队列 + 每天的休息/自定义 **推导**
 - 视频 id 带来源前缀：`yt:dQw4w9WgXcQ`、`bili:BV1MB4y1r7fu`、`bili:BV1x?p=3`。v3 迁移会把老库里的裸 id 全部补上 `yt:`；
   光看长相分不出 11 位的 YouTube id 和 BV 号，来源必须写在键里
 - 各来源的解析都收在 `app/providers/`：`base.py` 定下契约，`youtube.py` / `bilibili.py` 各自实现，`__init__.py` 是注册表。
   加一个新站点 = 新增一个模块并挂进注册表，`schedule.py` / `server.py` / `app.js` 都不用改
+
+手工导入与校验。两个脚本都**只读** JSON，但 `--db` 指的那个库会被整体覆盖，
+所以务必指一个临时路径，别指 `data/forgeboard.db`：
+
+```bash
+# JSON → SQLite（库非空时需要 --force 才覆盖）
+python3 scripts/import_store_to_sqlite.py data/store.json --db /tmp/fb.db
+
+# 逐行比对「JSON 渲染的日历」与「SQLite 渲染的日历」，不一致就非零退出
+python3 scripts/diff_render.py data/store.json --db /tmp/fb.db
+```
+
+`diff_render.py` 是换存储时的验收工具：v2 / v3 迁移当年怎么验的，这次就怎么验。

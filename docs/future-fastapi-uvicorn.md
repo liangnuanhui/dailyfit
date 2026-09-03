@@ -1,9 +1,9 @@
 # 后续：迁移到 FastAPI + Uvicorn
 
-> 状态：**下一步就是它（P2）**，仍未开工  
+> 状态：**下一步就是它（P2b）**，仍未开工。存储那半边（P2a）已经落地  
 > 记录日期：2026-07-24 · 更新：2026-09-03  
 > 触发：测试阶段讨论热更新 / 产品化与多人协作时的架构选择  
-> 上下文与验收标准见 `docs/plans/2026-09-03-handoff.md` §6 P2
+> 上下文与验收标准见 `docs/plans/2026-09-03-handoff.md` §6 P2b（P2a 的记录在 §5）
 
 ## 决定
 
@@ -39,6 +39,24 @@
 **验收的硬杠：** 用线上 store 的副本导入 SQLite，新代码渲染的日历必须与旧代码**逐行完全一致**。
 v2 和 v3 两次迁移都是这么验的（v3 是 88 行全等）。**先写好这个 diff 脚本再动数据层。**
 
+## 2026-09-03 更新：P2a（存储）已落地，只剩 HTTP 层
+
+上面那节说「P2 是两件事一起做」。实际拆成了两步，**第一步已经做完了**：
+
+- **P2a ✅ `store.json` → SQLite。** `data/forgeboard.db` 是事实源（`app/db.py`，六张表），
+  `data/store.json` 降级成每次写后刷新的 JSON 镜像兼首启种子。
+  验收：真实 store 副本的日历渲染**逐行 123 行全等**，测试 119 → 139 全绿，页面零改动。
+  详见 `docs/plans/2026-09-03-p2a-sqlite.md` 与交接文档 §5。
+- **P2b ⬜ `http.server` → FastAPI + Uvicorn。** 就是这份文档剩下的内容。
+
+**所以迁 FastAPI 时不用再碰存储了。** `app/models.py` 已经是 SQLite，
+它对外的接口没变（`load_store()` / `save_store()` / `store_lock()` 仍然收发同一个 store dict），
+FastAPI 那边直接调就行。下面「最小清单」里的第 7 条已完成，第 8 条也已结掉：
+`app/migrations.py` 保留着，在从库里读出 store 之后跑。
+
+真正剩下的是：路由外壳、鉴权、依赖注入，以及**把整体 dump 拆成按表增量写**——
+全局写锁能不能退役取决于后者，换存储本身并没有解掉它。
+
 ## 现在不要做
 
 - 不要为了迁移而大改排期逻辑  
@@ -52,12 +70,14 @@ v2 和 v3 两次迁移都是这么验的（v3 是 88 行全等）。**先写好�
 3. 静态页仍可由 FastAPI `StaticFiles` 挂载 `app/static`  
 4. 启动改为：`uvicorn app.asgi:app --reload --host 127.0.0.1 --port 8765`  
 5. 鉴权 / GitHub sync 改为依赖注入或 middleware  
-6. 回归：现有 `tests/`（当前 119 个）+ 手动改主课 / 休息 / 交换 / 导出  
-7. 数据层：设计表（`videos` / `playlists` / `tracks` / `track_items` / `days` /
-   `day_extras` / `settings`），写一次性 `store.json` → SQLite 导入脚本  
-8. `app/migrations.py` 的版本链要么搬到 SQLite 的 schema 版本上，要么保留它做
-   「JSON 进 SQLite 之前先升到 v3」的前置步骤——**不要直接删**，线上那份 store
-   是真人的训练记录，导入前必须先跑完迁移  
+6. 回归：现有 `tests/`（当前 139 个）+ 手动改主课 / 休息 / 交换 / 导出  
+7. ~~数据层：设计表，写一次性 `store.json` → SQLite 导入脚本~~ **✅ P2a 已完成**：
+   实际落成六张表（`meta` / `settings` / `videos` / `playlists` / `tracks` / `days`，
+   `track_items` / `day_extras` 没有拆出来——payload 仍存 JSON，够用且让整体 dump 保持简单），
+   导入脚本是 `scripts/import_store_to_sqlite.py`  
+8. ~~`app/migrations.py` 的版本链怎么办~~ **✅ P2a 已定**：保留，不搬到 schema 版本上。
+   `load_store()` 从库里读出 store 之后跑迁移，跑过了才重新落库并刷镜像  
+9. 仍待办：把整体 dump 拆成按表增量写，全局写锁 `models.store_lock()` 才能退役  
 
 ## 参考说法
 
