@@ -299,24 +299,79 @@
     return m;
   }
 
-  function videoIdFromUrl(raw) {
+  /**
+   * Mirrors app/providers/ on the server. Library ids are namespaced —
+   * `yt:dQw4w9WgXcQ`, `bili:BV1MB4y1r7fu` — so a bare id can never be
+   * mistaken for the wrong source.
+   */
+  const PROVIDERS = {
+    yt: {
+      name: "YouTube",
+      hosts: ["youtube.com", "youtu.be", "youtube-nocookie.com"],
+      nativeIdFromUrl(u) {
+        if ((u.hostname || "").includes("youtu.be")) {
+          return u.pathname.replace(/^\//, "").split("/")[0] || null;
+        }
+        const v = u.searchParams.get("v");
+        if (v) return v;
+        const m = (u.pathname || "").match(/\/shorts\/([A-Za-z0-9_-]+)/);
+        return m ? m[1] : null;
+      },
+      watchUrl: (native) => `https://www.youtube.com/watch?v=${native}`,
+    },
+    bili: {
+      name: "哔哩哔哩",
+      hosts: ["bilibili.com", "b23.tv"],
+      nativeIdFromUrl(u) {
+        const m = (u.pathname || "").match(/\/(BV[A-Za-z0-9]+|av\d+)/i);
+        if (!m) return null;
+        // 分P：p=1 和不带 p 是同一个视频，必须归一成同一个 id
+        const p = parseInt(u.searchParams.get("p") || "1", 10);
+        return p > 1 ? `${m[1]}?p=${p}` : m[1];
+      },
+      watchUrl: (native) => `https://www.bilibili.com/video/${native}`,
+    },
+  };
+
+  const DEFAULT_PROVIDER = "yt"; // ids written before namespacing were all YouTube
+
+  function splitId(videoId) {
+    if (typeof videoId !== "string" || !videoId) return [DEFAULT_PROVIDER, ""];
+    const i = videoId.indexOf(":");
+    if (i <= 0 || i === videoId.length - 1) return [DEFAULT_PROVIDER, videoId];
+    return [videoId.slice(0, i), videoId.slice(i + 1)];
+  }
+
+  function providerForUrl(raw) {
     try {
       const u = new URL(raw);
-      const host = u.hostname || "";
-      if (host.includes("youtu.be")) {
-        return u.pathname.replace(/^\//, "").split("/")[0] || null;
+      const host = (u.hostname || "").toLowerCase();
+      for (const [id, p] of Object.entries(PROVIDERS)) {
+        if (p.hosts.some((h) => host === h || host.endsWith("." + h))) return [id, p, u];
       }
-      const v = u.searchParams.get("v");
-      if (v) return v;
-      const m = (u.pathname || "").match(/\/shorts\/([A-Za-z0-9_-]+)/);
-      return m ? m[1] : null;
     } catch {
-      return null;
+      /* not a URL */
     }
+    return [null, null, null];
+  }
+
+  function providerName(videoId) {
+    const [pid] = splitId(videoId);
+    return (PROVIDERS[pid] || PROVIDERS[DEFAULT_PROVIDER]).name;
+  }
+
+  function videoIdFromUrl(raw) {
+    const [pid, prov, u] = providerForUrl(raw);
+    if (!prov) return null;
+    const native = prov.nativeIdFromUrl(u);
+    return native ? `${pid}:${native}` : null;
   }
 
   function watchUrl(vid, fallback) {
-    return vid ? `https://www.youtube.com/watch?v=${vid}` : fallback;
+    const [pid, native] = splitId(vid);
+    if (!native) return fallback;
+    const prov = PROVIDERS[pid];
+    return prov ? prov.watchUrl(native) : fallback;
   }
 
   function extraOpenUrl(ex) {
@@ -1809,7 +1864,7 @@
       <div class="card" style="margin-bottom:16px">
         <h2 style="margin-bottom:12px">添加链接</h2>
         <div class="import-box">
-          <input id="parse-url" type="url" placeholder="https://www.youtube.com/playlist?list=… 或 watch?v=…" />
+          <input id="parse-url" type="url" placeholder="YouTube playlist / watch?v=… 或 B 站 视频 / 合集 / 收藏夹" />
           <button class="btn primary" type="button" id="parse-btn">解析 + 补全时长</button>
         </div>
       </div>

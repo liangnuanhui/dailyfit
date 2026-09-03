@@ -62,7 +62,9 @@ def _looks_like_url_title(value: Any) -> bool:
     if not isinstance(value, str):
         return False
     t = value.strip().lower()
-    return t.startswith("http://") or t.startswith("https://") or "youtube.com/" in t or "youtu.be/" in t
+    from app.providers import looks_like_url
+
+    return looks_like_url(value)
 
 
 def _default_rec(date_str: str) -> dict[str, Any]:

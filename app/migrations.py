@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-STORE_VERSION = 2
+STORE_VERSION = 3
 
 
 def consuming_slots(schedule: list[dict[str, Any]]) -> list[tuple[str, str, int]]:
@@ -86,6 +86,81 @@ def migrate_date_pins_to_queue(store: dict[str, Any]) -> dict[str, int]:
     return {"slotsWritten": slots_written, "pinsDropped": pins_dropped}
 
 
+def migrate_namespace_video_ids(store: dict[str, Any]) -> dict[str, int]:
+    """
+    v2 → v3: prefix every video and playlist id with the provider that owns it.
+
+    A bare id could only ever mean YouTube. Once the library also holds bilibili,
+    the key has to say where the video came from — you cannot tell an 11-char
+    YouTube id from a ``BV`` id by shape in any way worth betting the calendar on,
+    and 分P ids (``BV1x?p=2``) have no YouTube analogue at all.
+
+    Only the spelling of the ids changes. Queue order, day overrides and extras
+    all keep pointing at the same videos, so the calendar is identical.
+    """
+    from app.providers.base import DEFAULT_PROVIDER, SEP, make_id
+
+    def ns(value: Any) -> Any:
+        if not isinstance(value, str) or not value or SEP in value:
+            return value
+        return make_id(DEFAULT_PROVIDER, value)
+
+    stats = {"videos": 0, "playlists": 0, "queued": 0, "overrides": 0, "extras": 0}
+
+    library = store.setdefault("library", {})
+    videos = library.get("videos") or {}
+    renamed: dict[str, dict[str, Any]] = {}
+    for old_id, video in videos.items():
+        new_id = ns(old_id)
+        rec = {**video, "id": new_id}
+        provider, native = (new_id.split(SEP, 1) + [""])[:2] if SEP in new_id else (DEFAULT_PROVIDER, new_id)
+        rec["provider"] = provider
+        rec["nativeId"] = native
+        rec["playlistId"] = ns(rec.get("playlistId"))
+        renamed[new_id] = rec
+        if new_id != old_id:
+            stats["videos"] += 1
+    library["videos"] = renamed
+
+    playlists = library.get("playlists") or {}
+    library["playlists"] = {}
+    for old_pid, pl in playlists.items():
+        new_pid = ns(old_pid)
+        library["playlists"][new_pid] = {
+            **pl,
+            "id": new_pid,
+            "videoIds": [ns(v) for v in (pl.get("videoIds") or [])],
+        }
+        if new_pid != old_pid:
+            stats["playlists"] += 1
+
+    for track in (store.get("tracks") or {}).values():
+        queue = track.get("queue") or []
+        for i, vid in enumerate(queue):
+            new = ns(vid)
+            if new != vid:
+                queue[i] = new
+                stats["queued"] += 1
+
+    for day in (store.get("days") or {}).values():
+        override = day.get("mainOverrideVideoId")
+        if override:
+            new = ns(override)
+            if new != override:
+                day["mainOverrideVideoId"] = new
+                stats["overrides"] += 1
+        for extra in day.get("extras") or []:
+            for key in ("id", "videoId"):
+                val = extra.get(key)
+                if val:
+                    new = ns(val)
+                    if new != val:
+                        extra[key] = new
+                        stats["extras"] += 1
+
+    return stats
+
+
 def run_migrations(store: dict[str, Any]) -> dict[str, Any] | None:
     """Apply pending migrations in order. Returns stats, or None if up to date."""
     version = int(store.get("version") or 1)
@@ -94,5 +169,7 @@ def run_migrations(store: dict[str, Any]) -> dict[str, Any] | None:
     stats: dict[str, Any] = {"from": version, "to": STORE_VERSION}
     if version < 2:
         stats["dropDatePins"] = migrate_date_pins_to_queue(store)
+    if version < 3:
+        stats["namespaceIds"] = migrate_namespace_video_ids(store)
     store["version"] = STORE_VERSION
     return stats

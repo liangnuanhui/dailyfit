@@ -9,6 +9,8 @@
 - Python 3.10+
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp)（解析 YouTube 标题 / 时长）
 
+B 站走官方 web JSON 接口，只用 stdlib，不需要 yt-dlp。
+
 ```bash
 brew install yt-dlp   # 若尚未安装
 ```
@@ -47,11 +49,12 @@ python3 -m app.server
 | --- | --- |
 | 双轨排期 | Track A（FORGE）与 Track B（Level Up → HIIT Hard）隔天交替。2026-08-20 起：FORGE Day15 / HIIT Day2 / FORGE Day16… FORGE 播完从 Day1 再排 |
 | 当天休息 | **休息/顺延**（不消耗队列）或 **跳过今日课**（消耗槽位、不顺延）。交换过的日子照样能顺延 |
-| 改主课 / 加练 | 粘贴 YouTube 单集链接。提交中按钮锁定，避免连点重复加练 |
+| 改主课 / 加练 | 粘贴 YouTube 或 B 站单集链接。提交中按钮锁定，避免连点重复加练 |
 | 并课 | 短课可「并入下一节」，一天上两节以上，后面计划整体提前 |
-| 解析 | **标题** oEmbed / yt-dlp；**时长** yt-dlp 或标题里的 `N min`（加练都会尽量写入时长） |
+| 解析 | **YouTube**：标题走 oEmbed / yt-dlp，时长走 yt-dlp 或标题里的 `N min`。**B 站**：标题与时长都由官方接口直接返回，一次到位 |
 | 关键词 | 默认用标题规则。配了 `MODELSCOPE_TOKEN` 后，单集解析把**标题**交给魔搭自由抽词，不限旧词表；失败退回规则。时长不走 AI |
 | 片库导入 | Playlist / 单集解析；**默认批量 yt-dlp 补全全部 duration**（playlist 仍用规则关键词，避免刷爆额度） |
+| 视频来源 | YouTube 与 **B 站**并存，可混排进同一条 Track。B 站支持单集、分 P、**合集**、**系列 / 列表**、**收藏夹**、`b23.tv` 短链 |
 | 计划日历 | **多月翻页**；点「交换」再点两天，或拖拽交换。交换改的是队列顺序，不往日期上钉视频 |
 | 回顾 | 本周 / 本月 / 自选日期合计时长（默认分钟，可切小时）；近 5 周双轴折线（左次数、右时长）；近 12 周柱状图 |
 | 账号 | 可选 `FORGEBOARD_PASSWORD` 登录墙 |
@@ -183,5 +186,9 @@ CD 故障复盘（私钥 / IdentitiesOnly 两连坑）：**[docs/cd-ssh-postmort
 
 ## 数据
 
-- `data/store.json` — 真相源（library / tracks / days），`version` 决定要不要跑 `app/migrations.py`
+- `data/store.json` — 真相源（library / tracks / days），`version` 决定要不要跑 `app/migrations.py`（当前 `STORE_VERSION = 3`）
 - 日历由 `app/schedule.py` 根据 tracks 队列 + 每天的休息/自定义 **推导**
+- 视频 id 带来源前缀：`yt:dQw4w9WgXcQ`、`bili:BV1MB4y1r7fu`、`bili:BV1x?p=3`。v3 迁移会把老库里的裸 id 全部补上 `yt:`；
+  光看长相分不出 11 位的 YouTube id 和 BV 号，来源必须写在键里
+- 各来源的解析都收在 `app/providers/`：`base.py` 定下契约，`youtube.py` / `bilibili.py` 各自实现，`__init__.py` 是注册表。
+  加一个新站点 = 新增一个模块并挂进注册表，`schedule.py` / `server.py` / `app.js` 都不用改

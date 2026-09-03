@@ -62,7 +62,7 @@ def test_rest_day_with_extra_does_not_consume_track_queue():
     # explicit: the day after the rest still holds the deferred a1
     nxt = find_day(b, "2026-07-26")
     assert nxt["kind"] == "workout"
-    assert nxt["main"]["id"] == "a1"
+    assert nxt["main"]["id"] == "yt:a1"
     assert nxt["trackId"] == "A"
     assert find_day(b, "2026-07-25")["consumesTrack"] is False
 
@@ -80,13 +80,13 @@ def test_rest_day_without_extras_is_not_extras_only():
 def test_extras_only_is_always_present_and_false_elsewhere():
     store = base_store()
     store["tracks"]["B"]["history"] = [
-        {"date": "2026-07-20", "videoId": "b1", "completed": True}
+        {"date": "2026-07-20", "videoId": "yt:b1", "completed": True}
     ]
     store["days"]["2026-07-24"] = {
         "date": "2026-07-24",
         "status": "completed",
         "shiftSchedule": True,
-        "mainOverrideVideoId": "x1",
+        "mainOverrideVideoId": "yt:x1",
         "consumeTrack": False,
         "extras": [dict(EXTRA)],
         "completed": True,
@@ -155,7 +155,7 @@ def test_skip_rest_with_extra_still_burns_queue_slot():
     row = find_day(sched, "2026-07-25")
     assert row["extrasOnly"] is True
     assert row["consumesTrack"] is True
-    assert find_day(sched, "2026-07-26")["main"]["id"] == "b2"
+    assert find_day(sched, "2026-07-26")["main"]["id"] == "yt:b2"
 
 
 def test_export_markdown_labels_rest_day_with_extras(tmp_path=None):

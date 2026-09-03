@@ -1,7 +1,7 @@
 from unittest.mock import patch
 
 from app.schedule import build_schedule, hydrate_extra, repair_store_extras, review_weeks
-from app.youtube import ParseError, parse_or_library
+from app.providers import ParseError, parse_or_library
 
 from tests.test_schedule import base_store
 
@@ -29,8 +29,8 @@ def test_url_only_extra_hydrates_from_library():
     extra = build_schedule(store)[0]["extras"][0]
     assert extra["title"] == "A1"
     assert extra["durationSec"] == 800
-    assert extra["videoId"] == "a1"
-    assert extra["id"] == "a1"
+    assert extra["videoId"] == "yt:a1"
+    assert extra["id"] == "yt:a1"
 
 
 def test_review_weeks_includes_hydrated_extra_duration():
@@ -58,7 +58,7 @@ def test_hydrate_strips_youtube_timestamp():
             "title": "core extra",
             "url": "https://www.youtube.com/watch?v=a1&t=568s",
             "durationSec": 800,
-            "videoId": "a1",
+            "videoId": "yt:a1",
         },
     )
     assert extra["url"] == "https://www.youtube.com/watch?v=a1"
@@ -74,7 +74,7 @@ def test_repair_store_extras_writes_library_metadata():
     extra = store["days"]["2026-07-24"]["extras"][0]
     assert extra["title"] == "A1"
     assert extra["durationSec"] == 800
-    assert extra["videoId"] == "a1"
+    assert extra["videoId"] == "yt:a1"
     assert repair_store_extras(store) == 0
 
 
@@ -82,10 +82,10 @@ def test_parse_or_library_uses_library_when_ytdlp_fails():
     def boom(*_args, **_kwargs):
         raise ParseError("yt-dlp failed")
 
-    with patch("app.youtube._run_yt_dlp", boom):
+    with patch("app.providers.youtube._run_yt_dlp", boom):
         result = parse_or_library(
             BARE_URL,
-            {"a1": {"id": "a1", "title": "A1", "url": "https://youtu.be/a1", "durationSec": 800}},
+            {"yt:a1": {"id": "yt:a1", "title": "A1", "url": "https://youtu.be/a1", "durationSec": 800}},
         )
     assert result["videos"][0]["title"] == "A1"
     assert result["videos"][0]["durationSec"] == 800
@@ -95,7 +95,7 @@ def test_parse_or_library_reraises_when_unknown_video():
     def boom(*_args, **_kwargs):
         raise ParseError("yt-dlp failed")
 
-    with patch("app.youtube._run_yt_dlp", boom):
+    with patch("app.providers.youtube._run_yt_dlp", boom):
         try:
             parse_or_library("https://www.youtube.com/watch?v=unknownVid", {})
         except ParseError as e:
@@ -126,8 +126,8 @@ def test_repair_fetches_unknown_youtube_extra():
         return {"type": "video", "videos": [fetched]}
 
     with (
-        patch("app.youtube.oembed_lookup", return_value=None),
-        patch("app.youtube.parse_url", fake_parse),
+        patch("app.providers.youtube.oembed_lookup", return_value=None),
+        patch("app.providers.youtube.parse_url", fake_parse),
     ):
         assert repair_store_extras(store) == 1
     extra = store["days"]["2026-07-24"]["extras"][0]
@@ -137,8 +137,8 @@ def test_repair_fetches_unknown_youtube_extra():
     assert extra["url"] == "https://www.youtube.com/watch?v=kIwUE2qmR5M"
     assert store["library"]["videos"]["kIwUE2qmR5M"]["title"] == "15 Min Standing Abs Workout"
     with (
-        patch("app.youtube.oembed_lookup", return_value=None),
-        patch("app.youtube.parse_url", fake_parse),
+        patch("app.providers.youtube.oembed_lookup", return_value=None),
+        patch("app.providers.youtube.parse_url", fake_parse),
     ):
         assert repair_store_extras(store) == 0
 
@@ -153,9 +153,9 @@ def test_repair_uses_oembed_when_ytdlp_blocked():
         raise ParseError("Sign in to confirm you’re not a bot")
 
     with (
-        patch("app.youtube.parse_url", boom),
+        patch("app.providers.youtube.parse_url", boom),
         patch(
-            "app.youtube.oembed_lookup",
+            "app.providers.youtube.oembed_lookup",
             return_value={
                 "id": "kIwUE2qmR5M",
                 "title": "20 Min NO REPEAT Full Body HYROX Workout | Dumbbells Only | PROJECT ROX",
@@ -178,9 +178,9 @@ def test_parse_or_library_falls_back_to_oembed():
         raise ParseError("Sign in to confirm you’re not a bot")
 
     with (
-        patch("app.youtube._run_yt_dlp", boom),
+        patch("app.providers.youtube._run_yt_dlp", boom),
         patch(
-            "app.youtube.oembed_lookup",
+            "app.providers.youtube.oembed_lookup",
             return_value={
                 "id": "kIwUE2qmR5M",
                 "title": "20 Min NO REPEAT Full Body HYROX Workout",
@@ -206,8 +206,8 @@ def test_repair_unknown_extra_keeps_url_if_fetch_fails():
         raise ParseError("yt-dlp failed")
 
     with (
-        patch("app.youtube.parse_url", boom),
-        patch("app.youtube.oembed_lookup", return_value=None),
+        patch("app.providers.youtube.parse_url", boom),
+        patch("app.providers.youtube.oembed_lookup", return_value=None),
     ):
         repair_store_extras(store)
     extra = store["days"]["2026-07-24"]["extras"][0]
@@ -234,8 +234,8 @@ def test_state_payload_does_not_network_repair_extras():
 
     with (
         patch("app.server.save_store"),
-        patch("app.youtube.parse_url", no_parse),
-        patch("app.youtube.oembed_lookup", no_oembed),
+        patch("app.providers.youtube.parse_url", no_parse),
+        patch("app.providers.youtube.oembed_lookup", no_oembed),
     ):
         payload = state_payload(store)
     assert net == []
@@ -260,8 +260,8 @@ def test_replace_day_extras_does_not_network_fetch():
         raise ParseError("network")
 
     with (
-        patch("app.youtube.parse_url", no_parse),
-        patch("app.youtube.oembed_lookup", no_oembed),
+        patch("app.providers.youtube.parse_url", no_parse),
+        patch("app.providers.youtube.oembed_lookup", no_oembed),
     ):
         out = replace_day_extras(store, extras)
     assert net == []
@@ -275,8 +275,8 @@ def test_add_day_extra_rejects_duplicate_video():
     store = base_store()
     store["days"]["2026-07-24"] = _day_with_extra(
         {
-            "videoId": "a1",
-            "id": "a1",
+            "videoId": "yt:a1",
+            "id": "yt:a1",
             "title": "A1",
             "url": "https://youtu.be/a1",
             "durationSec": 800,
@@ -287,8 +287,8 @@ def test_add_day_extra_rejects_duplicate_video():
             store,
             "2026-07-24",
             {
-                "videoId": "a1",
-                "id": "a1",
+                "videoId": "yt:a1",
+                "id": "yt:a1",
                 "title": "A1 again",
                 "url": "https://youtu.be/a1",
                 "durationSec": 800,
@@ -307,8 +307,8 @@ def test_add_day_extra_appends_new_video_and_fills_duration():
     store = base_store()
     store["days"]["2026-07-24"] = _day_with_extra(
         {
-            "videoId": "a1",
-            "id": "a1",
+            "videoId": "yt:a1",
+            "id": "yt:a1",
             "title": "A1",
             "url": "https://youtu.be/a1",
             "durationSec": 800,
@@ -318,8 +318,8 @@ def test_add_day_extra_appends_new_video_and_fills_duration():
         store,
         "2026-07-24",
         {
-            "videoId": "a2",
-            "id": "a2",
+            "videoId": "yt:a2",
+            "id": "yt:a2",
             "title": "A2",
             "url": "https://youtu.be/a2",
             "durationSec": 900,
@@ -340,7 +340,7 @@ def test_fetch_and_fill_uses_title_minutes_when_network_has_no_duration():
     }
     with (
         patch(
-            "app.youtube.oembed_lookup",
+            "app.providers.youtube.oembed_lookup",
             return_value={
                 "id": "unknownVid",
                 "title": "10 Min Cardio Workout",
@@ -349,7 +349,7 @@ def test_fetch_and_fill_uses_title_minutes_when_network_has_no_duration():
                 "keywords": [],
             },
         ),
-        patch("app.youtube.parse_url", side_effect=ParseError("blocked")),
+        patch("app.providers.youtube.parse_url", side_effect=ParseError("blocked")),
     ):
         filled = fetch_and_fill_extra(store, extra)
     assert filled["durationSec"] == 600

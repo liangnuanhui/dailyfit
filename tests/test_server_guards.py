@@ -26,8 +26,8 @@ def _free_port() -> int:
 
 def _seed_store(path: Path) -> None:
     store = models.empty_store()
-    store["library"]["videos"]["a1"] = {
-        "id": "a1",
+    store["library"]["videos"]["yt:a1"] = {
+        "id": "yt:a1",
         "title": "A1",
         "url": "https://youtu.be/a1",
         "durationSec": 600,
@@ -35,7 +35,7 @@ def _seed_store(path: Path) -> None:
         "dayLabel": 1,
         "sourceName": "A",
     }
-    store["tracks"]["A"]["queue"] = ["a1"]
+    store["tracks"]["A"]["queue"] = ["yt:a1"]
     models.save_store(store, path)
 
 

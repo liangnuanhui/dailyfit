@@ -5,6 +5,15 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from app.providers import (
+    ParseError,
+    looks_like_url,
+    parse_url,
+    quick_lookup,
+    video_id_from_url,
+    watch_url,
+)
+
 
 def parse_date(s: str) -> date:
     return date.fromisoformat(s)
@@ -20,8 +29,6 @@ def extra_video_id(extra: dict[str, Any] | None) -> str | None:
     vid = extra.get("videoId") or extra.get("id")
     if vid:
         return str(vid)
-    from app.youtube import video_id_from_url
-
     for key in ("url", "title"):
         val = extra.get(key)
         if isinstance(val, str) and val.strip():
@@ -32,10 +39,7 @@ def extra_video_id(extra: dict[str, Any] | None) -> str | None:
 
 
 def _looks_like_url(value: Any) -> bool:
-    if not isinstance(value, str):
-        return False
-    t = value.strip().lower()
-    return t.startswith("http://") or t.startswith("https://") or "youtube.com/" in t or "youtu.be/" in t
+    return looks_like_url(value)
 
 
 def hydrate_extra(store: dict[str, Any], extra: dict[str, Any] | None) -> dict[str, Any]:
@@ -46,8 +50,6 @@ def hydrate_extra(store: dict[str, Any], extra: dict[str, Any] | None) -> dict[s
         return extra
     extra["id"] = vid
     extra["videoId"] = vid
-    from app.youtube import watch_url
-
     extra["url"] = watch_url(vid, extra.get("url"))
     lib = (store.get("library") or {}).get("videos") or {}
     libv = lib.get(vid)
@@ -118,8 +120,6 @@ def apply_fetched_video(
         extra["keywords"] = list(video.get("keywords") or [])
     if extra.get("dayLabel") is None and video.get("dayLabel") is not None:
         extra["dayLabel"] = video.get("dayLabel")
-    from app.youtube import watch_url
-
     extra["url"] = watch_url(vid, extra.get("url") or video.get("url"))
     if vid:
         _remember_library_video(store, {**video, "id": vid, "url": watch_url(vid, extra.get("url"))})
@@ -131,14 +131,12 @@ def fetch_and_fill_extra(store: dict[str, Any], extra: dict[str, Any] | None) ->
     extra = ensure_extra_duration(hydrate_extra(store, extra))
     if not extra_needs_fetch(extra):
         return extra
-    from app.youtube import ParseError, oembed_lookup, parse_url
-
     url = extra.get("url") if _looks_like_url(extra.get("url")) else None
     if not url and extra_video_id(extra):
-        url = f"https://www.youtube.com/watch?v={extra_video_id(extra)}"
+        url = watch_url(extra_video_id(extra))
     if not url:
         return ensure_extra_duration(extra)
-    oe = oembed_lookup(url)
+    oe = quick_lookup(url)
     if oe:
         extra = apply_fetched_video(store, extra, oe)
         extra = ensure_extra_duration(extra)
@@ -190,7 +188,7 @@ def video_view(store: dict[str, Any], video_id: str | None) -> dict[str, Any] | 
         return {
             "id": video_id,
             "title": video_id,
-            "url": f"https://www.youtube.com/watch?v={video_id}",
+            "url": watch_url(video_id),
             "durationSec": None,
             "keywords": [],
             "dayLabel": None,

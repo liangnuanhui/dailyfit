@@ -33,11 +33,14 @@ from app.schedule import (
 )
 from app.sync_github import SyncError, pull_store, push_store
 from app.sync_github import status as sync_status
-from app.youtube import (
+from app.providers import (
     ParseError,
     enrich_durations,
     enrich_library_videos,
     parse_or_library,
+    playlist_url,
+    split_id,
+    watch_url,
 )
 
 HOST = os.environ.get("FORGEBOARD_HOST", "127.0.0.1")
@@ -443,7 +446,7 @@ class Handler(BaseHTTPRequestHandler):
                 "id": playlist["id"],
                 "title": playlist.get("title") or playlist["id"],
                 "url": playlist.get("url")
-                or f"https://www.youtube.com/playlist?list={playlist['id']}",
+                or playlist_url(playlist["id"]),
                 "videoIds": [v["id"] for v in videos if v.get("id")],
             }
 
@@ -454,13 +457,16 @@ class Handler(BaseHTTPRequestHandler):
                 continue
             prev = store["library"]["videos"].get(vid, {})
             # prefer new duration if present
+            provider, native = split_id(vid)
             store["library"]["videos"][vid] = {
                 **prev,
                 "id": vid,
+                "provider": provider,
+                "nativeId": native,
                 "title": v.get("title") or prev.get("title") or vid,
                 "url": v.get("url")
                 or prev.get("url")
-                or f"https://www.youtube.com/watch?v={vid}",
+                or watch_url(vid),
                 "durationSec": v.get("durationSec")
                 if v.get("durationSec") is not None
                 else prev.get("durationSec"),

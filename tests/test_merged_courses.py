@@ -198,8 +198,8 @@ def test_swapping_a_merged_day_is_refused_with_a_clear_message():
 def test_rest_and_custom_rows_carry_an_empty_or_single_mains_list():
     store = base_store()
     rest(store, "2026-07-25")
-    store["library"]["videos"]["x1"] = {
-        "id": "x1",
+    store["library"]["videos"]["yt:x1"] = {
+        "id": "yt:x1",
         "title": "X1",
         "url": "https://youtu.be/x1",
         "durationSec": 500,
@@ -212,7 +212,7 @@ def test_rest_and_custom_rows_carry_an_empty_or_single_mains_list():
         "status": "planned",
         "restReason": "",
         "shiftSchedule": True,
-        "mainOverrideVideoId": "x1",
+        "mainOverrideVideoId": "yt:x1",
         "consumeTrack": False,
         "extras": [],
         "completed": False,

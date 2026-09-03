@@ -43,14 +43,14 @@ def rest(store, date_str, *, shift=True):
 
 def test_swap_reorders_the_queue_and_pins_nothing():
     store = base_store()
-    assert (shown(store, "2026-07-24"), shown(store, "2026-07-25")) == ("b1", "a1")
+    assert (shown(store, "2026-07-24"), shown(store, "2026-07-25")) == ("yt:b1", "yt:a1")
 
     swap_days(store, "2026-07-24", "2026-07-25")
 
-    assert (shown(store, "2026-07-24"), shown(store, "2026-07-25")) == ("a1", "b1")
+    assert (shown(store, "2026-07-24"), shown(store, "2026-07-25")) == ("yt:a1", "yt:b1")
     # the swap lives in the queues, not on the dates
-    assert store["tracks"]["B"]["queue"][0] == "a1"
-    assert store["tracks"]["A"]["queue"][0] == "b1"
+    assert store["tracks"]["B"]["queue"][0] == "yt:a1"
+    assert store["tracks"]["A"]["queue"][0] == "yt:b1"
     for rec in store["days"].values():
         assert rec.get("mainOverrideVideoId") is None
 
@@ -110,8 +110,8 @@ def test_swap_is_reversible():
 
 def test_set_day_course_edits_the_queue_slot():
     store = base_store()
-    store["library"]["videos"]["x9"] = {
-        "id": "x9",
+    store["library"]["videos"]["yt:x9"] = {
+        "id": "yt:x9",
         "title": "X9",
         "url": "https://youtu.be/x9",
         "durationSec": 900,
@@ -119,12 +119,12 @@ def test_set_day_course_edits_the_queue_slot():
         "dayLabel": None,
         "sourceName": "",
     }
-    assert set_day_course(store, "2026-07-25", "x9") is True
-    assert store["tracks"]["A"]["queue"][0] == "x9"
-    assert shown(store, "2026-07-25") == "x9"
+    assert set_day_course(store, "2026-07-25", "yt:x9") is True
+    assert store["tracks"]["A"]["queue"][0] == "yt:x9"
+    assert shown(store, "2026-07-25") == "yt:x9"
 
     rest(store, "2026-07-25")
-    assert set_day_course(store, "2026-07-25", "x9") is False
+    assert set_day_course(store, "2026-07-25", "yt:x9") is False
 
 
 def test_swapped_in_course_keeps_its_own_series_on_the_label():
@@ -134,7 +134,7 @@ def test_swapped_in_course_keeps_its_own_series_on_the_label():
     # a1 belongs to series A but now sits in a B-track slot — the label follows the
     # video, not the slot it was drawn from
     assert row["trackId"] == "B"
-    assert row["main"]["id"] == "a1"
+    assert row["main"]["id"] == "yt:a1"
     assert row["displayLabel"] == "A Day1"
 
 
@@ -145,7 +145,7 @@ def pinned_store():
     """A v1 store where 7/24 and 7/25 were swapped the old way: pinned to dates."""
     store = base_store()
     store["version"] = 1
-    for date_str, vid in (("2026-07-24", "a1"), ("2026-07-25", "b1")):
+    for date_str, vid in (("2026-07-24", "yt:a1"), ("2026-07-25", "yt:b1")):
         store["days"][date_str] = {
             "date": date_str,
             "status": "planned",
@@ -191,8 +191,8 @@ def test_migration_drops_pins_and_bakes_them_into_the_queues():
     for rec in store["days"].values():
         assert rec["mainOverrideVideoId"] is None
         assert rec["consumeTrack"] is None
-    assert store["tracks"]["B"]["queue"][0] == "a1"
-    assert store["tracks"]["A"]["queue"][0] == "b1"
+    assert store["tracks"]["B"]["queue"][0] == "yt:a1"
+    assert store["tracks"]["A"]["queue"][0] == "yt:b1"
 
 
 def test_migration_makes_a_previously_pinned_day_deferrable():
@@ -220,8 +220,8 @@ def test_freestyle_days_keep_their_date_bound_video():
     """自定义主课 consumes no slot, so it genuinely belongs to the date."""
     store = base_store()
     store["version"] = 1
-    store["library"]["videos"]["x1"] = {
-        "id": "x1",
+    store["library"]["videos"]["yt:x1"] = {
+        "id": "yt:x1",
         "title": "X1",
         "url": "https://youtu.be/x1",
         "durationSec": 500,
@@ -234,7 +234,7 @@ def test_freestyle_days_keep_their_date_bound_video():
         "status": "planned",
         "restReason": "",
         "shiftSchedule": True,
-        "mainOverrideVideoId": "x1",
+        "mainOverrideVideoId": "yt:x1",
         "consumeTrack": False,
         "extras": [],
         "completed": False,
@@ -243,7 +243,7 @@ def test_freestyle_days_keep_their_date_bound_video():
     }
     run_migrations(store)
 
-    assert store["days"]["2026-07-24"]["mainOverrideVideoId"] == "x1"
+    assert store["days"]["2026-07-24"]["mainOverrideVideoId"] == "yt:x1"
     assert store["days"]["2026-07-24"]["consumeTrack"] is False
     row = find_day(build_schedule(store), "2026-07-24")
     assert row["kind"] == "custom"
