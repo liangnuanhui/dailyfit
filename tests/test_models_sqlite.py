@@ -3,7 +3,7 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
-from app import models
+from app import db, models
 from tests.test_diff_render import _store
 
 
@@ -69,3 +69,24 @@ def test_db_wins_over_stale_json():
                                      encoding="utf-8")   # 弄脏 JSON
         store = models.load_store()
         assert store["tracks"]                       # 读到的是 DB 的内容，不是脏 JSON
+
+
+def test_load_soft_merges_defaults_without_persisting_them():
+    with sandbox():
+        partial = {"version": 3, "tracks": _store()["tracks"]}   # 缺 settings/library/days
+        models.save_store(partial)
+
+        store = models.load_store()
+        assert store["settings"] == models.DEFAULT_STORE["settings"]
+        assert store["library"] == models.DEFAULT_STORE["library"]
+        assert store["days"] == models.DEFAULT_STORE["days"]
+
+        # 内存合并不能回写：DB 里仍是残缺版
+        conn = db.connect(models.DB_PATH)
+        try:
+            raw = db.load_dump(conn)
+        finally:
+            conn.close()
+        assert raw["settings"] == {}
+        assert raw["library"] == {"videos": {}, "playlists": {}}
+        assert raw["days"] == {}

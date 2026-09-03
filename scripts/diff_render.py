@@ -76,9 +76,17 @@ def main(argv: list[str] | None = None) -> int:
         print("\n".join(old_lines))
         return 0
 
-    from app import models
+    from app import db, models
 
-    new_lines = render_lines(models.load_store(Path(args.db)))
+    db_path = Path(args.db)
+    conn = db.connect(db_path)
+    dump = db.load_dump(conn)
+    conn.close()
+    if dump is None:
+        print(f"ERROR {db_path} 是空库（无数据），请先用导入脚本建库", file=sys.stderr)
+        sys.exit(1)
+
+    new_lines = render_lines(models.load_store(db_path))
     if len(old_lines) == len(new_lines) and old_lines == new_lines:
         print(f"OK 完全一致（{len(old_lines)} 行）")
         return 0

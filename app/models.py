@@ -125,6 +125,8 @@ def load_store(path: Path | None = None) -> dict[str, Any]:
             if fresh:
                 store = _initial_store()
                 db.dump_store(conn, store)
+            else:
+                store = merge_defaults(store)
             if run_migrations(store) is not None or fresh:
                 db.dump_store(conn, store)
                 _mirror_json(store)

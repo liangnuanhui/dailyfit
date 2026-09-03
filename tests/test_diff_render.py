@@ -1,6 +1,14 @@
 import copy
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
 
+from app import db as db_module
 from scripts.diff_render import render_lines
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def _store():
@@ -55,6 +63,34 @@ def test_render_sees_a_changed_title():
     a, b = _store(), _store()
     b["library"]["videos"]["yt:a1"]["title"] = "换了个标题"
     assert render_lines(a) != render_lines(b)
+
+
+def test_cli_db_mode_refuses_empty_db_and_never_touches_real_store():
+    real_store = ROOT / "data" / "store.json"
+    before = real_store.read_bytes() if real_store.exists() else None
+    before_mtime = real_store.stat().st_mtime_ns if real_store.exists() else None
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmpdir = Path(tmp)
+        store_json = tmpdir / "store.json"
+        store_json.write_text(json.dumps(_store()), encoding="utf-8")
+
+        empty_db = tmpdir / "empty.db"
+        conn = db_module.connect(empty_db)   # schema created, no rows dumped
+        conn.close()
+
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "diff_render.py"),
+             str(store_json), "--db", str(empty_db)],
+            cwd=str(ROOT), capture_output=True, text=True,
+        )
+        assert result.returncode != 0
+        assert "空库" in result.stderr or "空库" in result.stdout
+
+    after = real_store.read_bytes() if real_store.exists() else None
+    after_mtime = real_store.stat().st_mtime_ns if real_store.exists() else None
+    assert before == after
+    assert before_mtime == after_mtime
 
 
 def test_render_sees_a_rest_day_and_history():

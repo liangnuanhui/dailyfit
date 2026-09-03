@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Seed data/store.json from known playlists and current plan rules."""
+"""Seed the SQLite store (data/forgeboard.db), mirrored to data/store.json,
+from known playlists and current plan rules."""
 
 from __future__ import annotations
 
