@@ -1,13 +1,16 @@
 """哔哩哔哩 provider — talks to bilibili's own web JSON APIs, no yt-dlp.
 
-yt-dlp gets HTTP 412 from bilibili without a browser UA and is an order of
-magnitude slower than these endpoints, which hand us title + duration for a
-whole 合集 in one round trip.
+yt-dlp is an order of magnitude slower than these endpoints, which hand us
+title + duration for a whole 合集 in one round trip.
 
 Two gotchas that are load-bearing and easy to "clean up" by accident:
 
-* bilibili 412s the literal ``Python-urllib/3.x`` User-Agent (curl's UA passes,
-  so it is a UA blocklist, not a browser check). ``_HEADERS`` must stay.
+* The User-Agent must be honest and must not be ``Python-urllib/3.x``. Both a
+  urllib UA *and* a Chrome UA get 412 from our VPS; ``ForgeBoard/1.0`` gets 200
+  there and at home, 10/10 tries each. A datacenter IP claiming to be Chrome
+  with no cookies is exactly what the 风控 looks for, so pretending to be a
+  browser is worse than saying what we are. Do not "fix" this back to a
+  browser UA — it passes from a home IP and fails in production.
 * ``seasons_archives_list`` answers ``-352`` (风控) without a ``Referer``, while
   ``web-interface/view`` does not care. Send the Referer everywhere.
 
@@ -32,10 +35,7 @@ PROVIDER_NAME = "哔哩哔哩"
 
 _TIMEOUT = 15
 _HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-    ),
+    "User-Agent": "ForgeBoard/1.0 (+https://workout.251125.xyz)",
     "Referer": "https://www.bilibili.com",
 }
 

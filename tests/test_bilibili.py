@@ -384,3 +384,20 @@ def test_enrich_durations_respects_limit_and_survives_failure():
     with _router({"web-interface/view": ERR_NOT_FOUND}):
         out = b.enrich_durations(missing)
     assert [v["durationSec"] for v in out] == [None, None, None]
+
+
+def test_user_agent_is_honest_not_a_browser():
+    """
+    A Chrome UA from a datacenter IP is what bilibili's 风控 blocks.
+
+    Both ``Python-urllib/3.x`` and a Chrome UA get 412 from the VPS; an honest
+    ForgeBoard UA gets 200 there and from a home network. This test exists
+    because a browser UA *works locally*, so the regression would otherwise only
+    show up in production.
+    """
+    ua = b._HEADERS["User-Agent"]
+    assert "ForgeBoard" in ua
+    assert "urllib" not in ua.lower()
+    for token in ("Mozilla", "AppleWebKit", "Chrome", "Safari", "Gecko"):
+        assert token not in ua, f"browser UA token {token!r} is blocked from the VPS"
+    assert b._HEADERS["Referer"] == "https://www.bilibili.com"
