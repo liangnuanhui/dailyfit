@@ -1,7 +1,10 @@
-# 推送到 main → GitHub Actions 检出代码 → rsync 到 VPS → docker compose 重建
+# 推送到 main → 跑测试 → rsync 到 VPS → docker compose 重建
 #
 # VPS 不需要访问 GitHub。需要 Secrets：
 #   VPS_HOST / VPS_USER / VPS_PORT / VPS_SSH_KEY（私钥全文，含 BEGIN/END 行）
+#
+# 每一步都有超时。2026-08-26 那次 run 卡了 60 小时才被掐掉，原因是 rsync/ssh
+# 在弱网下没有任何超时，而 job 也没有上限——于是备份（挂在部署上）跟着停了 8 天。
 
 name: Deploy to VPS
 
@@ -15,8 +18,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  # 排期逻辑（交换 / 顺延 / 并课）互相牵扯，最容易改坏。红了就不部署。
+  test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run test suite
+        run: python3 -m tests.run
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -52,6 +69,7 @@ jobs:
           ssh-private-key: ${{ secrets.VPS_SSH_KEY }}
 
       - name: Trust VPS host key
+        timeout-minutes: 2
         env:
           HOST: ${{ secrets.VPS_HOST }}
           PORT: ${{ secrets.VPS_PORT }}
@@ -60,11 +78,12 @@ jobs:
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
           # 非 22 端口
-          ssh-keyscan -p "${PORT}" -H "${HOST}" >> ~/.ssh/known_hosts 2>/dev/null || true
+          ssh-keyscan -T 20 -p "${PORT}" -H "${HOST}" >> ~/.ssh/known_hosts 2>/dev/null || true
           # 若 keyscan 失败也不阻断（部分网络环境）；下面用 accept-new
           echo "known_hosts lines: $(wc -l < ~/.ssh/known_hosts)"
 
       - name: Rsync code to VPS
+        timeout-minutes: 10
         env:
           HOST: ${{ secrets.VPS_HOST }}
           USER: ${{ secrets.VPS_USER }}
@@ -77,12 +96,14 @@ jobs:
           fi
 
           # 注意：不要加 IdentitiesOnly=yes，否则会忽略 ssh-agent 里的密钥
-          RSH="ssh -p ${PORT} -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
+          # 弱网必须带超时，否则连接会一直挂着（见文件头注释）
+          RSH="ssh -p ${PORT} -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+               -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
 
           echo "Connecting to ${USER}@${HOST}:${PORT} ..."
-          $RSH "${USER}@${HOST}" "mkdir -p /opt/forgeboard/data && echo ssh_ok"
+          timeout 60 $RSH "${USER}@${HOST}" "mkdir -p /opt/forgeboard/data && echo ssh_ok"
 
-          rsync -az --delete \
+          timeout 480 rsync -az --delete --timeout=120 \
             --exclude '.git/' \
             --exclude '.github/' \
             --exclude '.env' \
@@ -99,12 +120,13 @@ jobs:
             ./ "${USER}@${HOST}:/opt/forgeboard/"
 
           # 首次：VPS 没有 store 时用仓库种子
-          $RSH "${USER}@${HOST}" "test -f /opt/forgeboard/data/store.json" \
-            || rsync -az -e "$RSH" ./data/store.json "${USER}@${HOST}:/opt/forgeboard/data/store.json"
+          timeout 60 $RSH "${USER}@${HOST}" "test -f /opt/forgeboard/data/store.json" \
+            || timeout 120 rsync -az -e "$RSH" ./data/store.json "${USER}@${HOST}:/opt/forgeboard/data/store.json"
 
           echo "Rsync done"
 
-      - name: Rebuild and restart on VPS
+      # build 和 up 分开：卡住时能一眼看出是拉镜像慢还是启动失败
+      - name: Build image on VPS
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.VPS_HOST }}
@@ -112,10 +134,10 @@ jobs:
           key: ${{ secrets.VPS_SSH_KEY }}
           port: ${{ secrets.VPS_PORT }}
           script_stop: true
+          command_timeout: 12m
           script: |
             set -e
             cd /opt/forgeboard
-
             if [ ! -f .env ]; then
               echo "ERROR: /opt/forgeboard/.env 不存在 — 请先在 VPS 设置 FORGEBOARD_PASSWORD"
               exit 1
@@ -124,14 +146,29 @@ jobs:
               echo "ERROR: data/store.json 缺失"
               exit 1
             fi
+            docker compose build
 
+      - name: Restart and verify
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT }}
+          script_stop: true
+          command_timeout: 5m
+          script: |
+            set -e
+            cd /opt/forgeboard
+
+            # 部署前快照。日常备份走 VPS 上的 cron（scripts/backup_store.sh），
+            # 不再由 CD 独占——CD 停摆时备份不能跟着停。
             mkdir -p /opt/forgeboard-backups
-            cp -a data/store.json "/opt/forgeboard-backups/store.json.$(date +%Y%m%d-%H%M%S)"
+            cp -a data/store.json "/opt/forgeboard-backups/store.json.predeploy-$(date +%Y%m%d-%H%M%S)"
 
-            docker compose up -d --build
+            docker compose up -d
             sleep 3
-            curl -sf http://127.0.0.1:8765/api/auth/status
+            curl -sf --max-time 10 http://127.0.0.1:8765/api/auth/status
             echo
-            # 确认本次静态资源已进容器挂载的目录
-            grep -q "CD test" app/static/index.html && echo "marker_present=yes" || echo "marker_present=no"
+            echo "deployed: $(python3 -c "import json;print(json.load(open('app/static/build-info.json'))['sha'])")"
             echo "Deploy OK"

@@ -116,20 +116,16 @@ cd /opt/forgeboard && docker compose up -d
 
 ## 测试
 
-`tests/` 只在仓库里跑，**CD 不会同步到 VPS**。改排期、加练、关键词后请先跑：
+`tests/` 只在仓库里跑，**CD 不会 rsync 到 VPS**（但 CD 会在部署前跑一遍，红了就不部署）。
 
 ```bash
-python3 -c "
-import importlib
-for mod in ('tests.test_schedule', 'tests.test_swap', 'tests.test_keywords', 'tests.test_extras', 'tests.test_rest_extras', 'tests.test_decoupled_days', 'tests.test_merged_courses'):
-    m = importlib.import_module(mod)
-    for name in dir(m):
-        if name.startswith('test_') and callable(getattr(m, name)):
-            getattr(m, name)()
-            print('PASS', name)
-print('OK')
-"
+python3 -m tests.run           # 全部
+python3 -m tests.run swap      # 只跑名字里带 swap 的
 ```
+
+新增文件自动被发现（`tests/test_*.py` 里所有 `test_` 开头的函数）。
+
+`tests/test_server_guards.py` 会真起一个 HTTP server，覆盖请求外壳上的三件事：路径穿越、日期参数校验、并发写不丢更新。
 
 ## 部署到 VPS（推荐 Docker）
 
@@ -148,7 +144,9 @@ docker compose up -d --build
 # 4. Caddy 反代 127.0.0.1:8765 → https://workout.251125.xyz
 ```
 
-**持续部署**：推送到 GitHub `main` 后，Actions（`.github/workflows/deploy.yml`）rsync 到 VPS 再 `docker compose up -d --build`。**VPS 不需要 git clone**。
+**持续部署**：推送到 GitHub `main` 后，Actions（`.github/workflows/deploy.yml`）先跑测试，再 rsync 到 VPS，然后 `docker compose build` + `up -d`。**VPS 不需要 git clone**。
+
+每一步都有超时（job 25 分钟、rsync 10 分钟、ssh 12/5 分钟）。2026-08-26 有一次 run 因为 rsync 在弱网下没有超时，挂了 60 小时才被掐掉——而备份当时挂在部署脚本里，跟着停了 8 天。
 
 rsync **排除**（不会被本次 push 覆盖）：
 
@@ -157,6 +155,21 @@ rsync **排除**（不会被本次 push 覆盖）：
 - `tests/`、`docs/`、`.git/`
 
 页面左下角版本徽章来自 `app/static/build-info.json`（CD 写入），形如 `main@` 加短 SHA。
+
+### 备份
+
+`scripts/backup_store.sh` 由 VPS 上的 cron 每天 4:17 跑一次，**独立于 CD**——部署链路坏掉时备份不能跟着停。
+
+```bash
+# VPS 上（已装好，重装才需要）
+crontab -e
+17 4 * * * /opt/forgeboard/scripts/backup_store.sh >> /var/log/forgeboard-backup.log 2>&1
+```
+
+- 存到 `/opt/forgeboard-backups/store.json.daily-*`，保留 30 天
+- 内容没变就不再存一份，几天没练不会堆出一串相同文件
+- JSON 解析不过就拒绝备份（不要用坏文件盖掉好备份）
+- 部署前的快照另存为 `store.json.predeploy-*`，不受 30 天保留窗口影响
 
 CD 故障复盘（私钥 / IdentitiesOnly 两连坑）：**[docs/cd-ssh-postmortem.md](docs/cd-ssh-postmortem.md)**
 
