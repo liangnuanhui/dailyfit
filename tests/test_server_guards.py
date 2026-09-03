@@ -24,7 +24,7 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-def _seed_store(path: Path) -> None:
+def _seed_store() -> None:
     store = models.empty_store()
     store["library"]["videos"]["yt:a1"] = {
         "id": "yt:a1",
@@ -36,7 +36,7 @@ def _seed_store(path: Path) -> None:
         "sourceName": "A",
     }
     store["tracks"]["A"]["queue"] = ["yt:a1"]
-    models.save_store(store, path)
+    models.save_store(store)
 
 
 class Boot:
@@ -44,13 +44,13 @@ class Boot:
 
     def __enter__(self):
         self._tmp = tempfile.TemporaryDirectory()
-        self.store_path = Path(self._tmp.name) / "store.json"
-        self.db_path = Path(self._tmp.name) / "forgeboard.db"
-        # 事实源是 DB：两个路径都得改道，否则这一整套会写进真实的 data/。
-        self._saved_path, self._saved_db = models.STORE_PATH, models.DB_PATH
-        models.STORE_PATH = self.store_path
-        models.DB_PATH = self.db_path
-        _seed_store(self.db_path)
+        tmp = Path(self._tmp.name)
+        # SQLite is the source of truth now: redirect both module-level paths
+        # into the tempdir, or this suite would write into real data/.
+        self._old_db, self._old_store = models.DB_PATH, models.STORE_PATH
+        models.DB_PATH = tmp / "forgeboard.db"
+        models.STORE_PATH = tmp / "store.json"   # mirror also into the tempdir
+        _seed_store()
         self.port = _free_port()
         self.httpd = ThreadingHTTPServer(("127.0.0.1", self.port), server.Handler)
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
@@ -61,7 +61,7 @@ class Boot:
         self.httpd.shutdown()
         self.httpd.server_close()
         self.thread.join(timeout=5)
-        models.STORE_PATH, models.DB_PATH = self._saved_path, self._saved_db
+        models.DB_PATH, models.STORE_PATH = self._old_db, self._old_store
         self._tmp.cleanup()
         return False
 
@@ -77,7 +77,7 @@ class Boot:
         return resp.status, payload
 
     def store(self) -> dict:
-        return json.loads(self.store_path.read_text(encoding="utf-8"))
+        return models.load_store()
 
 
 def test_traversal_cannot_escape_static_dir():
