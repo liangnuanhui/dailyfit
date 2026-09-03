@@ -128,7 +128,14 @@ python3 -m tests.run swap      # 只跑名字里带 swap 的
 
 新增文件自动被发现（`tests/test_*.py` 里所有 `test_` 开头的函数）。
 
-`tests/test_server_guards.py` 会真起一个 HTTP server，覆盖请求外壳上的三件事：路径穿越、日期参数校验、并发写不丢更新。
+两个测试文件会真起一个 HTTP server：`tests/test_server_guards.py` 覆盖请求外壳上的三件事
+（路径穿越、日期参数校验、并发写不丢更新），`tests/test_import_flow.py` 走完整的
+`/api/library/import`，验证两种来源能混排进同一条队列。
+
+**全套测试离线可跑，不打网络。** `tests/test_bilibili.py` 用录好的接口响应替换
+`bilibili._api_get`。有一条例外性质的断言：`test_user_agent_is_honest_not_a_browser`
+守着 B 站的 User-Agent 不许含浏览器 token——那个问题只在 VPS 上复现，在家改回浏览器 UA
+本地照样全绿，所以必须靠断言拦住。
 
 ## 部署到 VPS（推荐 Docker）
 
@@ -178,11 +185,12 @@ CD 故障复盘（私钥 / IdentitiesOnly 两连坑）：**[docs/cd-ssh-postmort
 
 ## 文档
 
+- **接手先读这份**：`docs/plans/2026-09-03-handoff.md`（当前状态、不变量、P2→P5 计划）
 - **VPS 部署（Docker 傻瓜版）**：`docs/deploy-docker-beginner.md`
 - 部署方案讨论：`docs/deployment-options.md`
-- 实现计划：`docs/plans/2026-07-24-forgeboard-p1.md`
+- 实现计划（P1，历史存档）：`docs/plans/2026-07-24-forgeboard-p1.md`
 - UI 原型（静态）：`mockup/dashboard.html`
-- **后续**：产品化时迁 **FastAPI + Uvicorn**（暂不实施）→ `docs/future-fastapi-uvicorn.md`
+- **下一步**：SQLite + **FastAPI + Uvicorn** → `docs/future-fastapi-uvicorn.md`
 
 ## 数据
 

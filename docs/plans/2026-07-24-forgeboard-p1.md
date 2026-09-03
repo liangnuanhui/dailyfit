@@ -1,6 +1,10 @@
 # ForgeBoard P1 Implementation Plan
 
-> **For Claude:** Implement this plan task-by-task. Prefer small commits when the user asks to commit.
+> **历史存档（2026-07-24）。已全部实现，请勿照此施工。**
+> 下面的数据模型是 **store v1**：`version: 1`，视频 id 是裸的（`EfYbelxNKfQ`）。
+> 当前是 **v3**——id 带来源前缀（`yt:` / `bili:`），课程不再钉在日期上。
+> 当前状态与后续计划见 **`docs/plans/2026-09-03-handoff.md`**。
+> 保留这份是为了看懂两次迁移各自在拆什么。
 
 **Goal:** Ship a local interactive training board (记录 + 计划 + 回顾) that supports rest / change-video / extra workouts, YouTube parse, dual-metric weekly review (count + duration), and Markdown export—replacing ad-hoc `workout.md` rewrites as the editing UI.
 
