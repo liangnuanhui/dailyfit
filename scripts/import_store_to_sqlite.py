@@ -7,13 +7,16 @@
 
     python3 scripts/import_store_to_sqlite.py store.json [--db data/forgeboard.db] [--force]
 
-目标 DB 非空且未给 ``--force`` 时拒绝执行，防止手滑覆盖既有数据。
+目标 DB 非空且未给 ``--force`` 时拒绝执行，防止手滑覆盖既有数据。导入成功后
+会把 store 镜像写到 DB 同目录的 ``store.json``，免得恢复完镜像还停在恢复前。
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -23,12 +26,40 @@ from app.migrations import run_migrations
 from app.models import merge_defaults, DB_PATH
 
 
+def _mirror_json(store: dict, path: Path) -> None:
+    """把 store 原子地写到 ``path``（写临时文件再 os.replace，绝不留半个文件）。
+
+    和 ``models._mirror_json`` 是同一套写法，但目标路径由调用方给：那个函数绑死
+    了 ``models.STORE_PATH`` 全局，导到 scratch 库时会去改真实 ``data/``。
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    raw = json.dumps(store, ensure_ascii=False, indent=2)
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(raw)
+            f.write("\n")
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
 def import_json(json_path: Path, db_path: Path, force: bool = False) -> dict:
     """导入 ``json_path`` 到 ``db_path``，返回各表计数与最终版本号。
 
     管道与 ``models.load_store`` 一致：读 JSON → ``merge_defaults`` →
     ``run_migrations`` → 落库。目标库非空且未给 ``force`` 时抛 ``SystemExit``。
+
+    落库成功后还会把 store 刷到 ``db_path`` 同目录的 ``store.json``：镜像永远
+    躺在 DB 旁边。少了这一步，``--force`` 恢复完真实库之后 ``data/store.json``
+    还留着恢复前的内容，而 ``load_store`` 不会刷它（镜像只在迁移或空库时重写），
+    ``backup_store.sh`` 又按内容去重，于是陈旧镜像会被当成「没变化」静默备份。
     """
+    db_path = Path(db_path)
     with Path(json_path).open("r", encoding="utf-8") as f:
         raw = json.load(f)
     store = merge_defaults(raw)
@@ -44,6 +75,8 @@ def import_json(json_path: Path, db_path: Path, force: bool = False) -> dict:
             db.dump_store(conn, store)
     finally:
         conn.close()
+
+    _mirror_json(store, db_path.parent / "store.json")
 
     return {
         "videos": len(store["library"]["videos"]),

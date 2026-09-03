@@ -8,7 +8,8 @@ day 的每个字段。所以是「实体一行 + JSON payload」而不是把 ext
 `/api/store/export` 的 diff 都依赖它。
 
 `dump_store` 不管理自己的事务——调用方负责用 `with conn:` 包起来（这样上层
-才能把多个写操作合并成一个原子提交）。
+才能把多个写操作合并成一个原子提交）；`load_dump` 反过来自己开只读事务，因为
+它的六个 SELECT 必须来自同一个快照，谁也不能替它保证这一点。
 """
 from __future__ import annotations
 
@@ -60,21 +61,37 @@ def dump_store(conn: sqlite3.Connection, store: dict) -> None:
 
 
 def load_dump(conn: sqlite3.Connection) -> dict | None:
-    """把六张表拼回 store dict；空库（无 meta.version）返回 None。"""
-    row = conn.execute("SELECT value FROM meta WHERE key='version'").fetchone()
-    if row is None:
-        return None
+    """把六张表拼回 store dict；空库（无 meta.version）返回 None。
 
-    def table(name, key_col):
-        return {k: json.loads(payload) for k, payload in conn.execute(
-            f"SELECT {key_col}, payload FROM {name} ORDER BY pos")}
+    六个 SELECT 必须落在同一个快照上，所以这里自己开一个只读事务：传统隔离
+    模式下 SELECT 走 autocommit（不触发隐式 BEGIN），写者只要在两个 SELECT
+    之间提交，拼出来的就是 settings 来自旧快照、days 来自新快照的撕裂 store。
+    调用方已经在事务里时（比如把读包进自己的写事务）不重复开、也不替它收尾。
+    只读事务 COMMIT 即释放快照，与 ROLLBACK 等价。
+    """
+    own_tx = not conn.in_transaction
+    if own_tx:
+        conn.execute("BEGIN")
+    try:
+        row = conn.execute("SELECT value FROM meta WHERE key='version'").fetchone()
+        if row is None:
+            return None
 
-    return {
-        "version": int(row[0]),
-        "settings": {k: json.loads(v) for k, v in conn.execute(
-            "SELECT key, value FROM settings ORDER BY pos")},
-        "library": {"videos": table("videos", "id"),
-                    "playlists": table("playlists", "id")},
-        "tracks": table("tracks", "id"),
-        "days": table("days", "date"),
-    }
+        def table(name, key_col):
+            return {k: json.loads(payload) for k, payload in conn.execute(
+                f"SELECT {key_col}, payload FROM {name} ORDER BY pos")}
+
+        return {
+            "version": int(row[0]),
+            "settings": {k: json.loads(v) for k, v in conn.execute(
+                "SELECT key, value FROM settings ORDER BY pos")},
+            "library": {"videos": table("videos", "id"),
+                        "playlists": table("playlists", "id")},
+            "tracks": table("tracks", "id"),
+            "days": table("days", "date"),
+        }
+    finally:
+        # in_transaction 复查：SQLite 遇到 FULL/IOERR 一类错误会自动回滚，
+        # 那时再 COMMIT 会抛异常盖掉真正的报错。
+        if own_tx and conn.in_transaction:
+            conn.execute("COMMIT")
