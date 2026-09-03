@@ -1,4 +1,8 @@
-"""JSON store load/save for ForgeBoard."""
+"""Store load/save for ForgeBoard —— SQLite 是事实源，JSON 是镜像。
+
+``data/forgeboard.db`` 保存全部状态；``data/store.json`` 每次写后同步刷新，
+只作为回滚保险与备份格式（首次启动时它还是种子：空库会把它导入进来）。
+"""
 
 from __future__ import annotations
 
@@ -10,14 +14,16 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
+from app import db
 from app.migrations import STORE_VERSION, run_migrations
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
-STORE_PATH = DATA_DIR / "store.json"
+STORE_PATH = DATA_DIR / "store.json"   # 遗留 JSON：首启种子 + 每次写后的镜像
+DB_PATH = DATA_DIR / "forgeboard.db"   # 事实源
 
-# Every write is a read-modify-write over one JSON file, and the server is
-# threaded. save_store itself is atomic, so the file never tears — but two
+# Every write is a read-modify-write over the whole store, and the server is
+# threaded. save_store itself is atomic (one SQLite transaction), but two
 # requests that load the same store and save it back would silently drop the
 # first one's edit. Handlers that touch the store hold this for the whole cycle.
 _STORE_LOCK = threading.RLock()
@@ -47,15 +53,13 @@ def empty_store() -> dict[str, Any]:
     return deepcopy(DEFAULT_STORE)
 
 
-def load_store(path: Path | None = None) -> dict[str, Any]:
-    p = path or STORE_PATH
-    if not p.exists():
-        store = empty_store()
-        save_store(store, p)
-        return store
-    with p.open("r", encoding="utf-8") as f:
-        data = json.load(f)
-    # soft-merge defaults
+def merge_defaults(data: dict[str, Any]) -> dict[str, Any]:
+    """Soft-merge a raw store dict over the defaults.
+
+    Lifted verbatim out of the old JSON ``load_store``: a hand-edited or
+    partial store must not lose the keys it never mentioned, and an absent
+    ``version`` means «v1, before versions existed» — not «current».
+    """
     base = empty_store()
     base.update({k: data.get(k, base[k]) for k in base})
     if "settings" in data:
@@ -70,14 +74,26 @@ def load_store(path: Path | None = None) -> dict[str, Any]:
     if "days" in data:
         base["days"] = data["days"]
     base["version"] = data.get("version", 1)
-
-    if run_migrations(base) is not None:
-        save_store(base, p)
     return base
 
 
-def save_store(store: dict[str, Any], path: Path | None = None) -> None:
-    p = path or STORE_PATH
+def _initial_store() -> dict[str, Any]:
+    """种子：有遗留 JSON 就导入它，否则一个空 store。只在空库时调用。"""
+    p = STORE_PATH
+    if p.exists():
+        with p.open("r", encoding="utf-8") as f:
+            return merge_defaults(json.load(f))
+    return empty_store()
+
+
+def _mirror_json(store: dict[str, Any]) -> None:
+    """把 store 原子地写到 STORE_PATH —— 回滚保险，不是事实源。
+
+    DB 才是唯一事实源，但每次写库后镜像都跟着刷新，所以这份 JSON 永远是新鲜
+    的：真出事了，把代码回滚到 JSON 版本就能直接接管；备份 cron
+    （scripts/backup_store.sh）和 CD 的 predeploy 快照也因此一行都不用改。
+    """
+    p = STORE_PATH
     p.parent.mkdir(parents=True, exist_ok=True)
     raw = json.dumps(store, ensure_ascii=False, indent=2)
     fd, tmp_name = tempfile.mkstemp(dir=str(p.parent), suffix=".tmp")
@@ -92,6 +108,41 @@ def save_store(store: dict[str, Any], path: Path | None = None) -> None:
         except OSError:
             pass
         raise
+
+
+def load_store(path: Path | None = None) -> dict[str, Any]:
+    """从 SQLite 读出 store（``path`` 现在是 **DB 路径**）。
+
+    空库 = 第一次跑：导入遗留 JSON（没有就用空 store）并落库。迁移在
+    load_dump 之后跑；跑过了（或刚导入）就重新落库并刷新 JSON 镜像。
+    """
+    p = Path(path or DB_PATH)
+    conn = db.connect(p)
+    try:
+        with conn:
+            store = db.load_dump(conn)
+            fresh = store is None
+            if fresh:
+                store = _initial_store()
+                db.dump_store(conn, store)
+            if run_migrations(store) is not None or fresh:
+                db.dump_store(conn, store)
+                _mirror_json(store)
+        return store
+    finally:
+        conn.close()
+
+
+def save_store(store: dict[str, Any], path: Path | None = None) -> None:
+    """整体写回 SQLite（``path`` 是 DB 路径），然后刷新 JSON 镜像。"""
+    p = Path(path or DB_PATH)
+    conn = db.connect(p)
+    try:
+        with conn:
+            db.dump_store(conn, store)
+    finally:
+        conn.close()
+    _mirror_json(store)
 
 
 def ensure_day(store: dict[str, Any], date_str: str) -> dict[str, Any]:

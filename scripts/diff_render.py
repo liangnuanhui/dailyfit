@@ -75,7 +75,19 @@ def main(argv: list[str] | None = None) -> int:
     if not args.db:
         print("\n".join(old_lines))
         return 0
-    raise NotImplementedError("--db 对比在 SQLite 数据层落地后接上（见计划 Task 4）")
+
+    from app import models
+
+    new_lines = render_lines(models.load_store(Path(args.db)))
+    if len(old_lines) == len(new_lines) and old_lines == new_lines:
+        print(f"OK 完全一致（{len(old_lines)} 行）")
+        return 0
+    for i, (old, new) in enumerate(zip(old_lines, new_lines), start=1):
+        if old != new:
+            print(f"DIFF 第 {i} 行不一致：\n  JSON:   {old}\n  SQLite: {new}")
+            return 1
+    print(f"DIFF 行数不一致：JSON {len(old_lines)} 行，SQLite {len(new_lines)} 行")
+    return 1
 
 
 if __name__ == "__main__":

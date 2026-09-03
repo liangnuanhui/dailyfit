@@ -45,9 +45,12 @@ class Boot:
     def __enter__(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.store_path = Path(self._tmp.name) / "store.json"
-        _seed_store(self.store_path)
-        self._saved_path = models.STORE_PATH
+        self.db_path = Path(self._tmp.name) / "forgeboard.db"
+        # 事实源是 DB：两个路径都得改道，否则这一整套会写进真实的 data/。
+        self._saved_path, self._saved_db = models.STORE_PATH, models.DB_PATH
         models.STORE_PATH = self.store_path
+        models.DB_PATH = self.db_path
+        _seed_store(self.db_path)
         self.port = _free_port()
         self.httpd = ThreadingHTTPServer(("127.0.0.1", self.port), server.Handler)
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
@@ -58,7 +61,7 @@ class Boot:
         self.httpd.shutdown()
         self.httpd.server_close()
         self.thread.join(timeout=5)
-        models.STORE_PATH = self._saved_path
+        models.STORE_PATH, models.DB_PATH = self._saved_path, self._saved_db
         self._tmp.cleanup()
         return False
 
