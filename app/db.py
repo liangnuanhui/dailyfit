@@ -42,7 +42,11 @@ def connect(path: Path) -> sqlite3.Connection:
 
 
 def dump_store(conn: sqlite3.Connection, store: dict) -> None:
-    """把 store dict 整体写入六张表：先清空再插入。调用方负责事务。"""
+    """把 store dict 整体写入六张表：先清空再插入。调用方负责事务。
+
+    注意 meta 也在清空之列：``mirror_sha`` 这类附加行要在本函数**之后**补写
+    （见 ``write_mirror_sha``）。
+    """
     for table in ("meta", "settings", "videos", "playlists", "tracks", "days"):
         conn.execute(f"DELETE FROM {table}")
     conn.execute("INSERT INTO meta(key, value) VALUES('version', ?)",
@@ -60,6 +64,36 @@ def dump_store(conn: sqlite3.Connection, store: dict) -> None:
     for pos, (day, v) in enumerate((store.get("days") or {}).items()):
         conn.execute("INSERT INTO days(date, pos, payload) VALUES(?,?,?)",
                      (day, pos, json.dumps(v, ensure_ascii=False)))
+
+
+def read_mirror_sha(conn: sqlite3.Connection) -> tuple[str | None, str | None]:
+    """返回 (mirror_sha, mirror_sha_prev)，没有记录的返回 (None, None)。
+
+    这两行记的是「本进程最后写出的那份 store.json 长什么样」。旧代码只认 JSON、
+    碰不到数据库，所以它改了镜像也没法更新这里——磁盘上的镜像对不上库里的指纹，
+    就说明有人绕过新代码写过它（见 ``models.check_mirror_freshness``）。
+
+    **必须在 ``dump_store`` 之前调用**：``dump_store`` 第一件事就是清空 meta。
+    """
+    rows = dict(conn.execute(
+        "SELECT key, value FROM meta WHERE key IN ('mirror_sha', 'mirror_sha_prev')"))
+    return rows.get("mirror_sha"), rows.get("mirror_sha_prev")
+
+
+def write_mirror_sha(conn: sqlite3.Connection, sha: str, prev: str | None) -> None:
+    """把这两个指纹写进 meta 表。调用方负责事务。
+
+    **必须在 ``dump_store`` 之后调用**，否则刚写的立刻被 DELETE 掉；而且三步
+    （read → dump → write）必须在同一个事务里，中途崩溃不能留下半套指纹。
+    """
+    conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('mirror_sha', ?)",
+                 (sha,))
+    if prev is None:
+        conn.execute("DELETE FROM meta WHERE key='mirror_sha_prev'")
+    else:
+        conn.execute(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES('mirror_sha_prev', ?)",
+            (prev,))
 
 
 def load_dump(conn: sqlite3.Connection) -> dict | None:
