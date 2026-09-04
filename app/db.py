@@ -35,7 +35,9 @@ def connect(path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.executescript(_SCHEMA)
-    conn.execute("PRAGMA user_version=1")
+    (version,) = conn.execute("PRAGMA user_version").fetchone()
+    if version == 0:
+        conn.execute("PRAGMA user_version=1")
     return conn
 
 

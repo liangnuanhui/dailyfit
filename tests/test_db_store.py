@@ -97,3 +97,26 @@ from scripts.diff_render import render_lines
 def test_roundtrip_renders_identically():
     store = _store()
     assert render_lines(_roundtrip(store)) == render_lines(store)
+
+
+def test_connect_sets_user_version_on_fresh_db():
+    with tempfile.TemporaryDirectory() as tmp:
+        conn = db.connect(Path(tmp) / "fb.db")
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        finally:
+            conn.close()
+
+
+def test_connect_does_not_reset_existing_user_version():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "fb.db"
+        conn = db.connect(path)
+        conn.execute("PRAGMA user_version=7")
+        conn.close()
+
+        conn2 = db.connect(path)
+        try:
+            assert conn2.execute("PRAGMA user_version").fetchone()[0] == 7
+        finally:
+            conn2.close()
