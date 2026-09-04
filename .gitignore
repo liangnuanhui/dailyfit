@@ -39,3 +39,6 @@ htmlcov/
 
 # Local-only override if you generate a personal build-info; repo keeps a default
 # app/static/build-info.json is committed as local@dev fallback for offline/dev
+
+# 本地 SQLite 事实源（含 WAL/SHM 副产品）；data/store.json 作为镜像仍然入库
+data/forgeboard.db*

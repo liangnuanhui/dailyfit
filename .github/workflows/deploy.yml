@@ -95,6 +95,9 @@ jobs:
             exit 1
           fi
 
+          # data/ 里的两个排除都是数据安全线：store.json 是镜像，
+          # forgeboard.db* 是事实源（含 -wal/-shm）。少了任一条，--delete
+          # 会在下一次部署时把线上数据删掉。
           # 注意：不要加 IdentitiesOnly=yes，否则会忽略 ssh-agent 里的密钥
           # 弱网必须带超时，否则连接会一直挂着（见文件头注释）
           RSH="ssh -p ${PORT} -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
@@ -109,6 +112,7 @@ jobs:
             --exclude '.env' \
             --exclude '.env.*' \
             --exclude 'data/store.json' \
+            --exclude 'data/forgeboard.db*' \
             --exclude 'data/*.bak*' \
             --exclude '__pycache__/' \
             --exclude '*.pyc' \
@@ -165,6 +169,8 @@ jobs:
             # 不再由 CD 独占——CD 停摆时备份不能跟着停。
             mkdir -p /opt/forgeboard-backups
             cp -a data/store.json "/opt/forgeboard-backups/store.json.predeploy-$(date +%Y%m%d-%H%M%S)"
+            # 事实源也照一张：JSON 只是上一次写入后的镜像。
+            [ -f data/forgeboard.db ] && cp -a data/forgeboard.db "/opt/forgeboard-backups/forgeboard.db.predeploy-$(date +%Y%m%d-%H%M%S)" || true
 
             docker compose up -d
             sleep 3
