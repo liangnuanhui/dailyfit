@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import os
+import sqlite3
 import sys
 import traceback
 from contextlib import nullcontext
@@ -23,12 +24,15 @@ from app.days_ops import (
     swap_days,
 )
 from app.export_md import export_markdown
+from app import models  # 路径全局要在调用时取，测试会 monkeypatch 它们
 from app.models import (
     ROOT,
     StaleDatabaseError,
+    adopt_mirror_fingerprint,
     check_mirror_freshness,
     ensure_day,
     load_store,
+    mirror_guard_unarmed,
     save_store,
     store_lock,
 )
@@ -560,12 +564,42 @@ def guard_store_freshness() -> None:
     检查**每个进程一次**，不是每个请求；而且必须在 ``load_store()`` 与绑定端口
     之前——一旦 ``load_store`` 跑起来，陈旧的库就会把镜像刷掉，那 N 天记录就真
     没了。打到 stderr + ``sys.exit(1)``：这是给人看的运维信息，不是崩溃，所以
-    不留 traceback。
+    不留 traceback。库损坏（截断、不是个数据库）走同一条路：``db.connect`` 抛
+    的 ``sqlite3.DatabaseError`` 也在这里接住，否则运维拿到的正是我们想避免的
+    那坨 traceback。
+
+    检查通过之后顺手认领指纹：现役库是 P2a 建的、还没有指纹，不认领的话防呆对
+    它永远不会响。
     """
     try:
         check_mirror_freshness()
+        if adopt_mirror_fingerprint():
+            print("[guard] 已认领当前 store.json 的指纹，陈旧数据库防呆开始生效")
+        elif mirror_guard_unarmed():
+            print("[guard] 库里还没有镜像指纹，且磁盘镜像与库内容不是逐字节相等，"
+                  "陈旧数据库防呆暂未武装；下一次保存会补上指纹")
     except StaleDatabaseError as e:
         print(f"\nForgeBoard 拒绝启动\n\n{e}", file=sys.stderr)
+        sys.exit(1)
+    except sqlite3.DatabaseError as e:
+        print(
+            f"\nForgeBoard 拒绝启动\n\n"
+            f"数据库打不开：{models.DB_PATH}\n"
+            f"  {type(e).__name__}: {e}\n\n"
+            f"库文件多半损坏或被截断（磁盘满、拷了一半、写坏了）。两条路，选一条再重启：\n\n"
+            f"A. 用 JSON 镜像重新种子化——把库连同 -wal / -shm 改名，程序会拿\n"
+            f"   {models.STORE_PATH} 重建一个新库：\n"
+            f"     mv {models.DB_PATH} {models.DB_PATH}.stale\n"
+            f"     mv {models.DB_PATH}-wal {models.DB_PATH}-wal.stale   # 文件不存在就跳过\n"
+            f"     mv {models.DB_PATH}-shm {models.DB_PATH}-shm.stale   # 文件不存在就跳过\n\n"
+            f"B. 从快照恢复——VPS 上 /opt/forgeboard-backups/ 里有部署前的\n"
+            f"   forgeboard.db.predeploy-* 与每日的 store.json.daily-*：\n"
+            f"     cp /opt/forgeboard-backups/forgeboard.db.predeploy-<时间戳> {models.DB_PATH}\n"
+            f"   或者从 JSON 备份重建：\n"
+            f"     python3 scripts/import_store_to_sqlite.py <备份.json> --db {models.DB_PATH} --force\n\n"
+            f"改名不是删除：坏库先留着，实在不行还能拿去做取证。\n",
+            file=sys.stderr,
+        )
         sys.exit(1)
 
 
