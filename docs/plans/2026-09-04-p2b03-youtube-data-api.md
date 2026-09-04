@@ -79,7 +79,7 @@ Chrome UA 比 `ForgeBoard/1.0` 更容易被拦；现在是整个 IP 段被拦，
 | # | 决策 | 理由 |
 | --- | --- | --- |
 | D1 | key 叫 `YOUTUBE_API_KEY`，放 VPS 的 `.env`（chmod 600、在 rsync exclude 里、永不进 git），服务端读，**永不下发给浏览器** | 与 `MODELSCOPE_TOKEN` / `FORGEBOARD_PASSWORD` 同一套做法；key 不公开就没有配额被外人刷的问题 |
-| D2 | **有 key 走 Data API，没 key 走 yt-dlp**。但 **API 报错时不自动回退 yt-dlp** | 本机没配 key 也能开发；线上 yt-dlp 本来就不通，回退只会白烧 200 秒 |
+| D2 | **有 key 走 Data API，没 key 走 yt-dlp**。但 **API 报错时不自动回退 yt-dlp**（可以回退 oEmbed，见 §12） | 本机没配 key 也能开发；线上 yt-dlp 本来就不通，回退只会白烧 200 秒 |
 | D3 | 端点与配额见 §5 | —— |
 | D4 | 新增纯函数把 ISO 8601 duration 转秒 | 见 §6.3 |
 | D5 | 错误映射成中文 `ParseError`，见 §8 | 沿用现有 `ParseError` 通道，不新增异常类型 |
@@ -167,7 +167,7 @@ PROVIDER_ID · PROVIDER_NAME · matches · native_id_from_url · watch_url · pa
 | `parse_playlist` | `playlistItems.list` 拿全部 id → `_videos_details` 一次补 50 条标题+时长 | 现有 `--flat-playlist --dump-single-json` |
 | `parse_video` | `videos.list` 单 id | 现有 `--dump-single-json --no-playlist` |
 | `enrich_durations` | `_videos_details`，50 一组，**没有单条重试**（见下） | 现有 yt-dlp 批处理 + 单条重试，原样保留 |
-| `oembed_lookup` / `quick_lookup` | **本次不动**，见 §12 待确认 | 不动 |
+| `oembed_lookup` / `quick_lookup` | 函数本身不动；但 `parse_or_library` 的兜底顺序变成「先 `videos.list`，失败再 oEmbed」，见 §12 | 不动（oEmbed 仍是唯一的轻量兜底） |
 
 **API 路径下不要抄那段单条重试。** 它存在的理由是「yt-dlp 一个坏 URL 会毁掉整批」，
 而 `videos.list` 只是**不返回**查不到的 id，剩下的照常回来——重试没有意义，
@@ -198,9 +198,15 @@ API 报错就直接抛（D2：**不回退 yt-dlp**）。
 **按实际响应判断，不加配置开关。** 本机不会 412，所以本机行为一个字都不变；
 线上第一次请求就 412，用户 1 秒内看到这句话，而不是等一个超时。
 
-**不映射 `-352`。** `-352` 是 bilibili 在 JSON 里自报的风控码，
-但文件头注释记着它也会因为**缺 `Referer`** 出现——那是我们自己的 bug，
-把它也说成「部署环境不可用」会把一个可修的问题藏起来。
+**不映射 `-352`。** `-352` 是 bilibili 在 JSON 里自报的风控码，含义有歧义：
+文件头注释（`bilibili.py:14-15`）记着 `seasons_archives_list` 在**缺 `Referer`** 时也会答 `-352`。
+那个 bug 已经修好了——`_HEADERS`（`:39`）带着 `Referer`，而 `_api_get`（`:63`）对所有请求都用它，
+所以今天不存在漏发 Referer 的路径。
+
+**正因为它修好了，`-352` 才更不能映射。** 现在再冒出一个 `-352`，
+意味着出现了一条新的、我们还不知道的失败原因；把它归进「部署环境不可用」
+就是把一个新 bug 伪装成一条已知限制，从此没人会再去看它。
+本次只映射**实测确认过的 IP 级拦截形态**——HTTP 412 和风控 HTML 响应。
 `-352` 继续走 `_api_data` 的现有通道，原样透出 bilibili 自己的中文 message。
 
 ### 7.2 记为已知限制
@@ -328,13 +334,38 @@ HTTP 用 stdlib `urllib`，测试仍是 `tests/run.py` 里的朴素 `assert` 函
   **1 秒内返回、时长零缺失、导入期间页面不卡**。
 - 贴一个 B 站链接，确认看到的是 §7 那句中文提示，而不是超时或英文报错。
 
-## 12. 待确认
+## 12. oEmbed 的去留（已实测，已定）
 
-- **`oembed_lookup` / `quick_lookup` 本次不动。** 它们打的是 `youtube.com/oembed`，
-  也就是被 bot 检测罩着的那个域，**在 VPS 上通不通没有实测**。
-  影响面：`providers/__init__.py:146` 的 `parse_or_library` 在 `parse_url` 抛错后会拿它兜底，
-  所以线上 API 报错时可能拿到「有标题、没时长」的降级结果。
-  要不要把它们也换成 `videos.list`（1 unit），等实测 oEmbed 在 VPS 的表现之后再定。
+写这份 spec 时缺一份数据：`youtube.com/oembed` 在 VPS 上通不通。**补测了，通。**
+
+```
+VPS → https://www.youtube.com/oembed?url=…&format=json
+      带 ForgeBoard 自己的 UA
+HTTP 200，正常返回 title / author_name / thumbnail_url
+```
+
+所以 **`youtube.com` 的 bot 检测只罩着观看页那条路（yt-dlp 要抓页面 + 跑播放器 JS），
+不罩 oEmbed**。oEmbed 是个轻量接口，不需要播放器，机房 IP 照样能用。
+
+由此定下 `oembed_lookup` / `quick_lookup` 的去留：
+
+| 情况 | 走哪条 | 拿到什么 |
+| --- | --- | --- |
+| 配了 key | `videos.list`（1 unit） | 标题 **+ 时长** |
+| 没配 key，或 API 报错/配额用尽 | oEmbed（保留现状） | 只有标题，时长为 `None` |
+
+理由：`videos.list` 一次调用同时给标题和时长，严格优于只给标题的 oEmbed，配了 key 就没理由不用；
+但 oEmbed 不需要 key、在哪都通、一次 HTTP 调用 12s 超时、没有重试放大，
+是一条便宜且真实可用的降级路径，删掉它等于让「没配 key」和「配额烧完」两种情况从降级变成硬失败。
+
+**这里要对 §4 的 D2 作一处收紧，别混淆：**
+
+> **API 报错时可以回退 oEmbed，不可以回退 yt-dlp。**
+
+两者的代价差着两个数量级——oEmbed 是一次 12 秒封顶的 HTTP 调用；
+yt-dlp 是 §2② 那个「整批失败再逐条重试」的结构，50 个视频 200 秒，还全程握着全局锁。
+D2 当初禁的是后者，不是前者。实现时 §10 那条「API 抛错后 `_run_yt_dlp` 一次都没被调用」的
+断言照旧成立，oEmbed 不受它约束。
 
 ## 13. 风险
 
