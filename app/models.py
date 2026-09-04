@@ -119,6 +119,7 @@ def load_store(path: Path | None = None) -> dict[str, Any]:
     p = Path(path or DB_PATH)
     conn = db.connect(p)
     try:
+        need_mirror = False
         with conn:
             store = db.load_dump(conn)
             fresh = store is None
@@ -129,10 +130,12 @@ def load_store(path: Path | None = None) -> dict[str, Any]:
                 store = merge_defaults(store)
             if run_migrations(store) is not None or fresh:
                 db.dump_store(conn, store)
-                _mirror_json(store)
-        return store
+                need_mirror = True
     finally:
         conn.close()
+    if need_mirror:
+        _mirror_json(store)
+    return store
 
 
 def save_store(store: dict[str, Any], path: Path | None = None) -> None:
