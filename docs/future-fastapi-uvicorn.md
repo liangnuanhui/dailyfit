@@ -1,6 +1,8 @@
 # 后续：迁移到 FastAPI + Uvicorn
 
-> 状态：**下一步就是它（P2b-1）**，仍未开工。存储那半边（P2a）与数据层加固（P2b-0）已经落地  
+> 状态：**未开工**。存储那半边（P2a）与数据层加固（P2b-0）已经落地；
+> 排在它前面的还有 **P2b-0.3**（视频解析换 YouTube Data API，修线上故障）
+> 与 **P2b-0.5**（慢调用移出全局锁）——见下面「P2b 拆成了四段」  
 > 记录日期：2026-07-24 · 更新：2026-09-04  
 > 触发：测试阶段讨论热更新 / 产品化与多人协作时的架构选择  
 > 上下文与验收标准见 `docs/plans/2026-09-03-handoff.md` §6 P2b（P2a 的记录在 §5）
@@ -49,17 +51,41 @@ v2 和 v3 两次迁移都是这么验的（v3 是 88 行全等）。**先写好�
   详见 `docs/plans/2026-09-03-p2a-sqlite.md` 与交接文档 §5。
 - **P2b ⬜ `http.server` → FastAPI + Uvicorn。** 就是这份文档剩下的内容。
 
-### 2026-09-04 再更新：P2b 又拆成了三段，P2b-0 已完成
+### 2026-09-04 再更新：P2b 拆成了四段，P2b-0 已完成
 
 - **P2b-0 ✅ 数据层加固。** 迁 HTTP 层之前先补掉 P2a 留下的洞：**陈旧数据库防呆**
   （库里记镜像的 sha256，手动回滚后启动直接拒绝并打处置说明，而不是静默覆盖掉那几天记录）、
   首次健康启动认领指纹、库损坏不再抛 traceback、`load_store` 在镜像缺失时补写一份、
   `db.connect` 不再无条件覆写 `user_version`、CD 预部署快照改 `sqlite3 .backup` 且失败会告警。
   测试 139 → **164 全绿**，页面零改动。详见交接文档 §5「P2b-0」。
+- **P2b-0.3 ⬜ 视频解析换 YouTube Data API + B 站降级（下一个要做的）。**
+  线上 `yt-dlp` 100% 报 `Sign in to confirm you're not a bot.`，而失败路径会
+  **握着全局锁烧 200 秒、整站冻结三分半钟**；官方 `googleapis.com` 入口在同一台 VPS 上不受影响。
+  只动 `app/providers/`，能独立上线。详见
+  **`docs/plans/2026-09-04-p2b03-youtube-data-api.md`**。
+- **P2b-0.5 ⬜ 慢调用移出全局锁。** 慢的外部调用挪到锁外，锁内重新 `load_store()`
+  并按 id 合并结果，绝不把锁外的陈旧快照整份写回。锁不退役，
+  `test_concurrent_writes_do_not_lose_updates` 照常绿。
 - **P2b-1 ⬜ HTTP 层换 FastAPI + Uvicorn。** 就是下面这些内容。
+  详细设计在 `docs/plans/2026-09-04-p2b1-fastapi.md`。
 - **P2b-2 ⬜ 整体 dump 拆成按表增量写**，全局写锁才能退役。
 
 `user_version` 那条尤其和 P2b-1 相关：现在它只在新库时写 1，可以放心当 schema 版本标记用了。
+
+#### P2b-0.3 对这份文档的两处连带影响
+
+**一、「异步 worker + 进度条」在主路径上不再需要。**
+它一直是为「一次导入要等好几分钟」准备的。YouTube 走 Data API 之后
+**1 秒内返回**（50 个视频一次 `videos.list`，本机 yt-dlp 同样的活要 79.9s），
+没有可展示的进度。它只在**没配 `YOUTUBE_API_KEY` 的 yt-dlp 兜底路径**上还有意义，
+而那条路径只在本机开发时走。所以：不要在 P2b-1 里顺手设计它。
+
+**二、P2b-0.5 的紧迫性下降一档，但仍然要做。**
+最慢的那个锁内调用（yt-dlp 子进程）被搬走了，可 `/api/sync/pull` 和 `/api/sync/push`
+**仍然在锁里做网络请求**。理由因此从「线上三分半钟冻结」变回
+「结构上不该这样」——降级为工程整洁问题，不再是线上事故。顺序仍是
+**P2b-0.5 在 P2b-1 之前**：它改的是 handler 内部的读写次序，
+先做就不用在新旧两套外壳里各改一遍。
 
 **所以迁 FastAPI 时不用再碰存储了。** `app/models.py` 已经是 SQLite，
 它对外的接口没变（`load_store()` / `save_store()` / `store_lock()` 仍然收发同一个 store dict），
@@ -83,14 +109,17 @@ FastAPI 那边直接调就行。下面「最小清单」里的第 7 条已完成
 4. 启动改为：`uvicorn app.asgi:app --reload --host 127.0.0.1 --port 8765`；
    **别忘了把 `server.main()` 第一行的 `guard_store_freshness()` 搬到新入口**，仍然早于 `load_store()` 与 bind  
 5. 鉴权 / GitHub sync 改为依赖注入或 middleware  
-6. 回归：现有 `tests/`（当前 164 个）+ 手动改主课 / 休息 / 交换 / 导出  
+6. 回归：现有 `tests/`（2026-09-04 实测 172 个）+ 手动改主课 / 休息 / 交换 / 导出  
 7. ~~数据层：设计表，写一次性 `store.json` → SQLite 导入脚本~~ **✅ P2a 已完成**：
    实际落成六张表（`meta` / `settings` / `videos` / `playlists` / `tracks` / `days`，
    `track_items` / `day_extras` 没有拆出来——payload 仍存 JSON，够用且让整体 dump 保持简单），
    导入脚本是 `scripts/import_store_to_sqlite.py`  
 8. ~~`app/migrations.py` 的版本链怎么办~~ **✅ P2a 已定**：保留，不搬到 schema 版本上。
    `load_store()` 从库里读出 store 之后跑迁移，跑过了才重新落库并刷镜像  
-9. 仍待办（P2b-2）：把整体 dump 拆成按表增量写，全局写锁 `models.store_lock()` 才能退役  
+9. 仍待办（P2b-2）：把整体 dump 拆成按表增量写，全局写锁 `models.store_lock()` 才能退役。
+   注意「锁罩得太宽」是另一件事，在 **P2b-0.5** 解决，不需要等 P2b-2  
+10. 依赖里除了 `fastapi` / `uvicorn`，别忘了 P2b-0.3 引入的环境变量
+    `YOUTUBE_API_KEY`（只在 VPS 的 `.env` 里，不进 git，不下发给浏览器）  
 
 ## 参考说法
 
