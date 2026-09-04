@@ -79,11 +79,24 @@ def merge_defaults(data: dict[str, Any]) -> dict[str, Any]:
     return base
 
 
-def _initial_store() -> dict[str, Any]:
+def _mirror_path(db_path: Path | None) -> Path:
+    """镜像永远躺在库旁边：``None`` 用全局 ``STORE_PATH``，否则用库所在目录。
+
+    别小看这个函数。``load_store`` / ``save_store`` 都能收一个 ``db_path``，
+    ``scripts/diff_render.py`` 正是这么用的（把线上 store 的副本导进一个 scratch
+    库，再拿两条路径渲染日历比对）。镜像路径如果永远取全局，指着副本库跑的脚本
+    就会去写**真实的** ``data/store.json``——`4a88f22` 那个 commit 关掉的正是这条
+    缝，补刷镜像的分支差点把它开回来。跟着库走，最坏也只会写到副本旁边。
+    """
+    if db_path is None:
+        return STORE_PATH
+    return Path(db_path).parent / STORE_PATH.name
+
+
+def _initial_store(store_path: Path) -> dict[str, Any]:
     """种子：有遗留 JSON 就导入它，否则一个空 store。只在空库时调用。"""
-    p = STORE_PATH
-    if p.exists():
-        with p.open("r", encoding="utf-8") as f:
+    if store_path.exists():
+        with store_path.open("r", encoding="utf-8") as f:
             return merge_defaults(json.load(f))
     return empty_store()
 
@@ -98,14 +111,17 @@ def _mirror_bytes(store: dict[str, Any]) -> bytes:
     return (json.dumps(store, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
-def _write_mirror(data: bytes) -> None:
-    """把镜像字节原子地写到 STORE_PATH —— 回滚保险，不是事实源。
+def _write_mirror(data: bytes, path: Path) -> None:
+    """把镜像字节原子地写到 ``path`` —— 回滚保险，不是事实源。
 
     DB 才是唯一事实源，但每次写库后镜像都跟着刷新，所以这份 JSON 永远是新鲜
     的：真出事了，把代码回滚到 JSON 版本就能直接接管；备份 cron
     （scripts/backup_store.sh）和 CD 的 predeploy 快照也因此一行都不用改。
+
+    路径**必须由调用方显式给**（见 ``_mirror_path``）：写死全局 ``STORE_PATH``
+    的话，任何指着副本库跑的调用都会拐去改真实数据。
     """
-    p = STORE_PATH
+    p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(dir=str(p.parent), suffix=".tmp")
     try:
@@ -121,13 +137,17 @@ def _write_mirror(data: bytes) -> None:
 
 
 def _disk_mirror_sha(path: Path) -> str | None:
-    """磁盘上那份镜像**此刻**的 sha256；文件不在就是 None。
+    """磁盘上那份镜像**此刻**的 sha256；读不到就是 None。
 
     这就是 ``mirror_sha_prev`` 记的东西（见 ``save_store``）。
+
+    读不到一律当「没有」：不只是文件不存在，权限、目录被换成别的东西之类的
+    ``OSError`` 也算。指纹是**加固手段**，让它把一次正常的保存整个炸掉是本末倒置
+    ——读不到的后果只是 prev 记成 None，下次自检少一条豁免路径而已。
     """
     try:
         return hashlib.sha256(path.read_bytes()).hexdigest()
-    except FileNotFoundError:
+    except OSError:
         return None
 
 
@@ -153,7 +173,7 @@ def check_mirror_freshness(db_path: Path | None = None,
     的事，两件事分开才好推理。
     """
     p = Path(db_path or DB_PATH)
-    sp = Path(store_path or STORE_PATH)
+    sp = Path(store_path) if store_path else _mirror_path(db_path)
 
     if not sp.exists():
         return                      # 1. 无据可查：库会重新刷出镜像
@@ -224,16 +244,26 @@ def adopt_mirror_fingerprint(db_path: Path | None = None,
 
     诚实的局限：认领保护的是**下一次**回滚。要是部署之前就已经发生过回滚，这次
     认领会因为字节不等而放弃、静默放行——和没有防呆时一样。
+
+    读—判断—写整段跑在 ``BEGIN IMMEDIATE`` 里，一次就拿到写锁。``with conn:``
+    不够：Python 的 sqlite3 默认 DEFERRED，它压根不 BEGIN，而 ``load_dump`` 读完
+    会自己 COMMIT 掉只读事务，中间那道缝里别的进程（这台机器上就同时跑着两个开发
+    服）完全可能落一次 ``save_store``——认领就会把人家刚写好的正确指纹改写成陈旧
+    的、还顺手删掉 ``mirror_sha_prev``，下次启动误报「有人手动回滚过」。
     """
     p = Path(db_path or DB_PATH)
-    sp = Path(store_path or STORE_PATH)
+    sp = Path(store_path) if store_path else _mirror_path(db_path)
     if not p.exists() or not sp.exists():
         return False
 
     conn = db.connect(p)
     try:
-        with conn:
-            store = db.load_dump(conn)
+        # 拿不到锁就别等了：认领是可有可无的，为它把启动卡满 db.connect 那 10 秒
+        # 超时（比如另一个进程正在写）是本末倒置——放弃就是了，下次启动再来。
+        conn.execute("PRAGMA busy_timeout=2000")
+        conn.execute("BEGIN IMMEDIATE")     # 写锁先拿到手，再读再判断再写
+        try:
+            store = db.load_dump(conn)      # 外层已开事务，它不会自己 COMMIT
             if store is None:
                 return False                    # 空库：首启会自己写指纹
             if db.read_mirror_sha(conn)[0] is not None:
@@ -242,7 +272,11 @@ def adopt_mirror_fingerprint(db_path: Path | None = None,
             if data != sp.read_bytes():
                 return False                    # 对不上：不盖章，放行
             db.write_mirror_sha(conn, hashlib.sha256(data).hexdigest(), None)
+            conn.commit()
             return True
+        finally:
+            if conn.in_transaction:         # 任何一条 return False / 异常都走这里
+                conn.rollback()
     finally:
         conn.close()
 
@@ -251,7 +285,7 @@ def mirror_guard_unarmed(db_path: Path | None = None,
                          store_path: Path | None = None) -> bool:
     """库非空、镜像也在，但库里没有指纹——防呆响不了。给启动日志报个信。"""
     p = Path(db_path or DB_PATH)
-    sp = Path(store_path or STORE_PATH)
+    sp = Path(store_path) if store_path else _mirror_path(db_path)
     if not p.exists() or not sp.exists():
         return False
     conn = db.connect(p)
@@ -275,10 +309,12 @@ def load_store(path: Path | None = None) -> dict[str, Any]:
     「把 store.json 改名，程序会用库重新刷出一份」必须真的发生：少了它，
     backup_store.sh 没东西可备、GitHub 同步没有源，而且下一次部署会因为
     ``data/store.json`` 缺失直接失败，等于把一个可恢复的状态变成坏掉的部署。
-    文件都不在，也就没有 mtime 要保。
+    文件都不在，也就没有 mtime 要保。**镜像跟着 ``path`` 走**（见 ``_mirror_path``）：
+    补刷这条分支让 load_store 也成了写镜像的途径，路径要是取全局，指着副本库跑的
+    ``scripts/diff_render.py`` 就会拐去写真实的 ``data/store.json``。
     """
     p = Path(path or DB_PATH)
-    sp = STORE_PATH
+    sp = _mirror_path(path)
     on_disk = _disk_mirror_sha(sp)      # 落库这一刻磁盘上的镜像（不在就是 None）
     conn = db.connect(p)
     try:
@@ -287,7 +323,7 @@ def load_store(path: Path | None = None) -> dict[str, Any]:
             store = db.load_dump(conn)
             fresh = store is None
             if fresh:
-                store = _initial_store()
+                store = _initial_store(sp)
                 db.dump_store(conn, store)
             else:
                 store = merge_defaults(store)
@@ -305,7 +341,7 @@ def load_store(path: Path | None = None) -> dict[str, Any]:
     finally:
         conn.close()
     if mirror_data is not None:
-        _write_mirror(mirror_data)
+        _write_mirror(mirror_data, sp)
     return store
 
 
@@ -321,15 +357,26 @@ def save_store(store: dict[str, Any], path: Path | None = None) -> None:
     尝试之前那一份——两个指纹都不等，下次重启就会拒绝启动，其实什么都没丢。
     记「落库那一刻磁盘上是什么」则天然免疫：磁盘没变，prev 就还是它。
 
-    代价是每次保存多读一次镜像文件（几十 KB），可以忽略。
+    代价是每次读写各多读一次镜像文件（几十 KB），可以忽略。
+
+    prev 那次磁盘读放在 ``db.connect()`` **之前**，不在写事务里。诚实的限定：
+    只有「同一时刻只有一个进程拥有 ``data/``」时两种写法才等价——Python 的
+    sqlite3 默认 DEFERRED，``with conn:`` 并不 BEGIN，写锁要等 ``dump_store``
+    第一条 DELETE 才真正拿到，所以「事务里、dump_store 之前读」和「connect 之前
+    读」差的只是一次 connect 的时间，两边都罩不住第二个进程。``store_lock()``
+    也帮不上：它是 ``threading.RLock``，只排除同进程的别的线程，而且 SQLite 的
+    写锁从来不覆盖镜像**文件**——``_write_mirror`` 按设计就在提交之后跑。真正的
+    解法是 ``BEGIN IMMEDIATE``（``adopt_mirror_fingerprint`` 已经这么做了），
+    整条写路径改用它留给 P2b-2 退役全局锁时一起做（见交接文档 §8）。
 
     顺序仍然有讲究：``dump_store`` 第一件事是清空 meta，所以指纹写在它之后，
-    两步同一个事务；镜像文件等事务提交完才落盘。
+    两步同一个事务；镜像文件等事务提交完才落盘，路径跟着 ``path`` 走。
     """
     p = Path(path or DB_PATH)
+    sp = _mirror_path(path)
     data = _mirror_bytes(store)
     sha = hashlib.sha256(data).hexdigest()
-    on_disk = _disk_mirror_sha(STORE_PATH)
+    on_disk = _disk_mirror_sha(sp)
     conn = db.connect(p)
     try:
         with conn:
@@ -337,7 +384,7 @@ def save_store(store: dict[str, Any], path: Path | None = None) -> None:
             db.write_mirror_sha(conn, sha, on_disk)
     finally:
         conn.close()
-    _write_mirror(data)
+    _write_mirror(data, sp)
 
 
 def ensure_day(store: dict[str, Any], date_str: str) -> dict[str, Any]:

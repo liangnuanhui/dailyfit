@@ -15,38 +15,17 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import sys
-import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app import db
 from app.migrations import run_migrations
-from app.models import merge_defaults, DB_PATH, _disk_mirror_sha, _mirror_bytes
-
-
-def _write_mirror(data: bytes, path: Path) -> None:
-    """把镜像字节原子地写到 ``path``（写临时文件再 os.replace，绝不留半个文件）。
-
-    和 ``models._write_mirror`` 是同一套写法，但目标路径由调用方给：那个函数绑死
-    了 ``models.STORE_PATH`` 全局，导到 scratch 库时会去改真实 ``data/``。字节本
-    身则复用 ``models._mirror_bytes``——指纹算的是这串字节，两边必须一模一样，
-    否则导入出来的库一启动就被判成陈旧。
-    """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        os.replace(tmp_name, path)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+# 镜像的字节格式、路径写法、指纹算法都从 models 里借：导入出来的库要能直接被
+# 启动自检认下来，两边差一个字节都会被判成陈旧。
+from app.models import (merge_defaults, DB_PATH, _disk_mirror_sha, _mirror_bytes,
+                        _mirror_path, _write_mirror)
 
 
 def import_json(json_path: Path, db_path: Path, force: bool = False) -> dict:
@@ -70,7 +49,7 @@ def import_json(json_path: Path, db_path: Path, force: bool = False) -> dict:
     store = merge_defaults(raw)
     run_migrations(store)
 
-    mirror_path = db_path.parent / "store.json"
+    mirror_path = _mirror_path(db_path)      # 镜像永远躺在库旁边
     data = _mirror_bytes(store)
     sha = hashlib.sha256(data).hexdigest()
     # prev 记的是「落库这一刻磁盘上的镜像」，与 models.save_store 同一套语义。
