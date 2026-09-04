@@ -171,7 +171,15 @@ jobs:
             cp -a data/store.json "/opt/forgeboard-backups/store.json.predeploy-$(date +%Y%m%d-%H%M%S)"
             # 事实源也照一张：JSON 只是上一次写入后的镜像。WAL 模式下 cp -a 不是
             # 一致性快照（-wal 里已提交的事务不会跟着走），改用 sqlite3 .backup。
-            [ -f data/forgeboard.db ] && sqlite3 data/forgeboard.db ".backup '/opt/forgeboard-backups/forgeboard.db.predeploy-$(date +%Y%m%d-%H%M%S)'" || true
+            # 库不存在（首次部署）就静静跳过；库存在但 .backup 失败（库被锁、磁盘满）
+            # 必须出声——原来的 `|| true` 把这两种情况一起吞了，你以为有快照其实没有。
+            # 但不中断部署：真正的回滚保险是上面那份 store.json 快照，它已经成功了，
+            # 为一个辅助快照卡住整条部署不成比例。
+            if [ -f data/forgeboard.db ]; then
+              if ! sqlite3 data/forgeboard.db ".backup '/opt/forgeboard-backups/forgeboard.db.predeploy-$(date +%Y%m%d-%H%M%S)'"; then
+                echo "::warning::预部署 SQLite 快照失败（库被锁或磁盘满？）——本次部署没有 .db 快照，回滚只能靠同批的 store.json"
+              fi
+            fi
 
             docker compose up -d
             sleep 3
