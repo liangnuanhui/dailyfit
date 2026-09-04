@@ -11,6 +11,12 @@ name: Deploy to VPS
 on:
   push:
     branches: [main]
+    # 纯文档改动不该重跑一次生产部署。docs/ 和 README 一个字节都进不了镜像，
+    # 部署了也只是把同样的代码原地再铺一遍，白担一次失败风险。
+    # 注意 .github/ 不在这个名单里——改 workflow 自己时必须触发，否则没法验证它还能跑。
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
   workflow_dispatch:
 
 concurrency:
