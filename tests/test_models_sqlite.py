@@ -71,6 +71,33 @@ def test_db_wins_over_stale_json():
         assert store["tracks"]                       # 读到的是 DB 的内容，不是脏 JSON
 
 
+def test_first_load_mirror_matches_db_content():
+    with sandbox():
+        v1 = {"version": 1,
+              "settings": {"startDate": "2026-07-20"},
+              "library": {"videos": {"a1": {"id": "a1", "title": "裸 id 视频"}},
+                          "playlists": {}},
+              "tracks": {"A": {"id": "A", "name": "甲", "queue": ["a1"], "cursor": 0},
+                         "B": {"id": "B", "name": "乙", "queue": [], "cursor": 0}},
+              "days": {}}
+        models.STORE_PATH.write_text(json.dumps(v1), encoding="utf-8")
+        store = models.load_store()                          # 首启：空库 + 遗留 JSON
+        assert models.STORE_PATH.exists()
+        mirrored = json.loads(models.STORE_PATH.read_text(encoding="utf-8"))
+        assert mirrored == store                              # 镜像与库拼出来的内容一致
+
+
+def test_pure_read_does_not_touch_json_mtime():
+    with sandbox():
+        models.save_store(_store())                           # 库非空，镜像已是最新
+        mtime_before = models.STORE_PATH.stat().st_mtime_ns
+
+        store = models.load_store()                           # 纯读：不触发迁移、不是首启
+
+        assert store == _store()
+        assert models.STORE_PATH.stat().st_mtime_ns == mtime_before   # 镜像文件完全没被碰
+
+
 def test_load_soft_merges_defaults_without_persisting_them():
     with sandbox():
         partial = {"version": 3, "tracks": _store()["tracks"]}   # 缺 settings/library/days

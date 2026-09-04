@@ -95,6 +95,9 @@ def push_store(store: dict[str, Any], message: str | None = None) -> dict[str, A
         if "404" not in str(e):
             raise
 
+    # 这一行复制了镜像的序列化格式（ensure_ascii=False, indent=2, 尾部 "\n"）——
+    # 和 models._mirror_bytes 必须保持一致，否则 push 上去的 JSON 与 data/store.json
+    # 会静默分叉（同样的 store 却是不同的字节，diff 全是噪音）。改那边记得改这边。
     raw = json.dumps(store, ensure_ascii=False, indent=2) + "\n"
     b64 = base64.b64encode(raw.encode("utf-8")).decode("ascii")
     body: dict[str, Any] = {

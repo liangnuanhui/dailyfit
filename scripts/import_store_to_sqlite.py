@@ -13,39 +13,19 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
-import os
 import sys
-import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app import db
 from app.migrations import run_migrations
-from app.models import merge_defaults, DB_PATH
-
-
-def _mirror_json(store: dict, path: Path) -> None:
-    """把 store 原子地写到 ``path``（写临时文件再 os.replace，绝不留半个文件）。
-
-    和 ``models._mirror_json`` 是同一套写法，但目标路径由调用方给：那个函数绑死
-    了 ``models.STORE_PATH`` 全局，导到 scratch 库时会去改真实 ``data/``。
-    """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    raw = json.dumps(store, ensure_ascii=False, indent=2)
-    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(raw)
-            f.write("\n")
-        os.replace(tmp_name, path)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+# 镜像的字节格式、路径写法、指纹算法都从 models 里借：导入出来的库要能直接被
+# 启动自检认下来，两边差一个字节都会被判成陈旧。
+from app.models import (merge_defaults, DB_PATH, _disk_mirror_sha, _mirror_bytes,
+                        _mirror_path, _write_mirror)
 
 
 def import_json(json_path: Path, db_path: Path, force: bool = False) -> dict:
@@ -58,12 +38,22 @@ def import_json(json_path: Path, db_path: Path, force: bool = False) -> dict:
     躺在 DB 旁边。少了这一步，``--force`` 恢复完真实库之后 ``data/store.json``
     还留着恢复前的内容，而 ``load_store`` 不会刷它（镜像只在迁移或空库时重写），
     ``backup_store.sh`` 又按内容去重，于是陈旧镜像会被当成「没变化」静默备份。
+
+    镜像的 sha256 同时记进库里（``mirror_sha``），所以 ``--force`` 恢复出来的库
+    一启动就是自洽的：``models.check_mirror_freshness`` 会走「指纹相等」这条正
+    路，而不是靠「老库没有指纹」的兼容豁免蒙混过关。
     """
     db_path = Path(db_path)
     with Path(json_path).open("r", encoding="utf-8") as f:
         raw = json.load(f)
     store = merge_defaults(raw)
     run_migrations(store)
+
+    mirror_path = _mirror_path(db_path)      # 镜像永远躺在库旁边
+    data = _mirror_bytes(store)
+    sha = hashlib.sha256(data).hexdigest()
+    # prev 记的是「落库这一刻磁盘上的镜像」，与 models.save_store 同一套语义。
+    on_disk = _disk_mirror_sha(mirror_path)
 
     conn = db.connect(db_path)
     try:
@@ -73,10 +63,11 @@ def import_json(json_path: Path, db_path: Path, force: bool = False) -> dict:
             )
         with conn:
             db.dump_store(conn, store)
+            db.write_mirror_sha(conn, sha, on_disk)
     finally:
         conn.close()
 
-    _mirror_json(store, db_path.parent / "store.json")
+    _write_mirror(data, mirror_path)
 
     return {
         "videos": len(store["library"]["videos"]),

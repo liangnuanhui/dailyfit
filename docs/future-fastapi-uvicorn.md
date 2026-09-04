@@ -1,7 +1,7 @@
 # 后续：迁移到 FastAPI + Uvicorn
 
-> 状态：**下一步就是它（P2b）**，仍未开工。存储那半边（P2a）已经落地  
-> 记录日期：2026-07-24 · 更新：2026-09-03  
+> 状态：**下一步就是它（P2b-1）**，仍未开工。存储那半边（P2a）与数据层加固（P2b-0）已经落地  
+> 记录日期：2026-07-24 · 更新：2026-09-04  
 > 触发：测试阶段讨论热更新 / 产品化与多人协作时的架构选择  
 > 上下文与验收标准见 `docs/plans/2026-09-03-handoff.md` §6 P2b（P2a 的记录在 §5）
 
@@ -49,6 +49,18 @@ v2 和 v3 两次迁移都是这么验的（v3 是 88 行全等）。**先写好�
   详见 `docs/plans/2026-09-03-p2a-sqlite.md` 与交接文档 §5。
 - **P2b ⬜ `http.server` → FastAPI + Uvicorn。** 就是这份文档剩下的内容。
 
+### 2026-09-04 再更新：P2b 又拆成了三段，P2b-0 已完成
+
+- **P2b-0 ✅ 数据层加固。** 迁 HTTP 层之前先补掉 P2a 留下的洞：**陈旧数据库防呆**
+  （库里记镜像的 sha256，手动回滚后启动直接拒绝并打处置说明，而不是静默覆盖掉那几天记录）、
+  首次健康启动认领指纹、库损坏不再抛 traceback、`load_store` 在镜像缺失时补写一份、
+  `db.connect` 不再无条件覆写 `user_version`、CD 预部署快照改 `sqlite3 .backup` 且失败会告警。
+  测试 139 → **164 全绿**，页面零改动。详见交接文档 §5「P2b-0」。
+- **P2b-1 ⬜ HTTP 层换 FastAPI + Uvicorn。** 就是下面这些内容。
+- **P2b-2 ⬜ 整体 dump 拆成按表增量写**，全局写锁才能退役。
+
+`user_version` 那条尤其和 P2b-1 相关：现在它只在新库时写 1，可以放心当 schema 版本标记用了。
+
 **所以迁 FastAPI 时不用再碰存储了。** `app/models.py` 已经是 SQLite，
 它对外的接口没变（`load_store()` / `save_store()` / `store_lock()` 仍然收发同一个 store dict），
 FastAPI 那边直接调就行。下面「最小清单」里的第 7 条已完成，第 8 条也已结掉：
@@ -68,16 +80,17 @@ FastAPI 那边直接调就行。下面「最小清单」里的第 7 条已完成
 1. 增加依赖：`fastapi`、`uvicorn[standard]`（或等价）  
 2. 用 FastAPI 路由一一对应现有 `/api/*`  
 3. 静态页仍可由 FastAPI `StaticFiles` 挂载 `app/static`  
-4. 启动改为：`uvicorn app.asgi:app --reload --host 127.0.0.1 --port 8765`  
+4. 启动改为：`uvicorn app.asgi:app --reload --host 127.0.0.1 --port 8765`；
+   **别忘了把 `server.main()` 第一行的 `guard_store_freshness()` 搬到新入口**，仍然早于 `load_store()` 与 bind  
 5. 鉴权 / GitHub sync 改为依赖注入或 middleware  
-6. 回归：现有 `tests/`（当前 139 个）+ 手动改主课 / 休息 / 交换 / 导出  
+6. 回归：现有 `tests/`（当前 164 个）+ 手动改主课 / 休息 / 交换 / 导出  
 7. ~~数据层：设计表，写一次性 `store.json` → SQLite 导入脚本~~ **✅ P2a 已完成**：
    实际落成六张表（`meta` / `settings` / `videos` / `playlists` / `tracks` / `days`，
    `track_items` / `day_extras` 没有拆出来——payload 仍存 JSON，够用且让整体 dump 保持简单），
    导入脚本是 `scripts/import_store_to_sqlite.py`  
 8. ~~`app/migrations.py` 的版本链怎么办~~ **✅ P2a 已定**：保留，不搬到 schema 版本上。
    `load_store()` 从库里读出 store 之后跑迁移，跑过了才重新落库并刷镜像  
-9. 仍待办：把整体 dump 拆成按表增量写，全局写锁 `models.store_lock()` 才能退役  
+9. 仍待办（P2b-2）：把整体 dump 拆成按表增量写，全局写锁 `models.store_lock()` 才能退役  
 
 ## 参考说法
 
