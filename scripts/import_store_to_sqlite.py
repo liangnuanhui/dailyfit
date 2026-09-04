@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -23,22 +24,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app import db
 from app.migrations import run_migrations
-from app.models import merge_defaults, DB_PATH
+from app.models import merge_defaults, DB_PATH, _mirror_bytes
 
 
-def _mirror_json(store: dict, path: Path) -> None:
-    """把 store 原子地写到 ``path``（写临时文件再 os.replace，绝不留半个文件）。
+def _write_mirror(data: bytes, path: Path) -> None:
+    """把镜像字节原子地写到 ``path``（写临时文件再 os.replace，绝不留半个文件）。
 
-    和 ``models._mirror_json`` 是同一套写法，但目标路径由调用方给：那个函数绑死
-    了 ``models.STORE_PATH`` 全局，导到 scratch 库时会去改真实 ``data/``。
+    和 ``models._write_mirror`` 是同一套写法，但目标路径由调用方给：那个函数绑死
+    了 ``models.STORE_PATH`` 全局，导到 scratch 库时会去改真实 ``data/``。字节本
+    身则复用 ``models._mirror_bytes``——指纹算的是这串字节，两边必须一模一样，
+    否则导入出来的库一启动就被判成陈旧。
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    raw = json.dumps(store, ensure_ascii=False, indent=2)
     fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(raw)
-            f.write("\n")
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
         os.replace(tmp_name, path)
     except Exception:
         try:
@@ -58,12 +59,19 @@ def import_json(json_path: Path, db_path: Path, force: bool = False) -> dict:
     躺在 DB 旁边。少了这一步，``--force`` 恢复完真实库之后 ``data/store.json``
     还留着恢复前的内容，而 ``load_store`` 不会刷它（镜像只在迁移或空库时重写），
     ``backup_store.sh`` 又按内容去重，于是陈旧镜像会被当成「没变化」静默备份。
+
+    镜像的 sha256 同时记进库里（``mirror_sha``），所以 ``--force`` 恢复出来的库
+    一启动就是自洽的：``models.check_mirror_freshness`` 会走「指纹相等」这条正
+    路，而不是靠「老库没有指纹」的兼容豁免蒙混过关。
     """
     db_path = Path(db_path)
     with Path(json_path).open("r", encoding="utf-8") as f:
         raw = json.load(f)
     store = merge_defaults(raw)
     run_migrations(store)
+
+    data = _mirror_bytes(store)
+    sha = hashlib.sha256(data).hexdigest()
 
     conn = db.connect(db_path)
     try:
@@ -72,11 +80,13 @@ def import_json(json_path: Path, db_path: Path, force: bool = False) -> dict:
                 f"{db_path} 已有数据，未指定 --force 拒绝覆盖"
             )
         with conn:
+            prev, _ = db.read_mirror_sha(conn)   # dump_store 会清空 meta，先读
             db.dump_store(conn, store)
+            db.write_mirror_sha(conn, sha, prev)
     finally:
         conn.close()
 
-    _mirror_json(store, db_path.parent / "store.json")
+    _write_mirror(data, db_path.parent / "store.json")
 
     return {
         "videos": len(store["library"]["videos"]),
