@@ -194,7 +194,8 @@ CD 故障复盘（私钥 / IdentitiesOnly 两连坑）：**[docs/cd-ssh-postmort
 - 实现计划（P1，历史存档）：`docs/plans/2026-07-24-forgeboard-p1.md`
 - UI 原型（静态）：`mockup/dashboard.html`
 - P2a（`store.json` → SQLite）实施计划：`docs/plans/2026-09-03-p2a-sqlite.md`
-- **下一步**：P2a 的 SQLite 已落地，剩 **FastAPI + Uvicorn**（P2b）→ `docs/future-fastapi-uvicorn.md`
+- **下一步**：P2a（SQLite）与 P2b-0（数据层加固）已落地，剩 **FastAPI + Uvicorn**（P2b-1/2）
+  → `docs/future-fastapi-uvicorn.md`
 
 ## 数据
 
@@ -203,6 +204,11 @@ CD 故障复盘（私钥 / IdentitiesOnly 两连坑）：**[docs/cd-ssh-postmort
   所以线上那份库不会被本地开发库冲掉
 - `data/store.json` — **JSON 镜像 + 首启种子**，仍然进 Git。每次写库后同步刷新一份，字节格式与旧版完全兼容；
   空库启动时它会被自动导入建库。它现在是回滚保险与备份格式，**不再是真相源**
+- **启动自检（陈旧数据库防呆）**：库里记着「最后写出的那份镜像」的 sha256。启动时磁盘上的
+  `store.json` 与它对不上，说明有人**绕过本代码**改过镜像（多半是手动回滚到了 P2a 之前的旧代码，
+  那些改动只进了 JSON），直接启动会用陈旧的库把它们覆盖掉。这种情况下进程**拒绝启动**，
+  在 stderr 打印两个方向的处置命令（库新 → 把 `store.json` 改名；JSON 新 → 把 `data/forgeboard.db`
+  连同 `-wal` / `-shm` 改名成 `.stale`），照着做再重启即可。改名不是删除，两边都还留着
 - `version` 决定要不要跑 `app/migrations.py`（当前 `STORE_VERSION = 3`）；迁移在从库里读出 store 之后跑，
   跑过了才重新落库并刷新镜像
 - 日历由 `app/schedule.py` 根据 tracks 队列 + 每天的休息/自定义 **推导**
