@@ -570,17 +570,23 @@ def guard_store_freshness() -> None:
 
     检查通过之后顺手认领指纹：现役库是 P2a 建的、还没有指纹，不认领的话防呆对
     它永远不会响。
+
+    只有两件事配拦住启动：**确证陈旧**，和**库确实坏了**。其余一律放行——
+    ``OperationalError``（database is locked / busy / unable to open）是活性问题，
+    不是陈旧问题：库好端端的，只是这一刻有别人拿着写锁。把它当损坏处理会给出
+    「把库改名、从 JSON 重建」的指示，照做就丢掉持锁那位自上次刷镜像以来提交的
+    一切。放行也不危险：服务器接下来自己要用同一个库，真有问题它会以自己的方式报。
     """
     try:
         check_mirror_freshness()
-        if adopt_mirror_fingerprint():
-            print("[guard] 已认领当前 store.json 的指纹，陈旧数据库防呆开始生效")
-        elif mirror_guard_unarmed():
-            print("[guard] 库里还没有镜像指纹，且磁盘镜像与库内容不是逐字节相等，"
-                  "陈旧数据库防呆暂未武装；下一次保存会补上指纹")
     except StaleDatabaseError as e:
         print(f"\nForgeBoard 拒绝启动\n\n{e}", file=sys.stderr)
         sys.exit(1)
+    except sqlite3.OperationalError as e:
+        # 必须排在 DatabaseError 前面：OperationalError 是它的子类。
+        print(f"[guard] 数据库这一刻打不开（{type(e).__name__}: {e}），"
+              f"陈旧数据库自检本次跳过——这不是损坏，照常启动", file=sys.stderr)
+        return
     except sqlite3.DatabaseError as e:
         print(
             f"\nForgeBoard 拒绝启动\n\n"
@@ -601,6 +607,23 @@ def guard_store_freshness() -> None:
             file=sys.stderr,
         )
         sys.exit(1)
+
+    # 认领是锦上添花：它失败的代价是「防呆晚一轮武装」，绝不该升级成「服务起不来」。
+    # 所以这里捕获**所有**异常——认领是个写操作，撞上写锁是常态（这台机器上就同时
+    # 跑着两个开发服）。
+    try:
+        if adopt_mirror_fingerprint():
+            print("[guard] 已认领当前 store.json 的指纹，陈旧数据库防呆开始生效")
+        elif mirror_guard_unarmed():
+            print("[guard] 警告：库里没有镜像指纹，且磁盘上的 store.json 与库内容"
+                  "**此刻就不一致**。\n"
+                  "        陈旧数据库防呆未武装，这次启动不做保护；下一次保存会以"
+                  "库为准覆盖镜像。\n"
+                  f"        请人工确认哪边是对的：{models.DB_PATH} 还是 "
+                  f"{models.STORE_PATH}。", file=sys.stderr)
+    except Exception as e:
+        print(f"[guard] 指纹认领失败，陈旧数据库防呆暂未武装："
+              f"{type(e).__name__}: {e}", file=sys.stderr)
 
 
 def main() -> None:
