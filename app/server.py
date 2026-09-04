@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import os
+import sys
 import traceback
 from contextlib import nullcontext
 from datetime import date, datetime
@@ -22,7 +23,15 @@ from app.days_ops import (
     swap_days,
 )
 from app.export_md import export_markdown
-from app.models import ROOT, ensure_day, load_store, save_store, store_lock
+from app.models import (
+    ROOT,
+    StaleDatabaseError,
+    check_mirror_freshness,
+    ensure_day,
+    load_store,
+    save_store,
+    store_lock,
+)
 from app.schedule import (
     build_schedule,
     find_day,
@@ -545,10 +554,27 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
 
+def guard_store_freshness() -> None:
+    """启动自检：库里记的镜像指纹对不上磁盘上的 store.json 就拒绝启动。
+
+    检查**每个进程一次**，不是每个请求；而且必须在 ``load_store()`` 与绑定端口
+    之前——一旦 ``load_store`` 跑起来，陈旧的库就会把镜像刷掉，那 N 天记录就真
+    没了。打到 stderr + ``sys.exit(1)``：这是给人看的运维信息，不是崩溃，所以
+    不留 traceback。
+    """
+    try:
+        check_mirror_freshness()
+    except StaleDatabaseError as e:
+        print(f"\nForgeBoard 拒绝启动\n\n{e}", file=sys.stderr)
+        sys.exit(1)
+
+
 def main() -> None:
     # Allow: python -m app.server [--reload|--no-reload]
     # Default: reload ON in testing (same as python -m app)
     from app.reloader import reload_enabled, run_with_reloader
+
+    guard_store_freshness()
 
     if reload_enabled():
         run_with_reloader()
