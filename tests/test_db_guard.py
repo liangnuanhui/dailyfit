@@ -9,13 +9,14 @@
 """
 
 import hashlib
+import io
 import json
 import sqlite3
 import tempfile
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr
 from pathlib import Path
 
-from app import db, models
+from app import db, models, server
 from scripts.import_store_to_sqlite import import_json
 from tests.test_diff_render import _store
 
@@ -38,7 +39,7 @@ def _sandbox():
 def _mirror_write_disabled():
     """模拟「事务提交了、镜像还没落盘」就崩掉的进程。"""
     original = models._write_mirror
-    models._write_mirror = lambda data: None
+    models._write_mirror = lambda data, path: None
     try:
         yield
     finally:
@@ -179,7 +180,7 @@ def test_mirror_write_raising_then_retry_is_not_a_false_alarm():
 
         original = models._write_mirror
 
-        def _disk_full(data: bytes) -> None:
+        def _disk_full(data: bytes, path: Path) -> None:
             raise OSError(28, "No space left on device")
 
         models._write_mirror = _disk_full
@@ -395,3 +396,181 @@ def _read_shas() -> tuple[str | None, str | None]:
         return db.read_mirror_sha(conn)
     finally:
         conn.close()
+
+
+# ---------------------------------------------------------------------------
+# guard_store_freshness()：它才是真正的守门人。两条 except 分支上一轮只有手工
+# 验证，F1（健康但被锁住的库被判成「损坏」，处置说明还会丢数据）正是从这个缺口
+# 漏过去的。以下都是回归护栏。
+# ---------------------------------------------------------------------------
+
+
+@contextmanager
+def _exclusive_lock(path: Path):
+    """另一条连接死死攥着写锁：库毫发无伤，只是这一刻写不进去。"""
+    conn = sqlite3.connect(path, timeout=0.1)
+    conn.execute("BEGIN EXCLUSIVE")
+    try:
+        yield
+    finally:
+        conn.rollback()
+        conn.close()
+
+
+def _guard(err: io.StringIO) -> None:
+    """跑一次启动自检，stderr 收进 err；SystemExit 直接冒出去让测试断言。"""
+    with redirect_stderr(err):
+        server.guard_store_freshness()
+
+
+def test_guard_passes_when_the_db_is_merely_locked():
+    """被锁住 ≠ 损坏：写锁被别人拿着时必须照常启动。
+
+    ``sqlite3.OperationalError`` 是 ``DatabaseError`` 的子类，而认领是个**写**
+    操作。分不清这两者的话，一个健康的库会被判成损坏，运维照着「把库改名、从
+    JSON 重建」做完，持锁那位自上次刷镜像以来提交的一切就没了。
+    """
+    with _sandbox():
+        store = _store()
+        _legacy_db(store)                            # 没有指纹 → 会尝试认领 = 写
+        models.STORE_PATH.write_bytes(models._mirror_bytes(store))
+
+        err = io.StringIO()
+        with _exclusive_lock(models.DB_PATH):
+            try:
+                _guard(err)
+            except SystemExit:
+                assert False, "被锁住的库不许拦住启动"
+
+        assert "损坏" not in err.getvalue(), "更不许给出会丢数据的『损坏』处置说明"
+        assert _read_shas()[0] is None               # 认领确实没成，但没人被挡在门外
+
+
+def test_guard_passes_when_the_freshness_check_itself_hits_a_locked_db():
+    """自检本身撞上 OperationalError 也是放行——活性问题，不是陈旧问题。"""
+    with _sandbox():
+        models.save_store(_store())
+        original = server.check_mirror_freshness
+
+        def _locked() -> None:
+            raise sqlite3.OperationalError("database is locked")
+
+        server.check_mirror_freshness = _locked
+        err = io.StringIO()
+        try:
+            _guard(err)
+        except SystemExit:
+            assert False, "打不开 ≠ 陈旧，不许拒绝启动"
+        finally:
+            server.check_mirror_freshness = original
+
+        assert "跳过" in err.getvalue()               # 但要说清楚这次没检查
+
+
+def test_guard_refuses_to_start_on_a_corrupt_db():
+    """真损坏（不是 SQLite 文件）仍然 fail-closed，且给的是损坏那套说明。"""
+    with _sandbox():
+        models.save_store(_store())
+        models.DB_PATH.write_bytes(b"this is definitely not a sqlite database")
+
+        err = io.StringIO()
+        try:
+            _guard(err)
+        except SystemExit as e:
+            assert e.code == 1
+        else:
+            assert False, "损坏的库必须拒绝启动"
+
+        msg = err.getvalue()
+        assert "损坏" in msg and str(models.DB_PATH) in msg
+        assert "Traceback" not in msg                # 给人看的运维信息，不是崩溃
+
+
+def test_guard_survives_an_exploding_adoption():
+    """认领是锦上添花：它炸了只能让防呆晚一轮武装，不许升级成服务起不来。"""
+    with _sandbox():
+        models.save_store(_store())
+        original = server.adopt_mirror_fingerprint
+
+        def _boom(*a, **kw):
+            raise RuntimeError("认领时磁盘炸了")
+
+        server.adopt_mirror_fingerprint = _boom
+        err = io.StringIO()
+        try:
+            _guard(err)
+        except SystemExit:
+            assert False, "认领失败不许拦住启动"
+        finally:
+            server.adopt_mirror_fingerprint = original
+
+        assert "认领失败" in err.getvalue()
+
+
+def test_adopt_holds_the_write_lock_across_read_and_write():
+    """认领的读—判断—写必须在同一把写锁下（F2）。
+
+    ``with conn:`` 挡不住：Python 的 sqlite3 默认 DEFERRED，压根不 BEGIN，
+    而 ``load_dump`` 读完会自己 COMMIT——缝里插进来一次 ``save_store``，认领就会
+    把人家刚写好的正确指纹改写成陈旧的。这里在读的**当口**从另一条连接抢写锁，
+    抢得到就说明缝还在。
+    """
+    with _sandbox():
+        store = _store()
+        _legacy_db(store)
+        models.STORE_PATH.write_bytes(models._mirror_bytes(store))
+
+        original = db.load_dump
+        observed: list[str] = []
+
+        def _spy(conn):
+            other = sqlite3.connect(models.DB_PATH, timeout=0)
+            try:
+                other.execute("BEGIN IMMEDIATE")
+                observed.append("抢到了写锁")
+                other.rollback()
+            except sqlite3.OperationalError:
+                observed.append("锁在认领手里")
+            finally:
+                other.close()
+            return original(conn)
+
+        db.load_dump = _spy
+        try:
+            assert models.adopt_mirror_fingerprint() is True
+        finally:
+            db.load_dump = original
+
+        assert observed == ["锁在认领手里"]
+        assert _read_shas()[0] is not None            # 而且 load_dump 的事务守卫没被绊倒
+
+
+def test_explicit_db_path_keeps_the_mirror_next_to_that_db():
+    """镜像跟着库走：指着副本库跑的调用不许写到真实的 data/store.json（F3/F4）。
+
+    ``scripts/diff_render.py`` 正是这种用法——把线上 store 的副本导进 scratch 库
+    再渲染比对。`4a88f22` 关掉的就是这条缝，而「镜像缺失就补刷」这个新分支让
+    ``load_store`` 又成了一条写镜像的途径，路径要是取全局，缝就开回来了。
+    """
+    with _sandbox() as tmpdir:
+        models.save_store(_store())                  # 「真实」那一份，不许被碰
+        real_bytes = models.STORE_PATH.read_bytes()
+        real_mtime = models.STORE_PATH.stat().st_mtime_ns
+
+        scratch = tmpdir / "scratch"
+        scratch.mkdir()
+        src = scratch / "backup.json"
+        src.write_text(json.dumps(_store(), ensure_ascii=False), encoding="utf-8")
+        copy_db = scratch / "forgeboard.db"
+        import_json(src, copy_db)
+        (scratch / "store.json").unlink()            # 逼出「补刷镜像」那条分支
+
+        models.load_store(copy_db)
+
+        assert (scratch / "store.json").exists()     # 补刷到副本旁边
+        assert models.STORE_PATH.read_bytes() == real_bytes
+        assert models.STORE_PATH.stat().st_mtime_ns == real_mtime, "真实镜像连 mtime 都不许动"
+
+        models.save_store(_store(), copy_db)         # save 也一样
+        assert models.STORE_PATH.stat().st_mtime_ns == real_mtime
+        assert (scratch / "store.json").read_bytes() == models._mirror_bytes(_store())
