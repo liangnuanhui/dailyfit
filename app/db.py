@@ -69,9 +69,13 @@ def dump_store(conn: sqlite3.Connection, store: dict) -> None:
 def read_mirror_sha(conn: sqlite3.Connection) -> tuple[str | None, str | None]:
     """返回 (mirror_sha, mirror_sha_prev)，没有记录的返回 (None, None)。
 
-    这两行记的是「本进程最后写出的那份 store.json 长什么样」。旧代码只认 JSON、
-    碰不到数据库，所以它改了镜像也没法更新这里——磁盘上的镜像对不上库里的指纹，
-    就说明有人绕过新代码写过它（见 ``models.check_mirror_freshness``）。
+    ``mirror_sha`` = 「本次落库之后要写出的那份 store.json 长什么样」；
+    ``mirror_sha_prev`` = 「落库那一刻，磁盘上的镜像长什么样」（不是上一个
+    ``mirror_sha``，别被 prev 这个名字带偏——见 ``models.save_store``）。
+
+    旧代码只认 JSON、碰不到数据库，所以它改了镜像也没法更新这里——磁盘上的镜像
+    对不上库里的指纹，就说明有人绕过新代码写过它（见
+    ``models.check_mirror_freshness``）。
 
     **必须在 ``dump_store`` 之前调用**：``dump_store`` 第一件事就是清空 meta。
     """
@@ -83,8 +87,10 @@ def read_mirror_sha(conn: sqlite3.Connection) -> tuple[str | None, str | None]:
 def write_mirror_sha(conn: sqlite3.Connection, sha: str, prev: str | None) -> None:
     """把这两个指纹写进 meta 表。调用方负责事务。
 
-    **必须在 ``dump_store`` 之后调用**，否则刚写的立刻被 DELETE 掉；而且三步
-    （read → dump → write）必须在同一个事务里，中途崩溃不能留下半套指纹。
+    ``prev`` 传的是**落库这一刻磁盘上镜像的 sha**（文件不在就传 None）。
+
+    **必须在 ``dump_store`` 之后调用**，否则刚写的立刻被 DELETE 掉；而且两步
+    必须在同一个事务里，中途崩溃不能留下半套指纹。
     """
     conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('mirror_sha', ?)",
                  (sha,))

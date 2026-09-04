@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app import db
 from app.migrations import run_migrations
-from app.models import merge_defaults, DB_PATH, _mirror_bytes
+from app.models import merge_defaults, DB_PATH, _disk_mirror_sha, _mirror_bytes
 
 
 def _write_mirror(data: bytes, path: Path) -> None:
@@ -70,8 +70,11 @@ def import_json(json_path: Path, db_path: Path, force: bool = False) -> dict:
     store = merge_defaults(raw)
     run_migrations(store)
 
+    mirror_path = db_path.parent / "store.json"
     data = _mirror_bytes(store)
     sha = hashlib.sha256(data).hexdigest()
+    # prev 记的是「落库这一刻磁盘上的镜像」，与 models.save_store 同一套语义。
+    on_disk = _disk_mirror_sha(mirror_path)
 
     conn = db.connect(db_path)
     try:
@@ -80,13 +83,12 @@ def import_json(json_path: Path, db_path: Path, force: bool = False) -> dict:
                 f"{db_path} 已有数据，未指定 --force 拒绝覆盖"
             )
         with conn:
-            prev, _ = db.read_mirror_sha(conn)   # dump_store 会清空 meta，先读
             db.dump_store(conn, store)
-            db.write_mirror_sha(conn, sha, prev)
+            db.write_mirror_sha(conn, sha, on_disk)
     finally:
         conn.close()
 
-    _write_mirror(data, db_path.parent / "store.json")
+    _write_mirror(data, mirror_path)
 
     return {
         "videos": len(store["library"]["videos"]),
