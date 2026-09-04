@@ -142,8 +142,13 @@ def _disk_mirror_sha(path: Path) -> str | None:
     这就是 ``mirror_sha_prev`` 记的东西（见 ``save_store``）。
 
     读不到一律当「没有」：不只是文件不存在，权限、目录被换成别的东西之类的
-    ``OSError`` 也算。指纹是**加固手段**，让它把一次正常的保存整个炸掉是本末倒置
-    ——读不到的后果只是 prev 记成 None，下次自检少一条豁免路径而已。
+    ``OSError`` 也算。指纹是**加固手段**，让它把一次正常的保存整个炸掉是本末倒置。
+
+    **但「读不到」和「不存在」不是一回事，调用方必须自己分清。** 在
+    ``save_store`` 里两者确实等价（后果只是 prev 记成 None，下次自检少一条豁免
+    路径）；在 ``load_store`` 的补刷分支里就完全不同——把「读不到」当成「不见
+    了」会去重写那个文件，把只存在于镜像里的记录静默抹掉。所以那边额外查了一次
+    ``sp.exists()``，``check_mirror_freshness`` 则在读不到时直接放弃判断。
     """
     try:
         return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -191,7 +196,12 @@ def check_mirror_freshness(db_path: Path | None = None,
     if sha_db is None:
         return                      # 3. 老库没有指纹：下次写入时补上
 
-    disk_sha = hashlib.sha256(sp.read_bytes()).hexdigest()
+    disk_sha = _disk_mirror_sha(sp)
+    if disk_sha is None:
+        return                      # 3b. 镜像存在却读不出来（权限、坏扇区）：
+                                    # 判不了就别判。裸 read_bytes() 会让
+                                    # PermissionError 一路冒到启动流程，变成
+                                    # 一个 traceback——正是自检要消除的东西。
     if disk_sha == sha_db:
         return                      # 4. 正常
     if sha_prev is not None and disk_sha == sha_prev:
@@ -332,9 +342,16 @@ def load_store(path: Path | None = None) -> dict[str, Any]:
                 db.dump_store(conn, store)     # 先落库：它会清空 meta
                 db.write_mirror_sha(
                     conn, hashlib.sha256(mirror_data).hexdigest(), on_disk)
-            elif on_disk is None:
+            elif on_disk is None and not sp.exists():
                 # 只是镜像文件不见了：补文件、补指纹，但**不重写库**——
                 # merge_defaults 是读时软合并，那些默认值不许回写进库。
+                #
+                # `not sp.exists()` 这半句是必须的。`on_disk is None` 有两种成因：
+                # 文件不存在，或者存在但**读不了**（权限、坏扇区）。只认前半句的话，
+                # 一份读不出来的镜像会被当成「不见了」，而 _write_mirror 只要目录可写
+                # 就能 os.replace 掉它——里面那些只存在于镜像里的记录就这么没了，
+                # 而且一声不吭。对一个专门防止镜像被静默覆盖的功能来说，方向反了。
+                # 读不了就什么都别做：文件留在原地，人能看见它、能修权限。
                 mirror_data = _mirror_bytes(store)
                 db.write_mirror_sha(
                     conn, hashlib.sha256(mirror_data).hexdigest(), None)

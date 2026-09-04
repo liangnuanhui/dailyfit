@@ -574,3 +574,58 @@ def test_explicit_db_path_keeps_the_mirror_next_to_that_db():
         models.save_store(_store(), copy_db)         # save 也一样
         assert models.STORE_PATH.stat().st_mtime_ns == real_mtime
         assert (scratch / "store.json").read_bytes() == models._mirror_bytes(_store())
+
+
+@contextmanager
+def _unreadable(path: Path):
+    """镜像还在，但读不出来（权限没了、坏扇区）。root 跑的话这条测试没意义。"""
+    mode = path.stat().st_mode
+    path.chmod(0o000)
+    try:
+        yield
+    finally:
+        path.chmod(mode)
+
+
+def test_unreadable_mirror_is_never_silently_overwritten():
+    """镜像存在却读不了 → 一个字节都不许动它。
+
+    ``_disk_mirror_sha`` 读不到就返回 None，而补刷分支原本只看
+    ``on_disk is None``——于是一份读不出来的镜像会被当成「不见了」，
+    ``_write_mirror`` 只要目录可写就能 os.replace 掉它：只存在于镜像里的记录
+    静默消失，权限还被重置。对一个专门防止镜像被静默覆盖的功能来说方向反了。
+    """
+    with _sandbox():
+        models.save_store(_store())
+        # 往镜像里塞一条只有它才有的记录，模拟「旧代码写过、库里没有」
+        only_in_mirror = json.loads(models.STORE_PATH.read_text(encoding="utf-8"))
+        only_in_mirror["days"]["2026-09-06"] = {"note": "只存在于镜像里"}
+        models.STORE_PATH.write_text(
+            json.dumps(only_in_mirror, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8")
+        before = models.STORE_PATH.read_bytes()
+        mtime = models.STORE_PATH.stat().st_mtime_ns
+
+        with _unreadable(models.STORE_PATH):
+            models.load_store()
+
+        assert models.STORE_PATH.read_bytes() == before, "读不了就不许重写它"
+        assert models.STORE_PATH.stat().st_mtime_ns == mtime
+        restored = json.loads(models.STORE_PATH.read_text(encoding="utf-8"))
+        assert "2026-09-06" in restored["days"], "只存在于镜像里的记录被抹掉了"
+
+
+def test_unreadable_mirror_does_not_blow_up_the_startup_guard():
+    """自检撞上读不了的镜像 → 放弃判断，不是抛 PermissionError。
+
+    裸 ``sp.read_bytes()`` 会让异常一路冒到 guard_store_freshness()，
+    变成一个 traceback——正是自检要消除的东西。
+    """
+    with _sandbox():
+        models.save_store(_store())
+        with _unreadable(models.STORE_PATH):
+            models.check_mirror_freshness()          # 不抛就是通过
+            err = io.StringIO()
+            with redirect_stderr(err):
+                server.guard_store_freshness()       # 不 SystemExit、不 traceback
+            assert "Traceback" not in err.getvalue()
