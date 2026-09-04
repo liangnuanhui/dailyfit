@@ -10,6 +10,7 @@
 
 import hashlib
 import json
+import sqlite3
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
@@ -74,10 +75,16 @@ def test_old_code_writing_json_behind_our_back_is_detected():
             assert False, "库陈旧、JSON 被改过，必须抛 StaleDatabaseError"
 
 
-def test_error_message_carries_both_recovery_directions():
-    """报错要能让人自己解决：两个方向的指令 + 三个 sha + 镜像修改时间。"""
+def test_recovery_direction_b_really_restores_the_mirror():
+    """报错里 B 方向说「改名 store.json，程序会用库重新刷出一份」——真的执行一遍。
+
+    光断言消息里有那串字符没有意义：字符串在、行为不在，运维照做之后
+    backup_store.sh 没东西可备、GitHub 同步没有源，下一次部署还会因为
+    data/store.json 缺失直接失败。
+    """
     with _sandbox():
-        models.save_store(_store())
+        store = _store()
+        models.save_store(store)
         _old_code_writes_json({"version": 3, "days": {"2026-08-03": {}}})
 
         try:
@@ -89,8 +96,35 @@ def test_error_message_carries_both_recovery_directions():
         assert "mirror_sha" in msg and "mirror_sha_prev" in msg
         assert ".stale" in msg                       # 方向 A：库改名，不是删除
         assert "import_store_to_sqlite.py" in msg     # 万一 JSON 也坏了，还能捞
-        assert "store.json.bak" in msg               # 方向 B：镜像改名
         assert str(models.DB_PATH) in msg and str(models.STORE_PATH) in msg
+        assert f"mv {models.STORE_PATH} {models.STORE_PATH}.bak" in msg
+
+        # 照着 B 方向做：镜像改名 → 重启
+        models.STORE_PATH.rename(models.STORE_PATH.with_suffix(".json.bak"))
+        loaded = models.load_store()
+
+        assert models.STORE_PATH.exists(), "B 方向说会刷出一份新镜像，就必须真的刷"
+        assert json.loads(models.STORE_PATH.read_text(encoding="utf-8")) == loaded
+        assert loaded == store                       # 内容来自库，不是那份脏 JSON
+        models.check_mirror_freshness()               # 而且新镜像的指纹也记上了
+
+
+def test_missing_mirror_is_refilled_without_rewriting_the_db():
+    """补镜像不许把读时软合并出来的默认值回写进库。"""
+    with _sandbox():
+        partial = {"version": 3, "tracks": _store()["tracks"]}   # 缺 settings/library/days
+        models.save_store(partial)
+        models.STORE_PATH.unlink()
+
+        models.load_store()
+
+        assert models.STORE_PATH.exists()
+        conn = db.connect(models.DB_PATH)
+        try:
+            raw = db.load_dump(conn)
+        finally:
+            conn.close()
+        assert raw["settings"] == {} and raw["days"] == {}       # 库仍是残缺版
 
 
 def test_crash_before_mirror_write_is_not_a_false_alarm():
@@ -112,22 +146,54 @@ def test_crash_before_mirror_write_is_not_a_false_alarm():
         models.check_mirror_freshness()              # 必须通过
 
 
-def test_two_crashes_in_a_row_still_get_caught():
-    """prev 只回溯一步：磁盘落后两代就分不清是崩溃还是回滚，按危险处理。"""
+def test_repeated_mirror_write_failures_are_not_a_false_alarm():
+    """prev 记的是「落库那一刻磁盘上是什么」，所以连崩几次也不会误报。
+
+    ``_write_mirror`` 抛异常（磁盘满、权限）**不会杀死进程**：handler 返回 500，
+    同一个保存重试一次。若 prev 记的是「上一个 mirror_sha」，重试就会把它顶掉，
+    磁盘那一份两个指纹都不等 → 下次重启拒绝启动，而其实什么都没丢。
+    """
     with _sandbox():
-        models.save_store(_store())
+        first = _store()
+        models.save_store(first)
+
         with _mirror_write_disabled():
-            for day in ("2026-08-05", "2026-08-06"):
+            for day in ("2026-08-05", "2026-08-06", "2026-08-07"):
                 store = _store()
                 store["days"][day] = {"date": day, "status": "planned", "extras": []}
                 models.save_store(store)
 
+        assert json.loads(models.STORE_PATH.read_text(encoding="utf-8")) == first
+        models.check_mirror_freshness()          # 磁盘没变过，就还是那个 prev
+
+
+def test_mirror_write_raising_then_retry_is_not_a_false_alarm():
+    """更贴近现场的版本：_write_mirror 真的抛，进程活着，同一份 store 重试。"""
+    with _sandbox():
+        models.save_store(_store())
+        on_disk_before = models.STORE_PATH.read_bytes()
+
+        store = _store()
+        store["days"]["2026-08-08"] = {"date": "2026-08-08", "status": "planned",
+                                       "extras": []}
+
+        original = models._write_mirror
+
+        def _disk_full(data: bytes) -> None:
+            raise OSError(28, "No space left on device")
+
+        models._write_mirror = _disk_full
         try:
-            models.check_mirror_freshness()
-        except models.StaleDatabaseError:
-            pass
-        else:
-            assert False, "磁盘落后两代应当报警"
+            for _ in range(2):                   # 500 → 用户点了重试
+                try:
+                    models.save_store(store)
+                except OSError:
+                    pass
+        finally:
+            models._write_mirror = original
+
+        assert models.STORE_PATH.read_bytes() == on_disk_before
+        models.check_mirror_freshness()          # 什么都没丢，不许拦
 
 
 def test_legacy_db_without_fingerprint_passes():
@@ -158,11 +224,47 @@ def test_missing_store_json_passes():
         models.check_mirror_freshness()              # 无据可查：库会重新刷出镜像
 
 
-def test_empty_db_passes():
+def test_empty_db_starts_normally():
+    """空库能正常启动——这才是可观察的行为。
+
+    （代码里那条「load_dump 返回 None」的豁免其实不可达：库空 → 也没有指纹 →
+    下一条豁免会接住。留着当纵深防御，但别假装这个测试在验它。）
+    """
     with _sandbox():
         _old_code_writes_json(_store())              # 只有 JSON，库还没建
-        models.check_mirror_freshness()              # 首启：会从 JSON 种子化
-        assert models.load_store()["tracks"]         # 而且真的种子化得起来
+        models.check_mirror_freshness()              # 不抛
+        store = models.load_store()                  # 从 JSON 种子化
+        assert store["tracks"]
+        models.check_mirror_freshness()              # 种子化之后依然自洽
+        assert _read_shas()[0] is not None            # 而且指纹当场就记上了
+
+
+def test_corrupt_db_is_not_mistaken_for_a_stale_one():
+    """库损坏时抛的是 sqlite3.DatabaseError，不是 StaleDatabaseError。
+
+    调用方（server.guard_store_freshness）分别接住这两种，各给各的处置说明，
+    谁都不许漏成 traceback。
+    """
+    with _sandbox():
+        models.save_store(_store())
+        models.DB_PATH.write_bytes(b"this is definitely not a sqlite database")
+
+        try:
+            models.check_mirror_freshness()
+        except sqlite3.DatabaseError:
+            pass
+        except models.StaleDatabaseError:
+            assert False, "损坏 ≠ 陈旧，不能混为一谈"
+        else:
+            assert False, "损坏的库应当抛 sqlite3.DatabaseError"
+
+
+def test_check_does_not_create_the_database():
+    """自检是只读判断：库文件不在就不许 db.connect() 把它建出来。"""
+    with _sandbox():
+        _old_code_writes_json(_store())
+        models.check_mirror_freshness()
+        assert not models.DB_PATH.exists(), "自检不该创建数据库文件"
 
 
 def test_fingerprint_does_not_disturb_exact_roundtrip():
@@ -198,6 +300,80 @@ def test_first_load_seeds_fingerprint_too():
 
         sha_db, _ = _read_shas()
         assert sha_db == hashlib.sha256(models.STORE_PATH.read_bytes()).hexdigest()
+        models.check_mirror_freshness()
+
+
+def _legacy_db(store: dict) -> None:
+    """造一个 P2a 那样的库：内容有了，指纹没有。"""
+    conn = db.connect(models.DB_PATH)
+    try:
+        with conn:
+            db.dump_store(conn, store)
+    finally:
+        conn.close()
+
+
+def test_adopt_claims_the_fingerprint_when_db_and_mirror_agree():
+    """现役库（P2a 建的、没指纹）健康启动时认领指纹，防呆才真的武装起来。"""
+    with _sandbox():
+        store = _store()
+        _legacy_db(store)
+        models.STORE_PATH.write_bytes(models._mirror_bytes(store))   # 逐字节相等
+
+        assert models.mirror_guard_unarmed() is True
+        assert models.adopt_mirror_fingerprint() is True
+
+        sha, prev = _read_shas()
+        assert sha == hashlib.sha256(models.STORE_PATH.read_bytes()).hexdigest()
+        assert prev is None
+        assert models.mirror_guard_unarmed() is False
+        assert models.adopt_mirror_fingerprint() is False            # 已有指纹，不重复认领
+
+        # 武装之后，同一个事故就拦得住了
+        _old_code_writes_json({"version": 3, "days": {"2026-08-09": {}}})
+        try:
+            models.check_mirror_freshness()
+        except models.StaleDatabaseError:
+            pass
+        else:
+            assert False, "认领之后必须能拦住陈旧库"
+
+
+def test_adopt_refuses_to_rubber_stamp_a_mismatch():
+    """字节不等就什么都不做、正常启动——绝不能给一个可能已经陈旧的库盖章。"""
+    with _sandbox():
+        _legacy_db(_store())
+        _old_code_writes_json({"version": 3, "days": {"2026-08-10": {}}})  # 与库不同
+
+        assert models.adopt_mirror_fingerprint() is False
+        assert _read_shas() == (None, None)          # 一个字都没写进去
+        models.check_mirror_freshness()              # 而且仍然放行，不是报错
+        assert models.mirror_guard_unarmed() is True  # 但会在启动日志里说自己没武装
+
+
+def test_adopt_is_a_noop_without_db_or_mirror():
+    with _sandbox():
+        assert models.adopt_mirror_fingerprint() is False     # 库和镜像都不在
+        assert models.mirror_guard_unarmed() is False
+        _old_code_writes_json(_store())
+        assert models.adopt_mirror_fingerprint() is False     # 只有镜像、库还没建
+        assert not models.DB_PATH.exists()
+
+
+def test_migration_only_path_records_the_fingerprint():
+    """非首启、只跑了迁移的那条刷镜像路径——之前没有测试碰过它。"""
+    with _sandbox():
+        old = _store()
+        old["version"] = 1
+        old["library"]["videos"] = {"a1": {"id": "a1", "title": "裸 id 视频"}}
+        _legacy_db(old)
+        models.STORE_PATH.write_bytes(models._mirror_bytes(old))   # 镜像在，不走「补文件」
+
+        store = models.load_store()                  # 非空、非 fresh，只是版本旧
+
+        assert store["version"] == 3 and "yt:a1" in store["library"]["videos"]
+        sha, _ = _read_shas()
+        assert sha == hashlib.sha256(models.STORE_PATH.read_bytes()).hexdigest()
         models.check_mirror_freshness()
 
 
