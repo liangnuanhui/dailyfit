@@ -6,10 +6,15 @@ provider reads are kept — a real payload is ~40x this size.
 
 The suite must never touch the network: CI gates the deploy on it and B 站 being
 slow or 风控-ing us is not a reason to block a deploy. So the single network
-seam, ``bilibili._api_get``, is patched for every test.
+seam, ``bilibili._api_get``, is patched for every test — except the 风控
+section at the bottom, where what ``urlopen`` raises *is* the subject.
 """
 
+import email.message
+import io
+import json
 from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 
 from app.providers import bilibili as b
 from app.providers.base import ParseError
@@ -401,3 +406,120 @@ def test_user_agent_is_honest_not_a_browser():
     for token in ("Mozilla", "AppleWebKit", "Chrome", "Safari", "Gecko"):
         assert token not in ua, f"browser UA token {token!r} is blocked from the VPS"
     assert b._HEADERS["Referer"] == "https://www.bilibili.com"
+
+
+# ------------------------------------------------------ §7 风控降级 (P2b-0.3 D6)
+#
+# The only tests in this file that run *through* ``_api_get`` instead of patching
+# it: the whole question here is which exception out of the network becomes which
+# message, so the seam under test is ``urlopen`` / ``build_opener`` itself.
+
+BLOCKED = "B 站解析在当前部署环境不可用（IP 被风控拦截），请改用 YouTube 链接"
+ERR_FENGKONG = {"code": -352, "message": "风控校验失败", "data": None}
+
+_VIEW_URL = "https://api.bilibili.com/x/web-interface/view?bvid=BV13c411d7xG"
+
+
+def _http_error(code: int, location: str | None = None) -> HTTPError:
+    """A real HTTPError, optionally carrying the ``Location`` a 302 would."""
+    headers = email.message.Message()
+    if location:
+        headers["Location"] = location
+    return HTTPError(_VIEW_URL, code, "error", headers, io.BytesIO(b""))
+
+
+class _Response:
+    """The bare minimum of what ``urlopen`` returns, usable as a context manager."""
+
+    def __init__(self, body: bytes):
+        self._body = body
+
+    def read(self) -> bytes:
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _opener_raising(exc):
+    """``_resolve_short`` opens its own opener, so ``urlopen`` is the wrong seam."""
+
+    class _Opener:
+        def open(self, *args, **kwargs):
+            raise exc
+
+    return patch.object(b, "build_opener", new=lambda *a, **kw: _Opener())
+
+
+def _message_of(fn) -> str:
+    try:
+        fn()
+    except ParseError as e:
+        return str(e)
+    raise AssertionError("expected a ParseError")
+
+
+def test_a_412_says_the_deployment_is_blocked_not_that_the_request_failed():
+    """412 is what a datacenter IP gets back from every bilibili endpoint."""
+    with patch.object(b, "urlopen", side_effect=_http_error(412)):
+        assert _message_of(lambda: b._api_get(_VIEW_URL)) == BLOCKED
+    assert b._BLOCKED_MSG == BLOCKED  # the copy is fixed; changing it is a UX decision
+
+
+def test_an_html_body_instead_of_json_reads_as_the_same_ip_block():
+    """A body that is not JSON is the 风控 page, not a parsing accident."""
+    html = "<!DOCTYPE html><html><body>风控校验</body></html>".encode()
+    with patch.object(b, "urlopen", return_value=_Response(html)):
+        assert _message_of(lambda: b._api_get(_VIEW_URL)) == BLOCKED
+
+
+def test_other_failures_still_blame_themselves_and_not_the_ip_block():
+    """The verdict stays narrow, or a real bilibili outage hides behind it forever."""
+    for exc in (_http_error(500), _http_error(403), URLError("timed out"), TimeoutError()):
+        with patch.object(b, "urlopen", side_effect=exc):
+            msg = _message_of(lambda: b._api_get(_VIEW_URL))
+        assert msg.startswith("B 站接口请求失败: "), msg
+        assert msg != BLOCKED
+
+
+def test_code_352_keeps_bilibilis_own_message_instead_of_the_block_copy():
+    """§7.1: a fresh -352 is a new unknown bug; dressing it as a known limitation
+    would make sure nobody ever looks at it again."""
+    with patch.object(b, "urlopen", return_value=_Response(json.dumps(ERR_FENGKONG).encode())):
+        msg = _message_of(lambda: b.parse_url("https://www.bilibili.com/video/BV13c411d7xG"))
+    assert msg == "风控校验失败"
+    assert msg != BLOCKED
+
+
+def test_short_link_with_a_location_resolves_even_while_we_are_blocked():
+    """The 302 arrives as an HTTPError; reading its Location must win over the
+    风控 verdict, or every b23.tv link breaks the day bilibili starts 412-ing us."""
+    real = "https://www.bilibili.com/video/BV13c411d7xG"
+    with _opener_raising(_http_error(412, location=real)):
+        assert b._resolve_short("https://b23.tv/aB3xY9") == real
+
+
+def test_short_link_without_a_location_falls_back_to_the_block_message():
+    with _opener_raising(_http_error(412)):
+        assert _message_of(lambda: b._resolve_short("https://b23.tv/aB3xY9")) == BLOCKED
+
+
+def test_short_link_failing_for_any_other_reason_still_says_so():
+    with _opener_raising(URLError("timed out")):
+        msg = _message_of(lambda: b._resolve_short("https://b23.tv/aB3xY9"))
+    assert msg.startswith("短链解析失败: ")
+    assert msg != BLOCKED
+
+
+def test_a_healthy_200_is_unchanged_which_is_the_whole_point_at_home():
+    """No config switch: the verdict is read off the response, and a home network
+    never 412s. Local behaviour must not move by one character."""
+    body = json.dumps(VIEW_SINGLE).encode()
+    with patch.object(b, "urlopen", return_value=_Response(body)):
+        r = b.parse_url("https://www.bilibili.com/video/BV13c411d7xG")
+    assert r["type"] == "video"
+    assert r["videos"][0]["id"] == "bili:BV13c411d7xG"
+    assert r["videos"][0]["durationSec"] == 4257
