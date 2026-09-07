@@ -39,7 +39,7 @@ from urllib.parse import parse_qs, quote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 from app.keywords import duration_from_title, refine_keywords
-from app.providers.base import ParseError, normalize_video
+from app.providers.base import ParseError, TimeBudget, normalize_video
 
 PROVIDER_ID = "yt"
 PROVIDER_NAME = "YouTube"
@@ -55,12 +55,22 @@ _PAGE_SIZE = 50  # playlistItems maxResults ceiling
 _ID_CHUNK = 50  # videos.list takes at most 50 ids per request
 _MAX_PAGES = 40  # 2000 videos is already absurd; stop rather than loop forever
 
+# Round caps and time caps catch different failures, so both stay. ``_MAX_PAGES``
+# and ``ceil(N/50)`` stop a *runaway* loop; these stop a *slow* one — 40 rounds
+# answer in ~12 seconds normally and in 600 seconds when every one of them times
+# out, and no round cap can tell those apart. 180 seconds holds 12 timed-out
+# requests or several hundred normal ones (a real page answers in ~0.3s), which
+# leaves the good case untouched and kills the 600-second one.
+_PAGES_BUDGET_SEC = 180
+_DETAILS_BUDGET_SEC = 180  # timed separately from _PAGES_BUDGET_SEC, never shared
+
 # The user reads these verbatim (server.py -> 400 {"error": …} -> app.js), so they
 # are plain 中文 and they never interpolate anything — least of all the key.
 ERR_QUOTA = "YouTube 接口今日配额已用完，请明天再试"
 ERR_KEY = "YouTube API key 无效或未授权"
 ERR_NOT_FOUND = "找不到这个播放列表或视频，可能是私有的"
 ERR_NETWORK = "YouTube 接口请求超时"
+ERR_PAGES_TIMEOUT = "YouTube 播放列表翻页超时，列表可能不完整，请稍后重试"
 
 
 def matches(url: str) -> bool:
@@ -155,9 +165,19 @@ def _api_get(path: str, params: dict[str, str]) -> dict[str, Any]:
 
 
 def _api_pages(path: str, params: dict[str, str]):
-    """Follow ``nextPageToken``, capped — a paging bug must not become a loop."""
+    """Follow ``nextPageToken``, capped twice — by rounds and by wall clock.
+
+    Running out of time **raises**, because what this loop fetches is a
+    *collection*. A playlist truncated halfway looks exactly like a complete
+    one, so returning what we have would import half a playlist and say nothing
+    about it; the user would have to notice the missing days themselves. A loud
+    failure they can retry is the cheaper mistake.
+    """
+    budget = TimeBudget(_PAGES_BUDGET_SEC)
     token = ""
     for _ in range(_MAX_PAGES):
+        if budget.expired():
+            raise ParseError(ERR_PAGES_TIMEOUT)
         page = _api_get(path, {**params, "pageToken": token} if token else params)
         yield page
         token = (page.get("nextPageToken") or "").strip()
@@ -194,10 +214,25 @@ def _videos_details(native_ids: list[str]) -> dict[str, dict[str, Any]]:
     Ids the API will not serve (private, deleted) are simply absent from the
     result; callers keep the entry and let the title fallback fill the duration.
     No per-id retry — see the module docstring.
+
+    Running out of time **stops and returns what it has**, the opposite of
+    :func:`_api_pages` and deliberately so: this loop fetches *optional
+    metadata*, not a collection. An id left out is an id the caller already
+    knows how to handle — its ``durationSec`` stays ``None`` and
+    ``duration_from_title`` fills it, which is where every private or deleted
+    video lands anyway.
+
+    Its budget is its own. ``_api_playlist`` walks this loop right after
+    :func:`_api_pages`, and a shared budget would leave the second loop with
+    whatever the first one did not spend — one slow playlist page would then
+    cost every duration on the list.
     """
+    budget = TimeBudget(_DETAILS_BUDGET_SEC)
     ids = [i for i in dict.fromkeys(native_ids) if i]
     out: dict[str, dict[str, Any]] = {}
     for start in range(0, len(ids), _ID_CHUNK):
+        if budget.expired():
+            break
         chunk = ids[start : start + _ID_CHUNK]
         payload = _api_get("videos", {"part": "snippet,contentDetails", "id": ",".join(chunk)})
         for item in payload.get("items") or []:
@@ -244,6 +279,10 @@ def _playlist_title(playlist_id: str) -> str:
 
 
 # ---------------------------------------------------------------------- yt-dlp
+
+# 50 videos take ~80 seconds through the batch path when yt-dlp is working, so
+# 180 leaves the healthy case plenty of room while capping the failure storm.
+_YTDLP_BUDGET_SEC = 180
 
 
 def _run_yt_dlp(args: list[str], timeout: int = 120) -> str:
@@ -452,6 +491,12 @@ def enrich_durations(
     ``batch_size`` only sizes the yt-dlp batches; the API path is fixed at the
     50-id ceiling of ``videos.list``. It stays in the signature because callers
     pass it.
+
+    Both paths are time-capped and both stop rather than raise when the cap is
+    reached: a duration is optional metadata, and whatever is still missing at
+    the end falls to ``duration_from_title`` below — the same place a private
+    video has always landed. The API path inherits its cap from
+    :func:`_videos_details`; the yt-dlp path takes its own.
     """
     out = [dict(v) for v in videos]
     need = [i for i, v in enumerate(out) if v.get("durationSec") is None and v.get("nativeId")]
@@ -466,7 +511,14 @@ def enrich_durations(
             if got.get("durationSec") is not None:
                 out[i]["durationSec"] = got["durationSec"]
     else:
+        # The failure storm the module docstring names lives here: a bot-blocked
+        # yt-dlp fails every batch, and the per-id retry below then pays 60s per
+        # video. ~200 seconds for 50 videos, measured. So the retry is inside the
+        # budget too — exempting it would exempt the only part that gets slow.
+        budget = TimeBudget(_YTDLP_BUDGET_SEC)
         for start in range(0, len(need), batch_size):
+            if budget.expired():
+                break
             chunk = need[start : start + batch_size]
             urls = [out[i].get("url") or watch_url(out[i]["nativeId"]) for i in chunk]
             try:
@@ -488,6 +540,8 @@ def enrich_durations(
             except ParseError:
                 # One bad URL fails the whole batch, so retry the chunk one at a time.
                 for i in chunk:
+                    if budget.expired():
+                        break
                     try:
                         printed = _run_yt_dlp(
                             ["--print", "%(duration)s", "--no-playlist",

@@ -29,7 +29,7 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
-from app.providers.base import ParseError, normalize_video
+from app.providers.base import ParseError, TimeBudget, normalize_video
 
 PROVIDER_ID = "bili"
 PROVIDER_NAME = "哔哩哔哩"
@@ -44,6 +44,14 @@ _API = "https://api.bilibili.com"
 _PAGE_SIZE = 30
 _FAV_PAGE_SIZE = 20
 _MAX_PAGES = 60  # a 1800-item 收藏夹 is already absurd; stop rather than loop forever
+
+# The page cap and the time cap catch different failures, so both stay: the page
+# cap stops a *runaway* loop, this stops a *slow* one. 60 pages answer in ~20
+# seconds normally (~0.4s a page) and in 900 seconds when every one of them hits
+# the 15s timeout, and the page cap cannot tell those apart. 120 seconds holds
+# ~8 timed-out pages or ~300 normal ones.
+_PAGING_BUDGET_SEC = 120
+_PAGING_TIMEOUT_MSG = "B 站列表翻页超时，列表可能不完整，请稍后重试"
 
 # What the 风控 wall looks like from a datacenter IP, in the user's words. Not a
 # generic "request failed": from the VPS *every* bilibili request ends here, so
@@ -206,9 +214,17 @@ def _upper_name(mid: str | int) -> str:
 
 
 def _season_archives(mid: str | int, season_id: str | int) -> tuple[str, list[dict[str, Any]]]:
-    """合集. Pages until ``page.total`` is covered; returns (title, archives)."""
+    """合集. Pages until ``page.total`` is covered; returns (title, archives).
+
+    Running out of time raises rather than returning the pages it got: a
+    truncated 合集 looks exactly like a complete one, so a silent half import is
+    a wrong collection the user has no way to notice.
+    """
+    budget = TimeBudget(_PAGING_BUDGET_SEC)
     title, out = "", []
     for page_num in range(1, _MAX_PAGES + 1):
+        if budget.expired():
+            raise ParseError(_PAGING_TIMEOUT_MSG)
         data = _api_data(
             f"{_API}/x/polymer/web-space/seasons_archives_list?mid={mid}"
             f"&season_id={season_id}&sort_reverse=false"
@@ -225,9 +241,15 @@ def _season_archives(mid: str | int, season_id: str | int) -> tuple[str, list[di
 
 
 def _series_archives(mid: str | int, series_id: str | int) -> tuple[str, list[dict[str, Any]]]:
-    """系列/列表. Note ``page`` is ``{num,size,total}`` here, not the season shape."""
+    """系列/列表. Note ``page`` is ``{num,size,total}`` here, not the season shape.
+
+    Same time cap and the same reason to raise as :func:`_season_archives`.
+    """
+    budget = TimeBudget(_PAGING_BUDGET_SEC)
     out: list[dict[str, Any]] = []
     for pn in range(1, _MAX_PAGES + 1):
+        if budget.expired():
+            raise ParseError(_PAGING_TIMEOUT_MSG)
         data = _api_data(
             f"{_API}/x/series/archives?mid={mid}&series_id={series_id}"
             f"&only_normal=true&sort=desc&pn={pn}&ps={_PAGE_SIZE}"
