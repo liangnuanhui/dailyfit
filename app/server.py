@@ -49,9 +49,10 @@ from app.sync_github import status as sync_status
 from app.providers import (
     ParseError,
     enrich_durations,
-    enrich_library_videos,
+    merge_enriched_durations,
     parse_or_library,
     playlist_url,
+    select_library_batch,
     split_id,
     watch_url,
 )
@@ -67,10 +68,27 @@ PUBLIC_PREFIXES = (
 )
 PUBLIC_EXACT = frozenset({"/", "/index.html"})
 
-# /api/parse shells out to yt-dlp and can run for minutes without ever writing
-# the store, so it must not hold the write lock and stall every other request.
+# Two sets, two different meanings. Read the difference before adding to either:
+# confusing them is a silent lost update, not an error anyone will see.
+#
+#   UNLOCKED_API     never read-modify-writes the store, so no part of the
+#                    request needs the lock. /api/parse shells out to yt-dlp and
+#                    can run for minutes without ever writing.
+#   SELF_LOCKED_API  *does* write the store, but takes the lock itself so it can
+#                    let go of it around a slow network call. The handler is
+#                    responsible for its own `with store_lock():` blocks.
+#
+# A route that writes the store must never go into UNLOCKED_API. If it is slow
+# enough that holding the lock hurts, it belongs in SELF_LOCKED_API and has to
+# do the work: take a snapshot under the lock, release it, and after the slow
+# call re-enter and re-`load_store()` before merging — never write the stale
+# snapshot back wholesale (see docs/plans/2026-09-04-p2b05-hoist-locks.md §9).
 UNLOCKED_API = frozenset(
     {"/api/parse", "/api/auth/status", "/api/auth/login", "/api/auth/logout"}
+)
+
+SELF_LOCKED_API = frozenset(
+    {"/api/library/import", "/api/library/enrich-durations", "/api/sync/push"}
 )
 
 # 并课 pulls this many courses onto one date. An unbounded value is always a
@@ -182,6 +200,12 @@ class Handler(BaseHTTPRequestHandler):
         """
         if not path.startswith("/api/") or path in UNLOCKED_API:
             return nullcontext()
+        # Self-locked routes still touch the store — they just take the lock
+        # themselves, in shorter stretches, so a 20-minute import cannot freeze
+        # the whole site. Every route outside both sets is guarded exactly as
+        # before, for the whole request.
+        if path in SELF_LOCKED_API:
+            return nullcontext()
         return store_lock()
 
     def do_GET(self) -> None:  # noqa: N802
@@ -287,7 +311,23 @@ class Handler(BaseHTTPRequestHandler):
         if not self._require_auth(path, "POST"):
             return json_response(self, 401, {"error": "未登录", "authRequired": True})
 
-        store = load_store()
+        # Still unconditional, on purpose. load_store() is not a pure read — on a
+        # fresh box it imports the legacy JSON, runs migrations, and rewrites a
+        # missing mirror — so skipping it for the branches that ignore `store`
+        # would change what those requests do. Every branch below therefore sees
+        # the same call, with the same value, in the same place, as before.
+        #
+        # Only the lock around it moved, and only for SELF_LOCKED_API. The guard
+        # here reproduces today's state for everyone else:
+        #   UNLOCKED_API      no lock, exactly as before — /api/parse must not
+        #                     start blocking behind a writer just to read.
+        #   self-locked       this is the only thing holding the lock; it is
+        #                     released again before the slow call.
+        #   everything else   do_POST's _store_guard is already holding it on
+        #                     this thread, and store_lock() is re-entrant, so
+        #                     this is a counter bump and nothing else.
+        with nullcontext() if path in UNLOCKED_API else store_lock():
+            store = load_store()
 
         if path == "/api/parse":
             url = (data.get("url") or "").strip()
@@ -298,15 +338,27 @@ class Handler(BaseHTTPRequestHandler):
             return json_response(self, 200, result)
 
         if path == "/api/library/import":
-            return json_response(self, 200, self._import(store, data))
+            return json_response(self, 200, self._import(data))
 
         if path == "/api/library/enrich-durations":
+            # Self-locked, two phases. The snapshot above says who needs a
+            # duration; the enrich itself is the slow part and runs with no lock
+            # held; then we re-enter, re-read, and merge by id onto the *fresh*
+            # store. Writing `store` back here instead would undo every edit
+            # made while we were on the network.
             ids = data.get("videoIds")  # optional subset
-            stats = enrich_library_videos(store["library"]["videos"], ids)
-            save_store(store)
-            payload = state_payload(store)
+            batch = select_library_batch(store["library"]["videos"], ids)
+            enriched = enrich_durations(batch, limit=None)
+            with store_lock():
+                store = load_store()
+                filled = merge_enriched_durations(store["library"]["videos"], enriched)
+                save_store(store)
+                payload = state_payload(store)
             payload["auth"] = auth.auth_status(self._token())
-            payload["enrichStats"] = stats
+            payload["enrichStats"] = {
+                "requested": len(batch),
+                "withDuration": filled,
+            }
             return json_response(self, 200, payload)
 
         if path == "/api/export/md":
@@ -346,6 +398,12 @@ class Handler(BaseHTTPRequestHandler):
             return json_response(self, 200, payload)
 
         if path == "/api/sync/push":
+            # Self-locked, and the simplest of the three: push_store only reads
+            # the snapshot and never writes back, so there is nothing to merge
+            # and no reason to take the lock again afterwards. The lock was held
+            # just long enough to load `store` above. The upload may therefore
+            # carry a store that is a few seconds stale — a freshness question,
+            # not a correctness one, because nothing here is read-modify-write.
             result = push_store(store, message=data.get("message"))
             return json_response(self, 200, result)
 
@@ -445,7 +503,14 @@ class Handler(BaseHTTPRequestHandler):
         payload["auth"] = auth.auth_status(self._token())
         json_response(self, 200, payload)
 
-    def _import(self, store: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
+    def _import(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Self-locked: enrich first with no lock held, then write under one.
+
+        The enrich is the only slow part and it needs nothing from the store —
+        `videos` comes straight off the request body and `enrich_durations`
+        returns a brand-new list. So it runs first, outside the lock, and the
+        store is not even loaded until the write loop is ready to run.
+        """
         videos = data.get("videos") or []
         action = data.get("action") or "library_only"
         track_id = data.get("trackId")
@@ -453,6 +518,23 @@ class Handler(BaseHTTPRequestHandler):
         # default enrich all durations on import
         if data.get("enrichDurations", True):
             videos = enrich_durations(videos, limit=None)
+
+        with store_lock():
+            return self._import_write(videos, action, track_id, playlist)
+
+    def _import_write(
+        self,
+        videos: list[dict[str, Any]],
+        action: str,
+        track_id: Any,
+        playlist: dict[str, Any],
+    ) -> dict[str, Any]:
+        """The read-modify-write half of an import. Call with the lock held.
+
+        The store is loaded here, after the enrich, not before it: however long
+        the network took, this is the store as it is right now.
+        """
+        store = load_store()
 
         if playlist.get("id"):
             store["library"]["playlists"][playlist["id"]] = {
