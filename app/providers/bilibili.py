@@ -52,6 +52,8 @@ _MAX_PAGES = 60  # a 1800-item 收藏夹 is already absurd; stop rather than loo
 # ~8 timed-out pages or ~300 normal ones.
 _PAGING_BUDGET_SEC = 120
 _PAGING_TIMEOUT_MSG = "B 站列表翻页超时，列表可能不完整，请稍后重试"
+_FAV_TIMEOUT_MSG = "B 站收藏夹翻页超时，列表可能不完整，请稍后重试"
+_LIST_KIND_TIMEOUT_MSG = "B 站列表类型判定超时，无法确定这是合集还是系列，请稍后重试"
 
 # What the 风控 wall looks like from a datacenter IP, in the user's words. Not a
 # generic "request failed": from the VPS *every* bilibili request ends here, so
@@ -330,8 +332,18 @@ def _list_kind(mid: str, sid: str) -> str:
     """Is ``sid`` a 合集 or a 系列 for this UP? Probing is *not* safe here:
     ``seasons_archives_list`` ignores ``mid`` and happily returns a stranger's
     season for a series id. This endpoint lists both, scoped to the UP.
+
+    Time-capped like the paging loops, and it raises for the same reason even
+    though what it returns is a verdict rather than a collection. ``""`` here
+    means "asked, and it is not a series", and :func:`_parse_list` reads that as
+    permission to parse a 合集. "Did not finish asking" is *not* that verdict —
+    letting it return ``""`` would hand a 系列 to the season parser and quietly
+    produce the wrong playlist. The two must not share an exit.
     """
+    budget = TimeBudget(_PAGING_BUDGET_SEC)
     for page_num in range(1, _MAX_PAGES + 1):
+        if budget.expired():
+            raise ParseError(_LIST_KIND_TIMEOUT_MSG)
         data = _api_data(
             f"{_API}/x/polymer/web-space/seasons_series_list?mid={mid}"
             f"&page_num={page_num}&page_size=20"
@@ -361,8 +373,14 @@ def _parse_list(mid: str, sid: str, kind: str = "") -> dict[str, Any]:
 
 
 def _parse_fav(media_id: str) -> dict[str, Any]:
+    """收藏夹. Raises when it runs out of time — a 收藏夹 is a collection, and a
+    truncated one is indistinguishable from a complete one, so stopping quietly
+    would import half a 收藏夹 with nothing to show for the missing half."""
+    budget = TimeBudget(_PAGING_BUDGET_SEC)
     title, source, videos = "", "", []
     for pn in range(1, _MAX_PAGES + 1):
+        if budget.expired():
+            raise ParseError(_FAV_TIMEOUT_MSG)
         data = _api_data(
             f"{_API}/x/v3/fav/resource/list?media_id={media_id}&pn={pn}&ps={_FAV_PAGE_SIZE}"
         )

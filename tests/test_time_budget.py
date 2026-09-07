@@ -423,3 +423,95 @@ def test_bilibili_paging_within_budget_is_untouched():
     assert title == "核心训练"
     assert len(archives) == 1
     assert len(calls) == 1
+
+
+def test_favourites_paging_raises_rather_than_importing_half_a_collection():
+    """The last path that could silently produce a short collection: 60 pages at
+    15s is 900 seconds, and ``has_more`` is the only thing that stops it."""
+    clock = Clock()
+    calls: list = []
+    endless_fav = {
+        "code": 0,
+        "data": {
+            "info": {"title": "健身收藏"},
+            "medias": [{"bvid": "BV1xx411c7mD", "type": 2, "title": "Day 1", "duration": 600}],
+            "has_more": True,
+        },
+    }
+
+    with fake_clock(clock), slow_bili_get(clock, 15, endless_fav, calls):
+        msg = message_of(lambda: b._parse_fav("123"))
+
+    assert msg == b._FAV_TIMEOUT_MSG
+    assert "不完整" in msg
+    assert len(calls) == 8  # 120s at 15s a page
+    assert len(calls) < b._MAX_PAGES
+
+
+def test_a_list_kind_that_did_not_finish_asking_refuses_to_guess():
+    """``""`` from this function means "asked, and it is not a series", and
+    ``_parse_list`` reads that as permission to parse a 合集. A timeout must not
+    borrow that exit, or a 系列 gets parsed as a season and the user is handed
+    the wrong playlist with nothing to tell them so."""
+    clock = Clock()
+    calls: list = []
+    # Somebody else's lists, with a total big enough to keep the loop paging.
+    endless_lists = {
+        "code": 0,
+        "data": {
+            "items_lists": {
+                "seasons_list": [{"meta": {"season_id": 999}}],
+                "series_list": [{"meta": {"series_id": 888}}],
+                "page": {"total": 10000, "page_size": 20},
+            }
+        },
+    }
+
+    with fake_clock(clock), slow_bili_get(clock, 15, endless_lists, calls):
+        msg = message_of(lambda: b._list_kind("1", "42"))
+
+    assert msg == b._LIST_KIND_TIMEOUT_MSG
+    assert len(calls) == 8
+    assert len(calls) < b._MAX_PAGES
+
+
+def test_list_kind_still_answers_empty_when_it_did_finish_and_found_nothing():
+    """The other ``""`` — a real verdict, reached inside the budget, unchanged.
+    Only "did not finish" raises; "finished, no match" is still a plain answer."""
+    clock = Clock()
+    calls: list = []
+    one_page = {
+        "code": 0,
+        "data": {
+            "items_lists": {
+                "seasons_list": [{"meta": {"season_id": 999}}],
+                "series_list": [],
+                "page": {"total": 20, "page_size": 20},
+            }
+        },
+    }
+
+    with fake_clock(clock), slow_bili_get(clock, 0.4, one_page, calls):
+        assert b._list_kind("1", "42") == ""
+
+    assert len(calls) == 1
+
+
+def test_favourites_within_budget_is_untouched():
+    clock = Clock()
+    calls: list = []
+    one_page = {
+        "code": 0,
+        "data": {
+            "info": {"title": "健身收藏"},
+            "medias": [{"bvid": "BV1xx411c7mD", "type": 2, "title": "Day 1", "duration": 600}],
+            "has_more": False,
+        },
+    }
+
+    with fake_clock(clock), slow_bili_get(clock, 0.4, one_page, calls):
+        result = b._parse_fav("123")
+
+    assert result["title"] == "健身收藏"
+    assert [v["nativeId"] for v in result["videos"]] == ["BV1xx411c7mD"]
+    assert len(calls) == 1
