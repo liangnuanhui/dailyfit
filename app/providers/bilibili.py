@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import re
 from typing import Any
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
@@ -44,6 +45,11 @@ _PAGE_SIZE = 30
 _FAV_PAGE_SIZE = 20
 _MAX_PAGES = 60  # a 1800-item 收藏夹 is already absurd; stop rather than loop forever
 
+# What the 风控 wall looks like from a datacenter IP, in the user's words. Not a
+# generic "request failed": from the VPS *every* bilibili request ends here, so
+# the only useful thing to say is "use a YouTube link instead".
+_BLOCKED_MSG = "B 站解析在当前部署环境不可用（IP 被风控拦截），请改用 YouTube 链接"
+
 _BV_RE = re.compile(r"BV[0-9A-Za-z]{10}")
 _AV_RE = re.compile(r"av(\d+)", re.IGNORECASE)
 _ML_RE = re.compile(r"/ml(\d+)")
@@ -57,12 +63,34 @@ _TITLE_PREFIXES = ("合集·", "系列·")
 # --------------------------------------------------------------------------- http
 
 
+def _is_ip_blocked(e: BaseException) -> bool:
+    """Is this failure the IP-level 风控 wall, rather than an ordinary error?
+
+    Only the two shapes measured from the VPS count:
+
+    * HTTP 412 — what bilibili answers a blocked IP on every endpoint.
+    * a body that is not JSON — the 风控 HTML page served in place of the API
+      response, which ``json.loads`` reports as a ``ValueError``.
+
+    Deliberately narrow. A timeout or a 500 is bilibili having a bad day and
+    must keep saying so; calling those "your deployment is blocked" would hide
+    real outages behind a known limitation. Note ``-352`` is *not* here — see
+    the plan §7.1: it arrives inside a perfectly good HTTP 200 JSON body and
+    keeps flowing through :func:`_api_data` with bilibili's own message.
+    """
+    if isinstance(e, HTTPError):
+        return e.code == 412
+    return isinstance(e, ValueError)  # body was not JSON -> a 风控 HTML page
+
+
 def _api_get(url: str) -> dict[str, Any]:
     """The one network seam. Tests monkeypatch this; nothing else does IO."""
     try:
         with urlopen(Request(url, headers=_HEADERS), timeout=_TIMEOUT) as resp:
             return json.loads(resp.read().decode("utf-8") or "{}")
     except (OSError, ValueError) as e:  # URLError/HTTPError/timeout/bad JSON
+        if _is_ip_blocked(e):
+            raise ParseError(_BLOCKED_MSG) from e
         raise ParseError(f"B 站接口请求失败: {e}") from e
 
 
@@ -89,9 +117,14 @@ def _resolve_short(url: str) -> str:
         with build_opener(_NoRedirect).open(Request(url, headers=_HEADERS), timeout=_TIMEOUT) as r:
             return r.headers.get("Location") or url
     except OSError as e:
+        # A 302 arrives here as an error, and its Location is the answer we came
+        # for — so the happy path must be tried *before* any 风控 verdict, or
+        # every b23.tv link breaks the moment bilibili starts 412-ing us.
         loc = getattr(e, "headers", None) and e.headers.get("Location")
         if loc:
             return loc
+        if _is_ip_blocked(e):
+            raise ParseError(_BLOCKED_MSG) from e
         raise ParseError(f"短链解析失败: {e}") from e
 
 
