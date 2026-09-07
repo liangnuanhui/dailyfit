@@ -1,12 +1,41 @@
-"""YouTube provider: yt-dlp CLI, with oEmbed as the bot-blocked fallback."""
+"""YouTube provider: the official Data API v3 when a key is configured, yt-dlp otherwise.
+
+Two paths, and which one runs is decided by one thing only — whether
+``YOUTUBE_API_KEY`` is set (:func:`api_configured`). There is no feature flag,
+because "is there a key" already answers the question everywhere.
+
+* **With a key** every read goes to ``googleapis.com``: one ``videos.list``
+  request carries 50 ids and comes back in well under a second. That endpoint
+  authenticates by key, not by IP reputation, which is why it works from a
+  datacenter while yt-dlp does not.
+* **Without a key** nothing changes: the yt-dlp path below is exactly what it
+  was, so a laptop with no key keeps working the way it always did.
+
+Two rules that are load-bearing and easy to "tidy up" by accident:
+
+* **The API path must not fall back to yt-dlp.** In production yt-dlp answers
+  "Sign in to confirm you're not a bot" for every id, and the batch-then-retry
+  structure below turns that into ~200 seconds of failure for a 50-video
+  playlist — while holding the global store lock. Falling back to oEmbed is
+  fine (one 12s-capped call); falling back to yt-dlp is the outage.
+* **The API path must not copy the per-id retry.** That retry exists because a
+  single bad URL fails a whole yt-dlp batch. ``videos.list`` simply omits ids it
+  cannot serve and returns the rest, so retrying buys nothing and costs 4x.
+
+The key is read here and nowhere else. It never reaches a log, an exception
+message, or a response body — every API failure is mapped to one of the fixed
+Chinese strings below.
+"""
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from typing import Any
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.error import HTTPError
+from urllib.parse import parse_qs, quote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 from app.keywords import duration_from_title, refine_keywords
@@ -16,6 +45,22 @@ PROVIDER_ID = "yt"
 PROVIDER_NAME = "YouTube"
 
 _HOSTS = ("youtube.com", "youtu.be", "youtube-nocookie.com")
+
+# ---------------------------------------------------------------------- Data API
+
+_API_BASE = "https://www.googleapis.com/youtube/v3/"
+_API_TIMEOUT = 15
+_API_HEADERS = {"User-Agent": "ForgeBoard/1.0 (+https://workout.251125.xyz)"}
+_PAGE_SIZE = 50  # playlistItems maxResults ceiling
+_ID_CHUNK = 50  # videos.list takes at most 50 ids per request
+_MAX_PAGES = 40  # 2000 videos is already absurd; stop rather than loop forever
+
+# The user reads these verbatim (server.py -> 400 {"error": …} -> app.js), so they
+# are plain 中文 and they never interpolate anything — least of all the key.
+ERR_QUOTA = "YouTube 接口今日配额已用完，请明天再试"
+ERR_KEY = "YouTube API key 无效或未授权"
+ERR_NOT_FOUND = "找不到这个播放列表或视频，可能是私有的"
+ERR_NETWORK = "YouTube 接口请求超时"
 
 
 def matches(url: str) -> bool:
@@ -55,6 +100,152 @@ def playlist_url(native_playlist_id: str) -> str:
     return f"https://www.youtube.com/playlist?list={native_playlist_id}"
 
 
+# ------------------------------------------------------------------- api plumbing
+
+
+def _api_key() -> str:
+    return os.environ.get("YOUTUBE_API_KEY", "").strip()
+
+
+def api_configured() -> bool:
+    """The single "which path" question. Branches and tests ask only this."""
+    return bool(_api_key())
+
+
+def _error_reason(err: HTTPError) -> str:
+    """``{"error": {"errors": [{"reason": "quotaExceeded"}]}}`` -> ``quotaExceeded``.
+
+    A gateway can answer HTML instead; then we know only the status code, and
+    the caller maps on that. The body is never shown — it can echo the request
+    URL, and the request URL carries the key.
+    """
+    try:
+        body = json.loads(err.read().decode("utf-8", "replace") or "{}")
+        errors = ((body.get("error") or {}).get("errors")) or []
+        first = errors[0] if isinstance(errors, list) and errors else {}
+        return str(first.get("reason") or "").strip() if isinstance(first, dict) else ""
+    except Exception:
+        return ""
+
+
+def _http_error_message(err: HTTPError) -> str:
+    code = getattr(err, "code", None)
+    if code == 403:
+        return ERR_QUOTA if _error_reason(err) == "quotaExceeded" else ERR_KEY
+    if code == 400:
+        return ERR_KEY  # keyInvalid, and every other malformed-request shape
+    if code == 404:
+        return ERR_NOT_FOUND
+    return ERR_NETWORK
+
+
+def _api_get(path: str, params: dict[str, str]) -> dict[str, Any]:
+    """The one network seam of the API path. Tests monkeypatch this.
+
+    Raises only :class:`ParseError`, and only with the fixed strings above.
+    """
+    url = f"{_API_BASE}{path}?" + urlencode({**params, "key": _api_key()})
+    try:
+        with urlopen(Request(url, headers=_API_HEADERS), timeout=_API_TIMEOUT) as resp:
+            return json.loads(resp.read().decode("utf-8") or "{}")
+    except HTTPError as e:
+        raise ParseError(_http_error_message(e)) from None
+    except (OSError, ValueError):  # URLError / timeout / non-JSON body
+        raise ParseError(ERR_NETWORK) from None
+
+
+def _api_pages(path: str, params: dict[str, str]):
+    """Follow ``nextPageToken``, capped — a paging bug must not become a loop."""
+    token = ""
+    for _ in range(_MAX_PAGES):
+        page = _api_get(path, {**params, "pageToken": token} if token else params)
+        yield page
+        token = (page.get("nextPageToken") or "").strip()
+        if not token:
+            return
+
+
+_ISO_DURATION_RE = re.compile(
+    r"^P(?:(?P<days>\d+)D)?"
+    r"(?:T(?:(?P<hours>\d+)H)?(?:(?P<minutes>\d+)M)?(?:(?P<seconds>\d+)S)?)?$"
+)
+
+
+def _parse_iso8601_duration(text: Any) -> int | None:
+    """``PT1H2M3S`` -> ``3723``. Anything without a real length -> ``None``.
+
+    ``None`` (never ``0``) is the point: it lets ``normalize_video`` fall back to
+    ``duration_from_title``, exactly as a yt-dlp miss does. A live stream answers
+    ``P0D``, and a video the API would not serve has no ``contentDetails`` at all.
+    """
+    if not isinstance(text, str):
+        return None
+    m = _ISO_DURATION_RE.match(text.strip())
+    if not m:
+        return None
+    part = {k: int(v) for k, v in m.groupdict(default="0").items()}
+    total = part["days"] * 86400 + part["hours"] * 3600 + part["minutes"] * 60 + part["seconds"]
+    return total or None
+
+
+def _videos_details(native_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """``videos.list`` in 50-id requests -> ``{native_id: {title, durationSec}}``.
+
+    Ids the API will not serve (private, deleted) are simply absent from the
+    result; callers keep the entry and let the title fallback fill the duration.
+    No per-id retry — see the module docstring.
+    """
+    ids = [i for i in dict.fromkeys(native_ids) if i]
+    out: dict[str, dict[str, Any]] = {}
+    for start in range(0, len(ids), _ID_CHUNK):
+        chunk = ids[start : start + _ID_CHUNK]
+        payload = _api_get("videos", {"part": "snippet,contentDetails", "id": ",".join(chunk)})
+        for item in payload.get("items") or []:
+            native = (item.get("id") or "").strip()
+            if not native:
+                continue
+            out[native] = {
+                "title": ((item.get("snippet") or {}).get("title") or "").strip(),
+                "durationSec": _parse_iso8601_duration(
+                    (item.get("contentDetails") or {}).get("duration")
+                ),
+            }
+    return out
+
+
+def _channel_uploads_playlist(url: str) -> str | None:
+    """``/@handle`` or ``/channel/UC…`` -> that channel's uploads playlist id."""
+    parts = [p for p in (urlparse(url or "").path or "").split("/") if p]
+    if not parts:
+        return None
+    if parts[0].startswith("@"):
+        params = {"part": "contentDetails", "forHandle": parts[0]}
+    elif parts[0] == "channel" and len(parts) > 1:
+        params = {"part": "contentDetails", "id": parts[1]}
+    else:
+        return None
+    items = _api_get("channels", params).get("items") or []
+    if not items:
+        return None
+    related = (items[0].get("contentDetails") or {}).get("relatedPlaylists") or {}
+    return (related.get("uploads") or "").strip() or None
+
+
+def _playlist_title(playlist_id: str) -> str:
+    """Best effort. A nameless playlist is cosmetic; a missing one is caught by
+    ``playlistItems``, which is the authoritative call."""
+    try:
+        items = _api_get("playlists", {"part": "snippet", "id": playlist_id}).get("items") or []
+    except ParseError:
+        return ""
+    if not items:
+        return ""
+    return ((items[0].get("snippet") or {}).get("title") or "").strip()
+
+
+# ---------------------------------------------------------------------- yt-dlp
+
+
 def _run_yt_dlp(args: list[str], timeout: int = 120) -> str:
     try:
         proc = subprocess.run(
@@ -88,6 +279,9 @@ def _normalize(
     )
 
 
+# ----------------------------------------------------------------------- oembed
+
+
 def oembed_lookup(url: str) -> dict[str, Any] | None:
     """Title (and title-derived duration) via oEmbed — works when yt-dlp is bot-blocked."""
     native = native_id_from_url(url)
@@ -116,8 +310,15 @@ def oembed_lookup(url: str) -> dict[str, Any] | None:
 
 
 def quick_lookup(url: str) -> dict[str, Any] | None:
-    """oEmbed is far cheaper than spawning yt-dlp, so try it before a full parse."""
+    """oEmbed needs no key and answers from anywhere, so it stays the cheap fallback.
+
+    ``parse_or_library`` reaches here only after a full parse failed, which now
+    means "the Data API said no" — 1 unit spent, one 12s-capped call to go.
+    """
     return oembed_lookup(url)
+
+
+# ---------------------------------------------------------------------- parsing
 
 
 def parse_url(url: str) -> dict[str, Any]:
@@ -129,11 +330,58 @@ def parse_url(url: str) -> dict[str, Any]:
     # Explicit playlist page, or list= without a video id
     if "playlist" in path or (pl and not native_id_from_url(url)):
         return parse_playlist(url, pl)
+    # A channel page has no id of its own; the API can turn it into a playlist.
+    if api_configured() and not native_id_from_url(url):
+        uploads = _channel_uploads_playlist(url)
+        if uploads:
+            return parse_playlist(playlist_url(uploads), uploads)
     return parse_video(url)
+
+
+def _api_playlist(playlist_id: str) -> dict[str, Any]:
+    native_ids: list[str] = []
+    for page in _api_pages(
+        "playlistItems",
+        {"part": "contentDetails", "playlistId": playlist_id, "maxResults": str(_PAGE_SIZE)},
+    ):
+        for item in page.get("items") or []:
+            native = ((item.get("contentDetails") or {}).get("videoId") or "").strip()
+            if native:
+                native_ids.append(native)
+
+    details = _videos_details(native_ids)
+    title = _playlist_title(playlist_id) or "Playlist"
+    videos = []
+    for index, native in enumerate(native_ids, start=1):
+        got = details.get(native) or {}
+        videos.append(
+            normalize_video(
+                PROVIDER_ID,
+                native,
+                got.get("title") or native,
+                url=watch_url(native),
+                duration_sec=got.get("durationSec"),
+                playlist_id=playlist_id,
+                source_name=title,
+                playlist_index=index,
+            )
+        )
+    return {
+        "type": "playlist",
+        "playlistId": playlist_id,
+        "title": title,
+        "url": playlist_url(playlist_id),
+        "videos": videos,
+    }
 
 
 def parse_playlist(url: str, playlist_id: str | None = None) -> dict[str, Any]:
     playlist_id = playlist_id or playlist_id_from_url(url)
+    if api_configured():
+        if not playlist_id:
+            raise ParseError("未能从该 URL 解析出播放列表")
+        return _api_playlist(playlist_id)
+
     out = _run_yt_dlp(
         [
             "--flat-playlist",
@@ -161,9 +409,29 @@ def parse_playlist(url: str, playlist_id: str | None = None) -> dict[str, Any]:
     }
 
 
+def _api_video(url: str) -> dict[str, Any]:
+    native = native_id_from_url(url)
+    if not native:
+        raise ParseError("未能从该 URL 解析出视频")
+    got = _videos_details([native]).get(native)
+    if not got:
+        raise ParseError(ERR_NOT_FOUND)
+    return normalize_video(
+        PROVIDER_ID,
+        native,
+        got.get("title") or native,
+        url=watch_url(native),
+        duration_sec=got.get("durationSec"),
+        playlist_id=playlist_id_from_url(url),
+    )
+
+
 def parse_video(url: str) -> dict[str, Any]:
-    data = json.loads(_run_yt_dlp(["--dump-single-json", "--no-playlist", url], timeout=90))
-    v = _normalize(data, playlist_id=playlist_id_from_url(url))
+    if api_configured():
+        v = _api_video(url)
+    else:
+        data = json.loads(_run_yt_dlp(["--dump-single-json", "--no-playlist", url], timeout=90))
+        v = _normalize(data, playlist_id=playlist_id_from_url(url))
     if not v:
         raise ParseError("未能从该 URL 解析出视频")
     v["keywords"] = refine_keywords(v.get("title") or "")
@@ -179,45 +447,58 @@ def parse_video(url: str) -> dict[str, Any]:
 def enrich_durations(
     videos: list[dict[str, Any]], limit: int | None = None, batch_size: int = 12
 ) -> list[dict[str, Any]]:
-    """Fill missing durations via yt-dlp, batching several URLs per call."""
+    """Fill missing durations: one ``videos.list`` per 50 ids, or yt-dlp with no key.
+
+    ``batch_size`` only sizes the yt-dlp batches; the API path is fixed at the
+    50-id ceiling of ``videos.list``. It stays in the signature because callers
+    pass it.
+    """
     out = [dict(v) for v in videos]
     need = [i for i, v in enumerate(out) if v.get("durationSec") is None and v.get("nativeId")]
     if limit is not None:
         need = need[:limit]
 
-    for start in range(0, len(need), batch_size):
-        chunk = need[start : start + batch_size]
-        urls = [out[i].get("url") or watch_url(out[i]["nativeId"]) for i in chunk]
-        try:
-            printed = _run_yt_dlp(
-                ["--print", "%(id)s\t%(duration)s", "--no-playlist", *urls],
-                timeout=max(90, 30 * len(urls)),
-            )
-            by_native: dict[str, int] = {}
-            for line in printed.splitlines():
-                if "\t" not in line:
-                    continue
-                native, sec = line.split("\t", 1)
-                sec = sec.strip()
-                if sec.isdigit():
-                    by_native[native.strip()] = int(sec)
-            for i in chunk:
-                if out[i]["nativeId"] in by_native:
-                    out[i]["durationSec"] = by_native[out[i]["nativeId"]]
-        except ParseError:
-            # One bad URL fails the whole batch, so retry the chunk one at a time.
-            for i in chunk:
-                try:
-                    printed = _run_yt_dlp(
-                        ["--print", "%(duration)s", "--no-playlist",
-                         out[i].get("url") or watch_url(out[i]["nativeId"])],
-                        timeout=60,
-                    )
-                    sec = printed.strip().splitlines()[0].strip()
+    if api_configured():
+        # No per-id retry, and no yt-dlp fallback: an API error propagates.
+        details = _videos_details([out[i]["nativeId"] for i in need])
+        for i in need:
+            got = details.get(out[i]["nativeId"]) or {}
+            if got.get("durationSec") is not None:
+                out[i]["durationSec"] = got["durationSec"]
+    else:
+        for start in range(0, len(need), batch_size):
+            chunk = need[start : start + batch_size]
+            urls = [out[i].get("url") or watch_url(out[i]["nativeId"]) for i in chunk]
+            try:
+                printed = _run_yt_dlp(
+                    ["--print", "%(id)s\t%(duration)s", "--no-playlist", *urls],
+                    timeout=max(90, 30 * len(urls)),
+                )
+                by_native: dict[str, int] = {}
+                for line in printed.splitlines():
+                    if "\t" not in line:
+                        continue
+                    native, sec = line.split("\t", 1)
+                    sec = sec.strip()
                     if sec.isdigit():
-                        out[i]["durationSec"] = int(sec)
-                except (ParseError, IndexError):
-                    pass
+                        by_native[native.strip()] = int(sec)
+                for i in chunk:
+                    if out[i]["nativeId"] in by_native:
+                        out[i]["durationSec"] = by_native[out[i]["nativeId"]]
+            except ParseError:
+                # One bad URL fails the whole batch, so retry the chunk one at a time.
+                for i in chunk:
+                    try:
+                        printed = _run_yt_dlp(
+                            ["--print", "%(duration)s", "--no-playlist",
+                             out[i].get("url") or watch_url(out[i]["nativeId"])],
+                            timeout=60,
+                        )
+                        sec = printed.strip().splitlines()[0].strip()
+                        if sec.isdigit():
+                            out[i]["durationSec"] = int(sec)
+                    except (ParseError, IndexError):
+                        pass
 
     for v in out:
         if v.get("durationSec") is None:
