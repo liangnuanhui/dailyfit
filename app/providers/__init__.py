@@ -27,12 +27,14 @@ __all__ = [
     "enrich_library_videos",
     "looks_like_url",
     "make_id",
+    "merge_enriched_durations",
     "normalize_video",
     "parse_or_library",
     "parse_url",
     "playlist_url",
     "provider_name",
     "quick_lookup",
+    "select_library_batch",
     "split_id",
     "video_id_from_url",
     "watch_url",
@@ -189,18 +191,66 @@ def enrich_durations(
     return out
 
 
-def enrich_library_videos(
+def select_library_batch(
     library_videos: dict[str, dict[str, Any]], video_ids: list[str] | None = None
-) -> dict[str, Any]:
-    """Enrich store library videos in place; returns stats."""
+) -> list[dict[str, Any]]:
+    """Snapshot the library entries to enrich — copies, never live references.
+
+    The caller enriches this batch *outside* the store lock, so it must not hold
+    a reference into ``store["library"]["videos"]``: a dict handed out here and
+    mutated later would be writing to the store from off the lock.
+    """
     ids = video_ids if video_ids is not None else list(library_videos)
-    batch = [library_videos[vid] for vid in ids if vid in library_videos]
+    return [dict(library_videos[vid]) for vid in ids if vid in library_videos]
+
+
+def merge_enriched_durations(
+    library_videos: dict[str, dict[str, Any]], enriched: list[dict[str, Any]]
+) -> int:
+    """Write ``durationSec`` — and nothing else — back into ``library_videos``.
+
+    Pure in the sense that matters for testing: no I/O, no globals, both sides
+    passed in. Call it under the store lock, on a **freshly loaded** store.
+
+    Two rules, both of which only bite once the slow enrich runs off the lock:
+
+    * **Only ``durationSec``.** The enriched entries carry a whole stale copy of
+      the library record (title / url / keywords / …). Splatting that back would
+      undo any edit made to those fields while we were on the network. A missing
+      duration is not written either — ``None`` here means "still unknown", and
+      it must not clobber a duration someone else filled in meanwhile.
+    * **Never resurrect.** A video deleted during the wait is simply gone; a
+      naive ``library_videos[vid] = {...}`` would put it back.
+
+    Returns how many entries came back carrying a duration (the ``withDuration``
+    stat), which counts the enrich result, not what landed in the library.
+    """
     filled = 0
-    for v in enrich_durations(batch, limit=None):
+    for v in enriched:
         vid = v.get("id")
         if not vid:
             continue
-        library_videos[vid] = {**library_videos.get(vid, {}), **v, "id": vid}
-        if v.get("durationSec") is not None:
+        duration = v.get("durationSec")
+        if duration is not None:
             filled += 1
+        current = library_videos.get(vid)
+        if current is None or duration is None:
+            continue
+        library_videos[vid] = {**current, "durationSec": duration}
+    return filled
+
+
+def enrich_library_videos(
+    library_videos: dict[str, dict[str, Any]], video_ids: list[str] | None = None
+) -> dict[str, Any]:
+    """Enrich store library videos in place; returns stats.
+
+    The single-shot form: snapshot, enrich, merge, all in one call. Callers that
+    need the enrich to happen off the store lock (``/api/library/enrich-durations``)
+    drive the same three steps themselves so they can drop the lock in between.
+    """
+    batch = select_library_batch(library_videos, video_ids)
+    filled = merge_enriched_durations(
+        library_videos, enrich_durations(batch, limit=None)
+    )
     return {"requested": len(batch), "withDuration": filled}
