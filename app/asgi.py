@@ -37,6 +37,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.api.deps import unlocked
 from app.days_ops import DuplicateExtra
 from app.providers import ParseError
 from app.sync_github import SyncError
@@ -204,21 +205,21 @@ async def _unhandled(request: Request, exc: Exception) -> Response:
 
 
 # ---------------------------------------------------------------------------
-# router 装配点 —— 第二段往这里挂（spec §4）
+# router 装配（spec §4）
 # ---------------------------------------------------------------------------
 #
-#     from app.api import auth as auth_routes
-#     from app.api import days, library, state, sync
-#
-#     app.include_router(auth_routes.router)
-#     app.include_router(state.router)
-#     app.include_router(days.router)
-#     app.include_router(library.router)
-#     app.include_router(sync.router)
-#
 # **必须挂在下面那条裸路径兜底之前。** `@app.get("/{rel:path}")` 会吃掉一切，
-# 包括所有 `/api/*` 的 404 —— 注册早了，`GET /api/nope` 会去 static 目录里找
-# 一个叫 `api/nope` 的文件，而不是回 JSON 404。spec §5 第 4 行、§15。
+# 包括所有 `/api/*` 的 404 —— 注册晚了，`GET /api/state` 会去 static 目录里找
+# 一个叫 `api/state` 的文件，而不是进 router。spec §5 第 4 行、§15。
+
+from app.api import auth as auth_routes  # noqa: E402
+from app.api import days, library, state, sync  # noqa: E402
+
+app.include_router(auth_routes.router)
+app.include_router(state.router)
+app.include_router(days.router)
+app.include_router(library.router)
+app.include_router(sync.router)
 
 
 # ---------------------------------------------------------------------------
@@ -273,11 +274,19 @@ app.mount("/static", ForgeBoardStatic(directory=STATIC_DIR), name="static")
 
 @app.get("/", include_in_schema=False)
 @app.get("/index.html", include_in_schema=False)
+@unlocked
 def index() -> Response:
+    """spec §5 第 1/2 行：**无锁**。
+
+    `@unlocked` 在这里是**签字**，不是装饰：静态文件必须留在锁外，否则一次长导入
+    能让页面本身都打不开（`app/server.py:198-199`）。打上标记，§13.3 那条「遍历
+    所有路由、每条都要有锁形态」的断言才盖得住这两行。
+    """
     return serve_static("index.html")
 
 
 @app.get("/{rel:path}", include_in_schema=False)
+@unlocked
 def bare_asset(rel: str) -> Response:
     """裸路径兜底（`/favicon.svg`、`/app.js`）—— **必须是最后注册的路由**。
 
