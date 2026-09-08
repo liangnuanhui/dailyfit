@@ -1,7 +1,8 @@
 # ForgeBoard 公网部署方案（草案）
 
-> 状态：**讨论稿**，尚未实施。  
-> 更新：2026-07-24  
+> 状态：**当初的讨论稿，方案 B 已于 2026-07-31 落地**（RackNerd VPS + Docker + Caddy + 应用内口令，
+> 推 `main` 自动 CD）。本文保留下来是为了那几张选型对照表，**不要再拿它当"待办"读**。  
+> 更新：2026-07-24 · **2026-09-08 校正过时事实**（栈、入口、真相源、鉴权现状）  
 > 背景：本地 P1 已可在 `http://127.0.0.1:8765` 使用；需要「互联网随时打开」，且**仅本人**可增删改日历等操作。  
 > 资源：已有 **两台 VPS**。
 
@@ -14,11 +15,11 @@
 | 随时可开 | 浏览器访问固定 URL（手机/外出均可），不依赖自己的笔记本开机 |
 | 仅本人可写 | 添加休息、改视频、加练、导入 playlist、完成打卡等必须鉴权 |
 | 隐私 | 训练记录建议整站私有（读也不对公网匿名开放） |
-| 能力保留 | 需继续跑 Python 服务 + 读写 `data/store.json` + 本机/容器内 `yt-dlp` 出网解析 YouTube |
+| 能力保留 | 需继续跑 Python 服务 + 读写 `data/forgeboard.db` + 出网解析 YouTube（配了 `YOUTUBE_API_KEY` 走 Data API v3，否则回退容器内 `yt-dlp`） |
 
 | 约束 | 说明 |
 | --- | --- |
-| 当前栈 | stdlib HTTP + JSON 文件，无数据库、无账号体系 |
+| 当前栈 | **FastAPI + Uvicorn**（P2b-1）+ **SQLite `data/forgeboard.db`**（P2a，`store.json` 降级成 JSON 镜像兼首启种子）+ 单口令登录墙（P0），无多用户账号体系 |
 | 非目标（本期） | 多用户、社交、公开分享日历、复杂 CI/CD |
 | GitHub | 私有仓库只存代码；**不等于**网站已上线 |
 
@@ -35,10 +36,10 @@
 [ 入口 / 鉴权 ]     ← 挡陌生人；TLS 终结可在此
      │
      ▼
-[ 应用进程 ForgeBoard ]  ← python3 -m app.server（或反代到其后）
+[ 应用进程 ForgeBoard ]  ← python3 -m app（唯一入口；反代在其前）
      │
      ▼
-[ 持久磁盘 data/store.json ]  ← 必须卷持久化 + 备份
+[ 持久磁盘 data/forgeboard.db ]  ← 必须卷持久化 + 备份（store.json 是它的镜像）
      +
 [ yt-dlp + 出网 ]            ← 解析 YouTube
 ```
@@ -131,7 +132,8 @@
 - POST 解析 YouTube、导入片库、导出 md（若导出含敏感笔记也需保护）  
 - 未来的任何管理 API  
 
-P1 现状：**进程无鉴权**，完全依赖「谁能连到端口」。上公网后**必须**加上述一层。
+~~P1 现状：**进程无鉴权**，完全依赖「谁能连到端口」。~~ **已解决（P0）**：应用内 Session 口令
+（`FORGEBOARD_PASSWORD`）已上线，容器只绑 `127.0.0.1:8765`，公网入口是 Caddy + HTTPS。
 
 ---
 
@@ -172,7 +174,8 @@ P1 现状：**进程无鉴权**，完全依赖「谁能连到端口」。上公�
 与具体方案无关、上线前必须想清楚：
 
 1. **进程守护**  
-   - systemd 单元：`python3 -m app.server` 或 gunicorn 前反代（当前是自带 ThreadingHTTPServer）  
+   - 实际落地的是 Docker + `restart: unless-stopped`（`docker-compose.yml`），不是 systemd  
+   - 容器入口固定 `python3 -m app --no-reload`（Uvicorn，单 worker）。**不许改成直接调 `uvicorn` 命令行**——那会跳过启动时的陈旧库自检，见 `app/__main__.py`  
    - 崩溃自动拉起；日志进 journald 或文件  
 
 2. **监听地址**  
@@ -180,7 +183,7 @@ P1 现状：**进程无鉴权**，完全依赖「谁能连到端口」。上公�
    - 禁止无鉴权绑定 `0.0.0.0`  
 
 3. **持久化**  
-   - `data/store.json` 放在持久目录（非容器可写层）  
+   - `data/`（`forgeboard.db` + `-wal` / `-shm` + `store.json` 镜像）整目录放在持久卷上  
    - 部署更新代码时**不要覆盖** data 卷  
 
 4. **yt-dlp**  
@@ -258,8 +261,9 @@ P1 现状：**进程无鉴权**，完全依赖「谁能连到端口」。上公�
 | --- | --- |
 | `README.md` | 本地运行方式 |
 | `docs/plans/2026-07-24-forgeboard-p1.md` | P1 功能实现计划 |
-| `app/server.py` | 当前服务入口（默认 `127.0.0.1:8765`） |
-| `data/store.json` | 运行时真相源（部署时务必持久化） |
+| `app/__main__.py` | 当前服务入口 `python3 -m app`（默认 `127.0.0.1:8765`）；`app/asgi.py` 是 ASGI 应用，路由在 `app/api/` |
+| `data/forgeboard.db` | 运行时真相源（部署时务必持久化） |
+| `data/store.json` | JSON 镜像兼首启种子，**不再是真相源** |
 | `mockup/dashboard.html` | 早期 UI 原型，非生产入口 |
 
 ---
