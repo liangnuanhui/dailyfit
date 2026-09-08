@@ -3,7 +3,8 @@
 **这个文件需要 fastapi / uvicorn，所以整套测试要用 `.venv/bin/python -m tests.run` 跑。**
 裸 `python3` 起不来（本机是 PEP 668 externally-managed 的 3.14.7，装不进系统 Python）。
 
-这一段是纯增量：`app/server.py` 一个字节没动，现有 236 条测试一条没改。
+写于第一段（纯增量，`app/server.py` 一个字节没动）。第二段（下）删掉老壳之后，
+下文的 `app/server.py:NNN` 只是搬过来时的出处，不是活代码。
 下面测的全是新文件——`app/asgi.py` / `app/boot.py` / `app/payloads.py` /
 `app/api/{deps,schemas}.py`——而且全部用真实 socket + `http.client`，不引入 httpx。
 （`fastapi.testclient.TestClient` 要 httpx，而这套依赖里没有它，也不为它单独装。）
@@ -345,7 +346,7 @@ def test_bare_path_fallback_does_not_eat_registered_api_routes():
         status, body = srv.request("GET", "/api/_probe/ok")
         assert status == 200 and body["ok"] is True, (status, body)
 
-    # 兜底必须是**最后**一条路由，第二段挂真 router 时也得挂在它前面
+    # 兜底必须是**最后**一条路由；第二段挂真 router 时也确实挂在了它前面
     paths = [getattr(r, "path", None) for r in asgi_app.router.routes]
     assert paths[-1] == "/{rel:path}", paths
 

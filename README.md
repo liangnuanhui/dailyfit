@@ -29,21 +29,21 @@ python3 scripts/seed_store.py
 
 # 启动（默认开启热更新：改 app/**/*.py 或 static 后自动重启）
 python3 -m app
-# 或
-python3 -m app.server
 
 # 浏览器打开 http://127.0.0.1:8765
 ```
+
+`python3 -m app` 是**唯一**入口：陈旧数据库自检跑在绑定端口之前，直接调 `uvicorn` 命令行会绕过它。
 
 热更新说明：
 
 | 启动方式 | 行为 |
 | --- | --- |
-| `python3 -m app` / `python3 -m app.server` | **默认热更新 ON**（轮询 `app/` 下 `.py` 与 static） |
+| `python3 -m app` | **默认热更新 ON**（uvicorn watchfiles，盯 `app/` 与 `scripts/` 下的 `.py` 与 static） |
 | `FORGEBOARD_RELOAD=0 python3 -m app` | 关闭热更新 |
 | `python3 -m app --no-reload` | 关闭热更新 |
 
-改后端 `.py` 后终端会出现 `[reload] change detected` 并自动重启；前端 `static/` 保存后刷新浏览器即可（已 `Cache-Control: no-store`）。
+改后端 `.py` 后终端会出现 uvicorn 的 `Reloading...` 并自动重启；前端 `static/` 保存后刷新浏览器即可（已 `Cache-Control: no-store`）。
 
 ## 功能
 

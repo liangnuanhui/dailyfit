@@ -2,9 +2,9 @@
 
 **这个文件需要 fastapi / uvicorn，所以整套测试要用 `.venv/bin/python -m tests.run` 跑。**
 
-这一段仍然是纯增量：`app/server.py` 一个字节没动，现有测试一条没改。老壳的 15 条
-锁测试（`tests/test_lock_hoisting.py`）照旧守着老壳；这里守的是**新壳**同一批
-不变量——两份实现同时在跑，两份测试就都得在。
+写于第二段上半段（纯增量，老壳还在）。**下半段删掉 `app/server.py` 之后，这里
+就是唯一的实现了**：`tests/test_lock_hoisting.py` 的脚手架也换成了同一份
+`tests/boot.py`，两个文件守的是同一个壳的同一批不变量。
 
 三类断言，按重要性排：
 
@@ -17,24 +17,13 @@
    1 那条断言看不出来——只有探针能。
 3. **行为**：只改备注的 PATCH 不许动别的、enrich 的合并不许写回陈旧快照。
 
-**绝不碰真实 `data/`**：`Boot` 把 `models.DB_PATH` / `models.STORE_PATH` 指进
-临时目录（`tests/test_server_guards.py:47-52` 的写法），并且顺手把
-`FORGEBOARD_PASSWORD` 清掉——不然开发机上设了口令，这一整套就全 401。
+**绝不碰真实 `data/`**：`Boot`（`tests/boot.py`）把 `models.DB_PATH` /
+`models.STORE_PATH` 指进临时目录，并且顺手把 `FORGEBOARD_PASSWORD` 清掉——
+不然开发机上设了口令，这一整套就全 401。
 """
 
 from __future__ import annotations
 
-import json
-import os
-import socket
-import tempfile
-import threading
-import time
-from contextlib import closing
-from http.client import HTTPConnection
-from pathlib import Path
-
-import uvicorn
 from fastapi.routing import APIRoute
 from starlette.routing import Mount
 
@@ -121,146 +110,18 @@ def _registered() -> dict[tuple[str, str], APIRoute]:
 
 
 # ---------------------------------------------------------------------------
-# 脚手架
+# 脚手架 —— 共用的那份在 `tests/boot.py`（spec §13.1）
 # ---------------------------------------------------------------------------
+#
+# 这一份原来是本文件自己的第四份 `Boot`。第二段（下）把老壳那三份
+# （`test_server_guards.py` / `test_import_flow.py` / `test_lock_hoisting.py`）
+# 合并进 `tests/boot.py` 时，把这份也一并并了进去 —— 否则合并只做了一半，
+# 仓库里还是两份 uvicorn 脚手架各自漂移。
 
+from tests.boot import Boot, lock_is_free, patched, seed_two_videos  # noqa: E402
 
-def _free_port() -> int:
-    with closing(socket.socket()) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-def _lock_is_free(timeout: float = 5.0) -> bool:
-    """Can *another* thread take the store lock right now?
-
-    `threading.RLock` 不会告诉你它是不是被持着，而在本线程上问永远说「能」——
-    它可重入。所以要另起一个线程、带超时地问一次
-    （`tests/test_lock_hoisting.py:38-57` 的手法）。
-    """
-    got: list[bool] = []
-
-    def probe() -> None:
-        lock = models.store_lock()
-        acquired = lock.acquire(timeout=timeout)
-        got.append(acquired)
-        if acquired:
-            lock.release()
-
-    t = threading.Thread(target=probe)
-    t.start()
-    t.join(timeout=timeout + 5)
-    return bool(got) and got[0]
-
-
-def _seed_store() -> None:
-    store = models.empty_store()
-    for vid, title, duration in (("yt:a1", "A1", 600), ("yt:a2", "A2", None)):
-        store["library"]["videos"][vid] = {
-            "id": vid,
-            "provider": "yt",
-            "nativeId": vid.split(":", 1)[1],
-            "title": title,
-            "url": f"https://youtu.be/{vid.split(':', 1)[1]}",
-            "durationSec": duration,
-            "keywords": ["原始"],
-            "dayLabel": None,
-            "sourceName": "A",
-        }
-    store["tracks"]["A"]["queue"] = ["yt:a1", "yt:a2"]
-    models.save_store(store)
-
-
-class Boot:
-    """真的 uvicorn、真的 socket、临时端口、临时 store。
-
-    `FORGEBOARD_PASSWORD` 由这里管：默认清空（多数用例要的是开放模式），
-    传 `password=` 才开登录墙。开发机上恰好设了这个变量的话，不管这件事的测试
-    会整套 401。
-    """
-
-    def __init__(self, password: str | None = None):
-        self.password = password
-
-    def __enter__(self):
-        self._old_pw = os.environ.get("FORGEBOARD_PASSWORD")
-        if self.password is None:
-            os.environ.pop("FORGEBOARD_PASSWORD", None)
-        else:
-            os.environ["FORGEBOARD_PASSWORD"] = self.password
-
-        self._tmp = tempfile.TemporaryDirectory()
-        tmp = Path(self._tmp.name)
-        # SQLite 是事实来源：两个路径全局都指进临时目录，否则这套测试会写真实
-        # 的 data/（`tests/test_server_guards.py:47-52`）。
-        self._old_db, self._old_store = models.DB_PATH, models.STORE_PATH
-        models.DB_PATH = tmp / "forgeboard.db"
-        models.STORE_PATH = tmp / "store.json"
-        _seed_store()
-
-        self.port = _free_port()
-        config = uvicorn.Config(
-            asgi_app, host="127.0.0.1", port=self.port, log_level="error"
-        )
-        self.server = uvicorn.Server(config)
-        self.thread = threading.Thread(target=self.server.run, daemon=True)
-        self.thread.start()
-        deadline = time.time() + 20
-        while not self.server.started and time.time() < deadline:
-            time.sleep(0.02)
-        assert self.server.started, "uvicorn 没起来"
-        return self
-
-    def __exit__(self, *exc):
-        self.server.should_exit = True
-        self.thread.join(timeout=10)
-        models.DB_PATH, models.STORE_PATH = self._old_db, self._old_store
-        self._tmp.cleanup()
-        if self._old_pw is None:
-            os.environ.pop("FORGEBOARD_PASSWORD", None)
-        else:
-            os.environ["FORGEBOARD_PASSWORD"] = self._old_pw
-        return False
-
-    def raw(self, method: str, path: str, body=None, headers=None, timeout: float = 30):
-        conn = HTTPConnection("127.0.0.1", self.port, timeout=timeout)
-        raw = json.dumps(body).encode() if body is not None else None
-        head = dict(headers or {})
-        if raw:
-            head.setdefault("Content-Type", "application/json")
-        conn.request(method, path, body=raw, headers=head)
-        resp = conn.getresponse()
-        payload = resp.read()
-        status, hdrs = resp.status, dict(resp.getheaders())
-        conn.close()
-        return status, hdrs, payload
-
-    def request(self, method: str, path: str, body=None, headers=None, timeout: float = 30):
-        status, _, payload = self.raw(method, path, body, headers, timeout)
-        try:
-            return status, json.loads(payload or b"{}")
-        except ValueError:
-            return status, {"_raw": payload}
-
-    def store(self) -> dict:
-        return models.load_store()
-
-
-class patched:
-    """Swap a module attribute for the duration of a `with` block
-    （`tests/test_lock_hoisting.py:119-132`）。"""
-
-    def __init__(self, module, name: str, value):
-        self.module, self.name, self.value = module, name, value
-
-    def __enter__(self):
-        self.old = getattr(self.module, self.name)
-        setattr(self.module, self.name, self.value)
-        return self.value
-
-    def __exit__(self, *exc):
-        setattr(self.module, self.name, self.old)
-        return False
+_lock_is_free = lock_is_free
+_seed_store = seed_two_videos
 
 
 # ---------------------------------------------------------------------------

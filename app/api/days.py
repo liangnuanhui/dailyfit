@@ -5,13 +5,13 @@ spec §5 第 17/18/22 行：**三条都要鉴权、三条都是全程锁**。
 这里也不许挪（spec §5 表下的说明、附录 A.2）。
 
 --------------------------------------------------------------------------
-**是的，这些 handler 现在有两份**（`app/server.py:370-389`、`:420-504` 一份，
-这里一份），这是**有意的**：第二段上半段纯增量，老壳照常跑、老测试一条不改。
-去重在下半段删 `server.py` 时做。
+上半段写这些时老壳还在，两份并存；下半段删掉 `app/server.py` 之后，**这里是
+唯一的一份**。下文的 `app/server.py:NNN` 是搬过来时的出处，不是活代码。
 
 `load_store` / `save_store` / `ensure_day` 都绑成**本模块的模块级属性**，
-测试要能按属性打补丁（`tests/test_lock_hoisting.py:353` 那条「写入期间探针拿不到
-锁」就是打 `save_store`）。
+测试要能按属性打补丁（`tests/test_lock_hoisting.py` 那条
+`test_a_route_outside_both_sets_still_holds_the_lock_end_to_end` 打的就是
+`save_store`）。
 """
 
 from __future__ import annotations

@@ -3,63 +3,14 @@
 The library is keyed by namespaced id, so this is where a provider mix-up
 would show up: two sources landing on the same key, or a queue entry that no
 longer resolves to a video.
+
+P2b-1 第二段（下）：本地那份 `Boot`（`ThreadingHTTPServer(..., server.Handler)`）
+换成 `tests/boot.py` 里共用的 uvicorn 版（spec §13.1）。断言一条没动。
 """
 
 from __future__ import annotations
 
-import json
-import socket
-import tempfile
-import threading
-from contextlib import closing
-from http.client import HTTPConnection
-from http.server import ThreadingHTTPServer
-from pathlib import Path
-
-from app import models, server
-
-
-def _free_port() -> int:
-    with closing(socket.socket()) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-class Boot:
-    def __enter__(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        tmp = Path(self._tmp.name)
-        # SQLite is the source of truth now: redirect both module-level paths
-        # into the tempdir, or this suite would write into real data/.
-        self._old_db, self._old_store = models.DB_PATH, models.STORE_PATH
-        models.DB_PATH = tmp / "forgeboard.db"
-        models.STORE_PATH = tmp / "store.json"   # mirror also into the tempdir
-        models.save_store(models.empty_store())
-        self.port = _free_port()
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", self.port), server.Handler)
-        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
-        self.thread.start()
-        return self
-
-    def __exit__(self, *exc):
-        self.httpd.shutdown()
-        self.httpd.server_close()
-        self.thread.join(timeout=5)
-        models.DB_PATH, models.STORE_PATH = self._old_db, self._old_store
-        self._tmp.cleanup()
-        return False
-
-    def post(self, path: str, body: dict):
-        conn = HTTPConnection("127.0.0.1", self.port, timeout=30)
-        conn.request("POST", path, body=json.dumps(body).encode(),
-                     headers={"Content-Type": "application/json"})
-        resp = conn.getresponse()
-        payload = resp.read()
-        conn.close()
-        return resp.status, json.loads(payload or b"{}")
-
-    def store(self) -> dict:
-        return models.load_store()
+from tests.boot import Boot, seed_empty
 
 
 def _payload(provider: str, playlist_id: str, native_ids: list[str], durations: list[int]):
@@ -87,7 +38,7 @@ def _payload(provider: str, playlist_id: str, native_ids: list[str], durations: 
 
 
 def test_bilibili_playlist_imports_into_a_track():
-    with Boot() as app:
+    with Boot(seed=seed_empty) as app:
         status, body = app.post(
             "/api/library/import",
             _payload("bili", "season:1783342", ["BV1MB4y1r7fu", "BV1xK4y1R7fZ"], [183, 149]),
@@ -107,7 +58,7 @@ def test_bilibili_playlist_imports_into_a_track():
 
 def test_both_sources_coexist_in_one_track():
     """The point of namespacing: a mixed queue, and no key can collide."""
-    with Boot() as app:
+    with Boot(seed=seed_empty) as app:
         app.post("/api/library/import", _payload("bili", "season:1", ["BV1MB4y1r7fu"], [183]))
         app.post("/api/library/import", _payload("yt", "PLxxx", ["dQw4w9WgXcQ"], [212]))
 
@@ -121,7 +72,7 @@ def test_schedule_renders_a_mixed_queue():
     """A bilibili course must render with its real title, not a bare id."""
     from app.schedule import build_schedule
 
-    with Boot() as app:
+    with Boot(seed=seed_empty) as app:
         app.post("/api/library/import", _payload("bili", "season:1", ["BV1MB4y1r7fu"], [183]))
         app.post("/api/library/import", _payload("yt", "PLxxx", ["dQw4w9WgXcQ"], [212]))
 

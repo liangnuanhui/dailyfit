@@ -1,12 +1,12 @@
 """所有请求体的 Pydantic 模型，外加 `MAX_COURSE_COUNT` 和 `parse_iso_date`。
 
-spec §7。第一段只建模型，路由在第二段挂。
+spec §7。第一段只建模型，第二段上半段挂到路由上。
 
-`MAX_COURSE_COUNT` / `parse_iso_date` 在 `app/server.py:96` / `:99` 还有一份——
-和 `app/payloads.py` 同样的道理，第一段纯增量，去重在第二段删旧壳时做。
+`MAX_COURSE_COUNT` / `parse_iso_date` 曾在 `app/server.py:96` / `:99` 各有一份，
+第二段（下）删掉老壳之后，**这里是唯一的一份**。
 
 --------------------------------------------------------------------------
-## 用这些模型的两条规矩（handler 在第二段写，先把规矩钉在这里）
+## 用这些模型的两条规矩
 
 1. **`model_dump(exclude_unset=True)`，永远。** 现有 handler 全靠
    `if "x" in data:` 区分「没传」和「传了 null」，而 `null` 是有意义的值。

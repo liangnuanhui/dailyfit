@@ -5,9 +5,8 @@ spec §5 第 6-10 行：**五条都要鉴权、五条都是全程锁**。
 （对应今天 `app/server.py:209` 那一支）。
 
 --------------------------------------------------------------------------
-**是的，这些 handler 现在有两份**（`app/server.py:266-287` 一份、这里一份），
-这是**有意的**：P2b-1 第二段的上半段纯增量，老壳照常跑、老测试一条不改。
-去重在下半段删 `server.py` 时做。
+上半段写这些时老壳还在，两份并存；下半段删掉 `app/server.py` 之后，**这里是
+唯一的一份**。下文的 `app/server.py:NNN` 是搬过来时的出处，不是活代码。
 
 `load_store` 用 `from app.models import load_store` 绑成**本模块的模块级属性**，
 测试要能 `patched(state, "load_store", ...)`（`tests/test_lock_hoisting.py:119`

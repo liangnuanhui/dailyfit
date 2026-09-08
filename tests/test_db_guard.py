@@ -6,6 +6,18 @@
 
 指纹能识破它，正因为**旧代码碰不到数据库**：库里记着「我最后写出的镜像长什么
 样」，旧代码无从更新。反过来，四种放行情形一个都不能少，否则会误伤自己人。
+
+--------------------------------------------------------------------------
+P2b-1 第二段（下）：`guard_store_freshness` 从 `app/server.py` 搬到了
+`app/boot.py`，下面所有 `server.*` 跟着改成 `boot.*`。
+
+⚠️ **这里有两处按模块属性打的桩**（`boot.check_mirror_freshness` /
+`boot.adopt_mirror_fingerprint`），它们能生效的前提是 `app/boot.py` 用
+`from app.models import check_mirror_freshness, adopt_mirror_fingerprint` 把这
+两个名字绑成**本模块的模块级属性**，并且函数体里直接用裸名字调用。哪天有人把
+`app/boot.py` 改成 `models.check_mirror_freshness(...)`，**这两处桩就静默失效、
+测试照样绿**，而它们守的东西没了。spec §13.2、`app/boot.py` 的模块注释写死了
+这条约束；`tests/test_asgi_skeleton.py` 里有一条断言直接盯着它。
 """
 
 import hashlib
@@ -16,7 +28,7 @@ import tempfile
 from contextlib import contextmanager, redirect_stderr
 from pathlib import Path
 
-from app import db, models, server
+from app import boot, db, models
 from scripts.import_store_to_sqlite import import_json
 from tests.test_diff_render import _store
 
@@ -243,7 +255,7 @@ def test_empty_db_starts_normally():
 def test_corrupt_db_is_not_mistaken_for_a_stale_one():
     """库损坏时抛的是 sqlite3.DatabaseError，不是 StaleDatabaseError。
 
-    调用方（server.guard_store_freshness）分别接住这两种，各给各的处置说明，
+    调用方（boot.guard_store_freshness）分别接住这两种，各给各的处置说明，
     谁都不许漏成 traceback。
     """
     with _sandbox():
@@ -420,7 +432,7 @@ def _exclusive_lock(path: Path):
 def _guard(err: io.StringIO) -> None:
     """跑一次启动自检，stderr 收进 err；SystemExit 直接冒出去让测试断言。"""
     with redirect_stderr(err):
-        server.guard_store_freshness()
+        boot.guard_store_freshness()
 
 
 def test_guard_passes_when_the_db_is_merely_locked():
@@ -450,19 +462,19 @@ def test_guard_passes_when_the_freshness_check_itself_hits_a_locked_db():
     """自检本身撞上 OperationalError 也是放行——活性问题，不是陈旧问题。"""
     with _sandbox():
         models.save_store(_store())
-        original = server.check_mirror_freshness
+        original = boot.check_mirror_freshness
 
         def _locked() -> None:
             raise sqlite3.OperationalError("database is locked")
 
-        server.check_mirror_freshness = _locked
+        boot.check_mirror_freshness = _locked
         err = io.StringIO()
         try:
             _guard(err)
         except SystemExit:
             assert False, "打不开 ≠ 陈旧，不许拒绝启动"
         finally:
-            server.check_mirror_freshness = original
+            boot.check_mirror_freshness = original
 
         assert "跳过" in err.getvalue()               # 但要说清楚这次没检查
 
@@ -490,19 +502,19 @@ def test_guard_survives_an_exploding_adoption():
     """认领是锦上添花：它炸了只能让防呆晚一轮武装，不许升级成服务起不来。"""
     with _sandbox():
         models.save_store(_store())
-        original = server.adopt_mirror_fingerprint
+        original = boot.adopt_mirror_fingerprint
 
         def _boom(*a, **kw):
             raise RuntimeError("认领时磁盘炸了")
 
-        server.adopt_mirror_fingerprint = _boom
+        boot.adopt_mirror_fingerprint = _boom
         err = io.StringIO()
         try:
             _guard(err)
         except SystemExit:
             assert False, "认领失败不许拦住启动"
         finally:
-            server.adopt_mirror_fingerprint = original
+            boot.adopt_mirror_fingerprint = original
 
         assert "认领失败" in err.getvalue()
 
@@ -627,5 +639,5 @@ def test_unreadable_mirror_does_not_blow_up_the_startup_guard():
             models.check_mirror_freshness()          # 不抛就是通过
             err = io.StringIO()
             with redirect_stderr(err):
-                server.guard_store_freshness()       # 不 SystemExit、不 traceback
+                boot.guard_store_freshness()         # 不 SystemExit、不 traceback
             assert "Traceback" not in err.getvalue()

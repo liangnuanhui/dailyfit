@@ -1,7 +1,7 @@
 """启动自检。从 `app/server.py` 原样搬来，逻辑一个字没改。
 
-P2b-1 第一段是纯增量：`server.py` 里那份 `guard_store_freshness` **仍然在**，
-两份暂时并存。去重在第二段（抄路由、删旧壳）做。
+第一段建这个文件时 `server.py` 里那份还在，两份并存；第二段（下）删掉老壳之后，
+**这里是唯一的一份**，唯一的调用点是 `app/__main__.py:main()`（每个进程一次）。
 
 --------------------------------------------------------------------------
 下面这两行 import 是**约束，不是风格**，改写法会静默拆掉 27 条测试的一半：
@@ -11,8 +11,8 @@ P2b-1 第一段是纯增量：`server.py` 里那份 `guard_store_freshness` **�
 
 `tests/test_db_guard.py` 用 `server.check_mirror_freshness = _locked` /
 `server.adopt_mirror_fingerprint = _boom` 这种模块属性赋值来打桩
-（`:453`、`:458`、`:465`、`:493`、`:498`、`:505`）。第二段把那些测试指到
-`boot.*` 之后，它们打的就是**这个模块**的属性——所以这两个名字必须在这里被
+（`tests/test_db_guard.py:453` 起的两处）。第二段（下）已经把那些测试指到
+`boot.*`，它们打的就是**这个模块**的属性——所以这两个名字必须在这里被
 `from ... import` 绑成模块级名字，函数体里也必须直接用裸名字调用。
 
 **反例，不许这么写**：`from app import models` 之后写 `models.check_mirror_freshness()`。

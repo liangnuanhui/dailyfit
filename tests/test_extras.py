@@ -18,14 +18,14 @@ def store_paths_in_tempdir():
     never means to touch disk. The one exception is ``state_payload``, which
     calls ``save_store`` when ``hydrate_store_extras`` fills something in — and
     the only thing standing between that call and the real database is a
-    ``patch("app.server.save_store")`` naming one specific module.
+    ``patch("app.payloads.save_store")`` naming one specific module.
 
     Patching by module name is fragile in exactly the way that matters here: if
-    ``state_payload`` ever moves to another module (P2b-1 moves it to
-    ``app/payloads.py``), the patch silently stops applying, the real
-    ``save_store`` runs, and the test writes into someone's actual training
-    records — while still passing, because it asserts about network calls, not
-    about writes.
+    ``state_payload`` ever moves to another module again (P2b-1 已经把它从
+    ``app/server.py`` 搬到了 ``app/payloads.py``，补丁目标也跟着改了), the
+    patch silently stops applying, the real ``save_store`` runs, and the test
+    writes into someone's actual training records — while still passing,
+    because it asserts about network calls, not about writes.
 
     So redirect the paths too. Belt and braces: with the patch in place this is
     redundant, and that is the point — it keeps being true after the patch
@@ -251,7 +251,7 @@ def test_repair_unknown_extra_keeps_url_if_fetch_fails():
 
 
 def test_state_payload_does_not_network_repair_extras():
-    from app.server import state_payload
+    from app.payloads import state_payload
 
     store = base_store()
     store["days"]["2026-07-24"] = _day_with_extra(
@@ -269,7 +269,7 @@ def test_state_payload_does_not_network_repair_extras():
 
     with (
         store_paths_in_tempdir(),
-        patch("app.server.save_store"),
+        patch("app.payloads.save_store"),
         patch("app.providers.youtube.parse_url", no_parse),
         patch("app.providers.youtube.oembed_lookup", no_oembed),
     ):
