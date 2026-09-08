@@ -1,5 +1,5 @@
 # ForgeBoard — single-user workout board
-FROM python:3.12-slim-bookworm
+FROM python:3.14-slim-bookworm
 
 # yt-dlp: parse YouTube titles / durations
 RUN apt-get update \

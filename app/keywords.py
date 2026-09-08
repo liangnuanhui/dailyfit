@@ -193,6 +193,11 @@ def _modelscope_chat(title: str) -> dict[str, Any]:
         headers={
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
+            # 唯一一处曾经发默认 UA 的出站请求。默认 UA 里带 Python 版本号
+            # （`Python-urllib/3.x`），运行时一升级它就跟着变——而这个项目已经
+            # 被 UA 敏感性咬过一次（见 providers/bilibili.py 顶部注释）。钉死它，
+            # 换 Python 版本对出站行为就是零影响。
+            "User-Agent": "ForgeBoard/1.0 (+https://workout.251125.xyz)",
         },
         method="POST",
     )
