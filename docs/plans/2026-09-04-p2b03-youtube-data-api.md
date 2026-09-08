@@ -1,6 +1,6 @@
 # P2b-0.3 · 视频解析换 YouTube Data API + B 站降级 — 设计
 
-> 状态：设计已定，未开工 · 记录日期：2026-09-04
+> 状态：**已交付** · 设计记录：2026-09-04 · 上线：2026-09-07（PR #4，`453b7ea`）
 > 上游：`docs/plans/2026-09-03-handoff.md` §6「P2b-0.3」、`docs/future-fastapi-uvicorn.md`
 > 前置：P2a ✅（SQLite）、P2b-0 ✅（数据层加固）。数据层与 HTTP 层这次**都不动**。
 > 后续：P2b-0.5（慢调用移出全局锁）、P2b-1（FastAPI）
