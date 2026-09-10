@@ -15,9 +15,10 @@ P2b-0.5 之后，锁**有三种形态**，D1 要求逐条搬过来、一条都�
 | **自管锁** | 在 `SELF_LOCKED_API` 里（`:90-92`），`_store_guard` 对它返回 `nullcontext()`（`:207-208`），handler 自己 `with store_lock():` 只罩读—改—写那一小段 | handler 上打 `@self_locked`，**函数体里自己** `with store_lock():` |
 | **无锁** | 在 `UNLOCKED_API` 里（`:86-88`），或压根不是 `/api/*`（`:201-202`） | handler 上打 `@unlocked`，函数体里**也不加锁** |
 
-**⚠️ 给「自管锁」那三条（`/api/library/import`、`/api/library/enrich-durations`、
-`/api/sync/push`）加上全程锁，就等于把 P2b-0.5 白做。** 锁会重新罩住整个请求，
-一次导入又能冻住整站——而且**测试全绿、页面正常、`/docs` 里 22 条一条不少**，
+**⚠️ 给「自管锁」那两条（`/api/library/import`、`/api/library/enrich-durations`）
+加上全程锁，就等于把 P2b-0.5 白做。**（原本是三条，`/api/sync/push` 随 P3-0 删掉
+云同步一起没了。）锁会重新罩住整个请求，
+一次导入又能冻住整站——而且**测试全绿、页面正常、`/docs` 里一条不少**，
 只有真去导一个大 playlist 才会发现。它们要的是：慢调用在锁外做完，再进锁重新
 `load_store()` 并按 id 合并（`app/server.py:343-362` 的 enrich、`:506-523` 的
 import 就是这个形状）。

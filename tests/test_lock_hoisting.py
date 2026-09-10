@@ -18,12 +18,13 @@ P2b-1 第二段（下）的两处改动：
 
 1. 脚手架换成 `tests/boot.py` 那份共用的 uvicorn `Boot`（spec §13.1）。补丁目标
    跟着 handler 走：`server.enrich_durations` → `app.api.library`、
-   `server.push_store` → `app.api.sync`、`server.save_store` → `app.api.days`。
+   `server.save_store` → `app.api.days`。（`server.push_store` → `app.api.sync`
+   那一支随 P3-0 删掉云同步一起没了。）
 2. **原来断言 `Handler._store_guard(path)` 返回值和两个 frozenset 成员关系的那
    两条不在了**，因为它们断言的东西（`UNLOCKED_API` / `SELF_LOCKED_API` /
    `_store_guard`）随 `app/server.py` 一起删掉了。接替它们的是
    `tests/test_api_routes.py::test_lock_shape_matches_the_spec_table`
-   —— 逐行核对全部 21 条路由的锁形态，比原来的集合成员关系强（spec §13.3）。
+   —— 逐行核对全部路由的锁形态，比原来的集合成员关系强（spec §13.3）。
    原名和接替关系记在这里，免得以后有人以为是删着玩的：
 
    | 原测试 | 接替者 |
@@ -41,7 +42,6 @@ from __future__ import annotations
 from app import models
 from app.api import days as days_routes
 from app.api import library as library_routes
-from app.api import sync as sync_routes
 from app.providers import merge_enriched_durations, select_library_batch
 from tests.boot import Boot, lock_is_free, patched
 
@@ -228,21 +228,6 @@ def test_enrich_durations_does_not_hold_the_lock_while_enriching():
             status, payload = app.request("POST", "/api/library/enrich-durations", {})
         assert status == 200, payload
         assert seen == [True], "enrich-durations held the store lock across the enrich"
-
-
-def test_sync_push_does_not_hold_the_lock_while_uploading():
-    with Boot() as app:
-        seen: list[bool] = []
-
-        def slow_push(store, message=None):
-            seen.append(_lock_is_free())
-            return {"ok": True, "commit": "deadbeef", "path": "p", "repo": "r"}
-
-        with patched(sync_routes, "push_store", slow_push):
-            status, payload = app.request("POST", "/api/sync/push", {})
-        assert status == 200, payload
-        assert payload["commit"] == "deadbeef", payload
-        assert seen == [True], "sync/push held the store lock across the upload"
 
 
 # --------------------------------------------------------------------------

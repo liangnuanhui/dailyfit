@@ -120,12 +120,6 @@ class EnrichIn(BaseModel):
     videoIds: list[str] | None = None
 
 
-class ExportMdIn(BaseModel):
-    """`/api/export/md` 一个字段都不读。留着是为了「每条路由都有模型」这条规矩。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-
 class SwapIn(BaseModel):
     """`app/server.py:371-372` 两种写法都收，所以这里用 AliasChoices 兜。"""
 
@@ -147,31 +141,6 @@ class CompleteIn(BaseModel):
     @classmethod
     def _iso(cls, v: Any) -> str:
         return parse_iso_date(v)
-
-
-class StoreImportIn(BaseModel):
-    """`app/server.py:392-394`：必须是 dict 且带 `tracks`，否则 400 「无效的 store JSON」。"""
-
-    model_config = ConfigDict(extra="forbid")
-    store: dict[str, Any]
-
-    @field_validator("store")
-    @classmethod
-    def _has_tracks(cls, v: dict[str, Any]) -> dict[str, Any]:
-        if "tracks" not in v:
-            raise ValueError("无效的 store JSON")
-        return v
-
-
-class SyncPushIn(BaseModel):
-    """`app/server.py:407`：`data.get("message")`。
-
-    spec §7.2 的模型清单漏了这一条（它只列到 `StoreImportIn`），但
-    `/api/sync/push` 确实读了一个字段，不建模就没法挂 body。
-    """
-
-    model_config = ConfigDict(extra="forbid")
-    message: str | None = None
 
 
 class DayPatch(BaseModel):

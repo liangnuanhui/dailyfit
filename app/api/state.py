@@ -1,6 +1,7 @@
-"""只读的五条 GET：`/api/{state,schedule,review/weeks,sync/status,store/export}`。
+"""只读的四条 GET：`/api/{state,schedule,review/weeks,store/export}`。
 
-spec §5 第 6-10 行：**五条都要鉴权、五条都是全程锁**。
+spec §5 第 6-10 行原本是五条（第 9 行 `/api/sync/status` 已随云同步一起删除，
+P3-0）：**剩下四条都要鉴权、都是全程锁**。
 全程锁 = handler 上打 `@store_guard`，锁罩住整个 handler
 （对应今天 `app/server.py:209` 那一支）。
 
@@ -23,9 +24,8 @@ from app.api.deps import require_auth, store_guard
 from app.models import load_store
 from app.payloads import state_payload
 from app.schedule import build_schedule, review_weeks
-from app.sync_github import status as sync_status
 
-# 五条全要鉴权，所以挂在 router 上（spec §6：**鉴权是依赖，锁是装饰器**）。
+# 四条全要鉴权，所以挂在 router 上（spec §6：**鉴权是依赖，锁是装饰器**）。
 # 需要 token 值的 handler 再自己 `Depends(require_auth)` 拿一次——FastAPI 对同一
 # 个依赖有请求级缓存，只会真的跑一次。
 router = APIRouter(tags=["state"], dependencies=[Depends(require_auth)])
@@ -59,19 +59,6 @@ def get_review_weeks(n: int = 12):
     """`app/server.py:280-282`：`?n=` 缺省 12。"""
     store = load_store()
     return {"weeks": review_weeks(store, n)}
-
-
-@router.get("/api/sync/status")
-@store_guard
-def get_sync_status():
-    """`app/server.py:283-284`。
-
-    这条用不上 `store`，但 `load_store()` 照旧无条件跑一次：它**不是纯读**
-    （空库时会导入遗留 JSON、跑迁移、补写镜像），跳过它就改变了这个请求做的事。
-    `app/server.py:314-318` 的注释解释的是同一件事。
-    """
-    load_store()
-    return sync_status()
 
 
 @router.get("/api/store/export")

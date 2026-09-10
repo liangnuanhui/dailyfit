@@ -150,7 +150,7 @@
 
 备份示例思路（实施阶段再写脚本）：
 
-- 每日 `data/store.json`（及可选 `workout.md`）rsync / object storage / 加密后进私有 git **不推荐明文长期推含隐私的笔记**  
+- 每日 `data/store.json` rsync / object storage / 加密后进私有 git **不推荐明文长期推含隐私的笔记**  
 - 保留最近 N 份时间戳副本  
 
 ### 5.2 入口与应用分离（可选）

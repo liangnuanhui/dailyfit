@@ -27,12 +27,6 @@ suite，叫那个名字它会被当成一个测试文件跑。
 
 默认清空（多数用例要的是开放模式）。开发机上恰好设了这个变量的话，不管这件事的
 测试会整套 401 而不是报出真正的原因。传 `password=` 才开登录墙。
-
-## ⚠️ `app/export_md.py:13` 的 `ROOT` **不跟** `models.DB_PATH` 进临时目录
-
-`export_markdown()` 真的会写**仓库根**的 `workout.md`。所以碰
-`POST /api/export/md` 的测试必须用 `patched(library_routes, "export_markdown", ...)`
-替身，否则跑一次测试就把仓库写脏了。
 """
 
 from __future__ import annotations

@@ -1377,9 +1377,6 @@
           <h1>训练计划</h1>
           <p>${touchHelp}</p>
         </div>
-        <div class="top-actions">
-          <button class="btn primary" type="button" id="export-md">导出 Markdown</button>
-        </div>
       </div>
       <div class="card" style="margin-bottom:16px">
         <div class="cal-toolbar">
@@ -1448,14 +1445,6 @@
     };
     $("#swap-cancel").onclick = () => {
       exitSwapMode("已退出交换");
-    };
-    $("#export-md").onclick = async () => {
-      try {
-        const res = await api("/api/export/md", { method: "POST", body: "{}" });
-        toast("已导出 " + res.path);
-      } catch (e) {
-        toast(e.message);
-      }
     };
   }
 
@@ -1586,16 +1575,9 @@
     $("#view-log").innerHTML = `
       <div class="topbar">
         <div><h1>训练记录</h1><p>截至今天的完成 / 休息 / 计划流水（新→旧）。</p></div>
-        <div class="top-actions">
-          <button class="btn" type="button" id="export-md-2">导出 Markdown</button>
-        </div>
       </div>
       <div class="card"><div class="timeline">${html || "<p style='color:var(--muted)'>暂无记录</p>"}</div></div>`;
     bindOpen($("#view-log"));
-    $("#export-md-2").onclick = async () => {
-      const res = await api("/api/export/md", { method: "POST", body: "{}" });
-      toast("已导出 " + res.path);
-    };
   }
 
   function renderReview() {
@@ -1934,78 +1916,40 @@
 
   function renderAccount() {
     const authInfo = state.data?.auth || state.auth;
-    const sync = state.data?.sync || { configured: false };
 
     $("#view-account").innerHTML = `
       <div class="topbar">
         <div>
-          <h1>账号 / 同步</h1>
-          <p>单用户密码保护 + 可选 GitHub 私有仓库同步 store.json。</p>
+          <h1>账号</h1>
+          <p>密码保护与本地备份。</p>
         </div>
       </div>
-      <div class="grid-2">
-        <div class="card">
-          <h2>账号</h2>
-          <p style="color:var(--muted);font-size:13px;line-height:1.5">
-            状态：${
-              authInfo.authRequired
-                ? authInfo.authenticated
-                  ? '<span class="pill ok">已登录</span>'
-                  : '<span class="pill ember">未登录</span>'
-                : '<span class="pill acid">开放模式（未设置密码）</span>'
-            }
-          </p>
-          <p class="hint">设置环境变量 <code>FORGEBOARD_PASSWORD</code> 后重启服务即可启用登录墙。</p>
-          <div class="top-actions" style="margin-top:14px">
-            ${
-              authInfo.authRequired && authInfo.authenticated
-                ? `<button class="btn danger" type="button" id="logout-btn">退出登录</button>`
-                : ""
-            }
-          </div>
-        </div>
-        <div class="card">
-          <h2>云同步（GitHub）</h2>
-          <p style="color:var(--muted);font-size:13px;line-height:1.5">
-            ${
-              sync.configured
-                ? `已配置 · <code>${escapeHtml(sync.repo || "")}</code><br/>路径 <code>${escapeHtml(
-                    sync.path || ""
-                  )}</code> · 分支 <code>${escapeHtml(sync.branch || "main")}</code>`
-                : "未配置。需环境变量 <code>GITHUB_TOKEN</code> + <code>GITHUB_REPO</code>（如 liangnuanhui/dailyfit）。可选 <code>GITHUB_STORE_PATH</code>、<code>GITHUB_BRANCH</code>。"
-            }
-          </p>
-          <div class="top-actions" style="margin-top:14px">
-            <button class="btn primary" type="button" id="sync-push" ${
-              sync.configured ? "" : "disabled"
-            }>推送到 GitHub</button>
-            <button class="btn" type="button" id="sync-pull" ${
-              sync.configured ? "" : "disabled"
-            }>从 GitHub 拉取</button>
-          </div>
-          <p class="hint">拉取会覆盖本地 store，请先推送或导出备份。</p>
+      <div class="card">
+        <h2>账号</h2>
+        <p style="color:var(--muted);font-size:13px;line-height:1.5">
+          状态：${
+            authInfo.authRequired
+              ? authInfo.authenticated
+                ? '<span class="pill ok">已登录</span>'
+                : '<span class="pill ember">未登录</span>'
+              : '<span class="pill acid">开放模式（未设置密码）</span>'
+          }
+        </p>
+        <p class="hint">设置环境变量 <code>FORGEBOARD_PASSWORD</code> 后重启服务即可启用登录墙。</p>
+        <div class="top-actions" style="margin-top:14px">
+          ${
+            authInfo.authRequired && authInfo.authenticated
+              ? `<button class="btn danger" type="button" id="logout-btn">退出登录</button>`
+              : ""
+          }
         </div>
       </div>
       <div class="card" style="margin-top:16px">
         <h2>本地备份</h2>
-        <p style="color:var(--muted);font-size:13px">下载 / 上传完整 <code>store.json</code>（换设备或灾备）。</p>
+        <p style="color:var(--muted);font-size:13px">下载完整 <code>store.json</code>（换设备或灾备）。</p>
         <div class="top-actions" style="margin-top:12px">
           <button class="btn" type="button" id="dl-store">下载 store.json</button>
-          <label class="btn primary" style="cursor:pointer">
-            上传恢复
-            <input type="file" id="up-store" accept="application/json,.json" hidden />
-          </label>
         </div>
-      </div>
-      <div class="card" style="margin-top:16px">
-        <h2>环境变量速查</h2>
-        <pre style="font-size:12px;color:var(--muted);overflow:auto;line-height:1.6;margin:0">FORGEBOARD_PASSWORD=your-secret
-FORGEBOARD_HOST=0.0.0.0
-FORGEBOARD_PORT=8765
-GITHUB_TOKEN=ghp_xxx
-GITHUB_REPO=liangnuanhui/dailyfit
-GITHUB_STORE_PATH=data/store.json
-GITHUB_BRANCH=main</pre>
       </div>`;
 
     $("#logout-btn")?.addEventListener("click", async () => {
@@ -2013,26 +1957,6 @@ GITHUB_BRANCH=main</pre>
       state.data = null;
       showLogin(true);
       toast("已退出");
-    });
-    $("#sync-push")?.addEventListener("click", async () => {
-      try {
-        toast("推送中…");
-        const r = await api("/api/sync/push", { method: "POST", body: "{}" });
-        toast("已推送 " + (r.commit || "").slice(0, 7));
-      } catch (e) {
-        toast(e.message);
-      }
-    });
-    $("#sync-pull")?.addEventListener("click", async () => {
-      if (!confirm("拉取将覆盖本地 data/store.json，确定？")) return;
-      try {
-        toast("拉取中…");
-        state.data = await api("/api/sync/pull", { method: "POST", body: "{}" });
-        toast("已从 GitHub 恢复");
-        render();
-      } catch (e) {
-        toast(e.message);
-      }
     });
     $("#dl-store")?.addEventListener("click", async () => {
       try {
@@ -2048,23 +1972,6 @@ GITHUB_BRANCH=main</pre>
         toast("已下载");
       } catch (e) {
         toast(e.message);
-      }
-    });
-    $("#up-store")?.addEventListener("change", async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      try {
-        const text = await file.text();
-        const store = JSON.parse(text);
-        if (!confirm("用上传的 JSON 覆盖本地数据？")) return;
-        state.data = await api("/api/store/import", {
-          method: "POST",
-          body: JSON.stringify({ store }),
-        });
-        toast("已恢复");
-        render();
-      } catch (err) {
-        toast("恢复失败: " + err.message);
       }
     });
   }

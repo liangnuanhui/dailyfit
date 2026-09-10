@@ -158,18 +158,3 @@ def test_skip_rest_with_extra_still_burns_queue_slot():
     assert find_day(sched, "2026-07-26")["main"]["id"] == "yt:b2"
 
 
-def test_export_markdown_labels_rest_day_with_extras(tmp_path=None):
-    import tempfile
-    from pathlib import Path
-
-    from app.export_md import export_markdown
-
-    store = base_store()
-    _rest(store, "2026-07-25", [dict(EXTRA)])
-    _rest(store, "2026-07-26")
-    with tempfile.TemporaryDirectory() as td:
-        text = export_markdown(store, Path(td) / "out.md")
-    assert "加练日 · 主课顺延" in text
-    assert "休息 · 休息" in text  # the extra-less rest day keeps its old label
-    # 休息天数 excludes the extras-only day
-    assert "休息 **1** 天" in text

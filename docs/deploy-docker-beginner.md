@@ -43,7 +43,7 @@ cd ~/dailyfit
 
 # 先不要上传 .env（还没有）；会带上 data/store.json
 scp -r \
-  app scripts data Dockerfile docker-compose.yml .env.example workout.md \
+  app scripts data Dockerfile docker-compose.yml .env.example \
   root@203.0.113.10:/opt/forgeboard/
 ```
 
