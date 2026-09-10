@@ -62,7 +62,24 @@ def guard_store_freshness() -> None:
     try:
         check_mirror_freshness()
     except StaleDatabaseError as e:
-        print(f"\nForgeBoard 拒绝启动\n\n{e}", file=sys.stderr)
+        print(
+            f"\nForgeBoard 拒绝启动\n\n{e}\n"
+            f"──────────────────────────────────────────────────────────────\n"
+            f"⚠️ 刚从 .db 备份恢复过的话，上面**选 B，不是 A**。\n"
+            f"   B 就是这个情形的正解：库是对的，把镜像挪开，下一次写库自己会重刷\n"
+            f"   出一份新的。A 是反的——它把你刚恢复的库改名换走，拿\n"
+            f"   {models.STORE_PATH} 重建一个新库，而这份 JSON **只镜 owner 一个人**\n"
+            f"   （P3-A 的 `_is_owner`）：第二个用户连同他的全部记录一起消失，新库还\n"
+            f"   会生成一个新的 owner id，连 owner 自己的会话都对不上。A 只适用于\n"
+            f"   「确实有人手动回滚过代码，而且这台机器上只有 owner 一个人」。\n\n"
+            f"   下次别手动 cp 备份：旁边那个属于旧库的 -wal 会被重放到恢复出来的库\n"
+            f"   上，把恢复静默撤销，而 PRAGMA integrity_check 照样说 ok。用恢复脚本——\n"
+            f"   它会清掉 -wal / -shm、挪开 store.json、并把每个用户各有多少行打出来：\n"
+            f"     cd /opt/forgeboard && docker compose down\n"
+            f"     scripts/restore_backup.sh forgeboard.db.daily-<时间戳>\n"
+            f"     docker compose up -d\n",
+            file=sys.stderr,
+        )
         sys.exit(1)
     except sqlite3.OperationalError as e:
         # 必须排在 DatabaseError 前面：OperationalError 是它的子类。
@@ -74,16 +91,25 @@ def guard_store_freshness() -> None:
             f"\nForgeBoard 拒绝启动\n\n"
             f"数据库打不开：{models.DB_PATH}\n"
             f"  {type(e).__name__}: {e}\n\n"
-            f"库文件多半损坏或被截断（磁盘满、拷了一半、写坏了）。两条路，选一条再重启：\n\n"
-            f"A. 用 JSON 镜像重新种子化——把库连同 -wal / -shm 改名，程序会拿\n"
-            f"   {models.STORE_PATH} 重建一个新库：\n"
+            f"库文件多半损坏或被截断（磁盘满、拷了一半、写坏了）。两条路，A 是默认的那条：\n\n"
+            f"A. 从 .db 备份恢复——VPS 上 /opt/forgeboard-backups/ 里有每日的\n"
+            f"   forgeboard.db.daily-* 与部署前的 forgeboard.db.predeploy-*：\n"
+            f"     cd /opt/forgeboard && docker compose down\n"
+            f"     scripts/restore_backup.sh forgeboard.db.daily-<时间戳>\n"
+            f"     docker compose up -d\n"
+            f"   **别自己 cp 备份到 {models.DB_PATH} 上**：旁边那个 -wal 属于旧库，\n"
+            f"   它会被重放到恢复出来的库上，把恢复静默撤销，而 integrity_check 照样\n"
+            f"   说 ok。恢复脚本会清掉 -wal / -shm、挪开 store.json（否则镜像指纹自检\n"
+            f"   会拦住下一次启动），并把每个用户各有多少行打出来给你核对。\n\n"
+            f"B. **一份能用的 .db 备份都没有**，才轮到拿 JSON 镜像重建。\n"
+            f"   ⚠️ {models.STORE_PATH} 只镜 owner 一个人（P3-A 的 `_is_owner`）：这样\n"
+            f"   重建出来的新库里，**第二个用户和他的全部记录都不在**，而且会生成一个\n"
+            f"   新的 owner id。认了这个代价再做——把库连同 -wal / -shm 改名，程序会拿\n"
+            f"   那份 JSON 重建一个新库：\n"
             f"     mv {models.DB_PATH} {models.DB_PATH}.stale\n"
             f"     mv {models.DB_PATH}-wal {models.DB_PATH}-wal.stale   # 文件不存在就跳过\n"
-            f"     mv {models.DB_PATH}-shm {models.DB_PATH}-shm.stale   # 文件不存在就跳过\n\n"
-            f"B. 从快照恢复——VPS 上 /opt/forgeboard-backups/ 里有部署前的\n"
-            f"   forgeboard.db.predeploy-* 与每日的 store.json.daily-*：\n"
-            f"     cp /opt/forgeboard-backups/forgeboard.db.predeploy-<时间戳> {models.DB_PATH}\n"
-            f"   或者从 JSON 备份重建：\n"
+            f"     mv {models.DB_PATH}-shm {models.DB_PATH}-shm.stale   # 文件不存在就跳过\n"
+            f"   或者指定某一份 JSON 备份：\n"
             f"     python3 scripts/import_store_to_sqlite.py <备份.json> --db {models.DB_PATH} --force\n\n"
             f"改名不是删除：坏库先留着，实在不行还能拿去做取证。\n",
             file=sys.stderr,
