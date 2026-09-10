@@ -27,10 +27,10 @@ brew install yt-dlp   # 若尚未安装
 ```bash
 cd /path/to/dailyworkout
 
-# 首次：从三个 playlist 生成计划（需网络）
-python3 scripts/seed_store.py
-
 # 启动（默认开启热更新：改 app/**/*.py 或 static 后自动重启）
+# 首次启动时 data/ 是空的，拿到的就是一个空 store：
+# 在页面「片库」标签里粘贴 YouTube playlist 或 B 站合集链接 → 解析 → 导入到 Track，
+# 计划就长出来了（不需要任何种子文件）
 python3 -m app
 
 # 浏览器打开 http://127.0.0.1:8765
@@ -200,8 +200,16 @@ CD 故障复盘（私钥 / IdentitiesOnly 两连坑）：**[docs/cd-ssh-postmort
 - `data/forgeboard.db` — **事实源**（SQLite，六张表：`meta` / `settings` / `videos` / `playlists` / `tracks` / `days`）。
   **不进 Git**：`.gitignore` 排除 `data/forgeboard.db*`（连 `-wal` / `-shm` 一起），CD 的 rsync 也排除它，
   所以线上那份库不会被本地开发库冲掉
-- `data/store.json` — **JSON 镜像 + 首启种子**，仍然进 Git。每次写库后同步刷新一份，字节格式与旧版完全兼容；
-  空库启动时它会被自动导入建库。它现在是回滚保险与备份格式，**不再是真相源**
+- 数据目录默认是**代码所在仓库的** `data/`（相对 `app/models.py` 解析，和 cwd 无关）。
+  `FORGEBOARD_DATA_DIR=/some/tmp/dir` 可以整体挪走它 —— 这是给**测试与本地验证**用的
+  （起一个真实进程而不碰真实 `data/`），**不是部署配置**：Dockerfile / docker-compose.yml 都不设它
+- `data/store.json` — **JSON 镜像**。每次写库后同步刷新一份，字节格式与旧版完全兼容；
+  空库启动时若它在，会被自动导入建库。它是回滚保险与备份格式，**不再是真相源**。
+  **不进 Git**（`.gitignore` 排除）：它是一份真人的训练记录，而且新部署不再需要它当种子
+  —— CD 只保证 `--delete` 不会删掉线上那一份。全新部署拿到的是一个**空 store**
+- **技术债（本期只记，不还）**：`data/store.json` 在此之前一直入库，那份真实训练记录
+  **还在 git 历史里**，`git rm --cached` 删不掉，只能重写历史。仓库私有时不紧急；
+  **触发条件是「仓库转公开」或「加第一个协作者」**，那时必须先重写历史
 - **启动自检（陈旧数据库防呆）**：库里记着「最后写出的那份镜像」的 sha256。启动时磁盘上的
   `store.json` 与它对不上，说明有人**绕过本代码**改过镜像（多半是手动回滚到了 P2a 之前的旧代码，
   那些改动只进了 JSON），直接启动会用陈旧的库把它们覆盖掉。这种情况下进程**拒绝启动**，

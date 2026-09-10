@@ -135,10 +135,6 @@ jobs:
             -e "$RSH" \
             ./ "${USER}@${HOST}:/opt/forgeboard/"
 
-          # 首次：VPS 没有 store 时用仓库种子
-          timeout 60 $RSH "${USER}@${HOST}" "test -f /opt/forgeboard/data/store.json" \
-            || timeout 120 rsync -az -e "$RSH" ./data/store.json "${USER}@${HOST}:/opt/forgeboard/data/store.json"
-
           echo "Rsync done"
 
       # build 和 up 分开：卡住时能一眼看出是拉镜像慢还是启动失败
@@ -158,9 +154,12 @@ jobs:
               echo "ERROR: /opt/forgeboard/.env 不存在 — 请先在 VPS 设置 FORGEBOARD_PASSWORD"
               exit 1
             fi
+            # data/store.json 缺失**不再是错误**。它曾经由上一步的「仓库种子」
+            # 保证存在，那一步已经删掉：全新机器上第一次部署时 data/ 本来就是空的，
+            # 服务会自己建一个空库并刷出镜像。库在而镜像不在也是可自愈的
+            # （load_store 会补刷，见 app/models.py）。所以这里只报告，不拦。
             if [ ! -f data/store.json ]; then
-              echo "ERROR: data/store.json 缺失"
-              exit 1
+              echo "NOTE: data/store.json 不在 — 首次部署（空 store）或镜像待补刷，继续"
             fi
             docker compose build
 
@@ -179,8 +178,14 @@ jobs:
 
             # 部署前快照。日常备份走 VPS 上的 cron（scripts/backup_store.sh），
             # 不再由 CD 独占——CD 停摆时备份不能跟着停。
+            # 首次部署时 data/ 是空的，没有镜像可照 —— 跳过，别让 set -e 把
+            # 一次全新部署卡死在「没有旧数据可备份」上。
             mkdir -p /opt/forgeboard-backups
-            cp -a data/store.json "/opt/forgeboard-backups/store.json.predeploy-$(date +%Y%m%d-%H%M%S)"
+            if [ -f data/store.json ]; then
+              cp -a data/store.json "/opt/forgeboard-backups/store.json.predeploy-$(date +%Y%m%d-%H%M%S)"
+            else
+              echo "NOTE: 没有 data/store.json 可快照（首次部署）"
+            fi
             # 事实源也照一张：JSON 只是上一次写入后的镜像。WAL 模式下 cp -a 不是
             # 一致性快照（-wal 里已提交的事务不会跟着走），改用 sqlite3 .backup。
             # 库不存在（首次部署）就静静跳过；库存在但 .backup 失败（库被锁、磁盘满）
