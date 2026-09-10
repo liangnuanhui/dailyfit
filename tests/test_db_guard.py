@@ -66,14 +66,14 @@ def _old_code_writes_json(store: dict) -> None:
 
 def test_check_passes_right_after_save():
     with _sandbox():
-        models.save_store(_store())
+        models.save_store(_store(), models.owner_user_id())
         models.check_mirror_freshness()          # 不抛就算通过
 
 
 def test_old_code_writing_json_behind_our_back_is_detected():
     """主场景：库还是旧的，JSON 被旧代码写过——必须拦下来。"""
     with _sandbox():
-        models.save_store(_store())
+        models.save_store(_store(), models.owner_user_id())
 
         stolen = _store()
         stolen["days"]["2026-08-02"] = {"date": "2026-08-02", "status": "done",
@@ -97,7 +97,7 @@ def test_recovery_direction_b_really_restores_the_mirror():
     """
     with _sandbox():
         store = _store()
-        models.save_store(store)
+        models.save_store(store, models.owner_user_id())
         _old_code_writes_json({"version": 3, "days": {"2026-08-03": {}}})
 
         try:
@@ -114,7 +114,7 @@ def test_recovery_direction_b_really_restores_the_mirror():
 
         # 照着 B 方向做：镜像改名 → 重启
         models.STORE_PATH.rename(models.STORE_PATH.with_suffix(".json.bak"))
-        loaded = models.load_store()
+        loaded = models.load_store(models.owner_user_id())
 
         assert models.STORE_PATH.exists(), "B 方向说会刷出一份新镜像，就必须真的刷"
         assert json.loads(models.STORE_PATH.read_text(encoding="utf-8")) == loaded
@@ -126,15 +126,15 @@ def test_missing_mirror_is_refilled_without_rewriting_the_db():
     """补镜像不许把读时软合并出来的默认值回写进库。"""
     with _sandbox():
         partial = {"version": 3, "tracks": _store()["tracks"]}   # 缺 settings/library/days
-        models.save_store(partial)
+        models.save_store(partial, models.owner_user_id())
         models.STORE_PATH.unlink()
 
-        models.load_store()
+        models.load_store(models.owner_user_id())
 
         assert models.STORE_PATH.exists()
         conn = db.connect(models.DB_PATH)
         try:
-            raw = db.load_dump(conn)
+            raw = db.load_dump(conn, db.ensure_owner(conn))
         finally:
             conn.close()
         assert raw["settings"] == {} and raw["days"] == {}       # 库仍是残缺版
@@ -147,13 +147,13 @@ def test_crash_before_mirror_write_is_not_a_false_alarm():
     """
     with _sandbox():
         first = _store()
-        models.save_store(first)
+        models.save_store(first, models.owner_user_id())
 
         second = _store()
         second["days"]["2026-08-04"] = {"date": "2026-08-04", "status": "planned",
                                         "extras": [], "note": "第二次写"}
         with _mirror_write_disabled():
-            models.save_store(second)                # 库进了，磁盘还是第一次那份
+            models.save_store(second, models.owner_user_id())                # 库进了，磁盘还是第一次那份
 
         assert json.loads(models.STORE_PATH.read_text(encoding="utf-8")) == first
         models.check_mirror_freshness()              # 必须通过
@@ -168,13 +168,13 @@ def test_repeated_mirror_write_failures_are_not_a_false_alarm():
     """
     with _sandbox():
         first = _store()
-        models.save_store(first)
+        models.save_store(first, models.owner_user_id())
 
         with _mirror_write_disabled():
             for day in ("2026-08-05", "2026-08-06", "2026-08-07"):
                 store = _store()
                 store["days"][day] = {"date": day, "status": "planned", "extras": []}
-                models.save_store(store)
+                models.save_store(store, models.owner_user_id())
 
         assert json.loads(models.STORE_PATH.read_text(encoding="utf-8")) == first
         models.check_mirror_freshness()          # 磁盘没变过，就还是那个 prev
@@ -183,7 +183,7 @@ def test_repeated_mirror_write_failures_are_not_a_false_alarm():
 def test_mirror_write_raising_then_retry_is_not_a_false_alarm():
     """更贴近现场的版本：_write_mirror 真的抛，进程活着，同一份 store 重试。"""
     with _sandbox():
-        models.save_store(_store())
+        models.save_store(_store(), models.owner_user_id())
         on_disk_before = models.STORE_PATH.read_bytes()
 
         store = _store()
@@ -199,7 +199,7 @@ def test_mirror_write_raising_then_retry_is_not_a_false_alarm():
         try:
             for _ in range(2):                   # 500 → 用户点了重试
                 try:
-                    models.save_store(store)
+                    models.save_store(store, models.owner_user_id())
                 except OSError:
                     pass
         finally:
@@ -215,7 +215,7 @@ def test_legacy_db_without_fingerprint_passes():
         conn = db.connect(models.DB_PATH)
         try:
             with conn:
-                db.dump_store(conn, _store())
+                db.dump_store(conn, _store(), db.ensure_owner(conn))
         finally:
             conn.close()
         _old_code_writes_json({"version": 3, "days": {"2026-08-07": {}}})
@@ -225,14 +225,14 @@ def test_legacy_db_without_fingerprint_passes():
         sha_db, sha_prev = _read_shas()
         assert (sha_db, sha_prev) == (None, None)
 
-        models.save_store(_store())                  # 下一次写入补上指纹
+        models.save_store(_store(), models.owner_user_id())                  # 下一次写入补上指纹
         assert _read_shas()[0] is not None
         models.check_mirror_freshness()
 
 
 def test_missing_store_json_passes():
     with _sandbox():
-        models.save_store(_store())
+        models.save_store(_store(), models.owner_user_id())
         models.STORE_PATH.unlink()
         models.check_mirror_freshness()              # 无据可查：库会重新刷出镜像
 
@@ -246,7 +246,7 @@ def test_empty_db_starts_normally():
     with _sandbox():
         _old_code_writes_json(_store())              # 只有 JSON，库还没建
         models.check_mirror_freshness()              # 不抛
-        store = models.load_store()                  # 从 JSON 种子化
+        store = models.load_store(models.owner_user_id())                  # 从 JSON 种子化
         assert store["tracks"]
         models.check_mirror_freshness()              # 种子化之后依然自洽
         assert _read_shas()[0] is not None            # 而且指纹当场就记上了
@@ -259,7 +259,7 @@ def test_corrupt_db_is_not_mistaken_for_a_stale_one():
     谁都不许漏成 traceback。
     """
     with _sandbox():
-        models.save_store(_store())
+        models.save_store(_store(), models.owner_user_id())
         models.DB_PATH.write_bytes(b"this is definitely not a sqlite database")
 
         try:
@@ -284,19 +284,20 @@ def test_fingerprint_does_not_disturb_exact_roundtrip():
     """指纹是 meta 表里多出来的两行；load_dump 只读 meta.version，不许漏进 store。"""
     with _sandbox():
         store = _store()
-        models.save_store(store)
-        models.save_store(store)                     # 第二次：prev 也在库里了
+        models.save_store(store, models.owner_user_id())
+        models.save_store(store, models.owner_user_id())                     # 第二次：prev 也在库里了
 
         conn = db.connect(models.DB_PATH)
         try:
-            dumped = db.load_dump(conn)
+            dumped = db.load_dump(conn, db.ensure_owner(conn))
             keys = {k for (k,) in conn.execute("SELECT key FROM meta")}
         finally:
             conn.close()
 
         assert dumped == store                       # 精确往返不受影响
-        assert keys == {"version", "mirror_sha", "mirror_sha_prev"}
-        assert models.load_store() == store
+        # `owner_user_id` 也是库级元数据（P3-A）：库的首个账号是谁，和某个用户无关。
+        assert keys == {"version", "mirror_sha", "mirror_sha_prev", "owner_user_id"}
+        assert models.load_store(models.owner_user_id()) == store
 
 
 def test_first_load_seeds_fingerprint_too():
@@ -309,7 +310,7 @@ def test_first_load_seeds_fingerprint_too():
               "days": {}}
         models.STORE_PATH.write_text(json.dumps(v1), encoding="utf-8")
 
-        models.load_store()                          # 空库 + 遗留 JSON：种子化 + 迁移
+        models.load_store(models.owner_user_id())                          # 空库 + 遗留 JSON：种子化 + 迁移
 
         sha_db, _ = _read_shas()
         assert sha_db == hashlib.sha256(models.STORE_PATH.read_bytes()).hexdigest()
@@ -321,7 +322,7 @@ def _legacy_db(store: dict) -> None:
     conn = db.connect(models.DB_PATH)
     try:
         with conn:
-            db.dump_store(conn, store)
+            db.dump_store(conn, store, db.ensure_owner(conn))
     finally:
         conn.close()
 
@@ -382,7 +383,7 @@ def test_migration_only_path_records_the_fingerprint():
         _legacy_db(old)
         models.STORE_PATH.write_bytes(models._mirror_bytes(old))   # 镜像在，不走「补文件」
 
-        store = models.load_store()                  # 非空、非 fresh，只是版本旧
+        store = models.load_store(models.owner_user_id())                  # 非空、非 fresh，只是版本旧
 
         assert store["version"] == 3 and "yt:a1" in store["library"]["videos"]
         sha, _ = _read_shas()
@@ -461,7 +462,7 @@ def test_guard_passes_when_the_db_is_merely_locked():
 def test_guard_passes_when_the_freshness_check_itself_hits_a_locked_db():
     """自检本身撞上 OperationalError 也是放行——活性问题，不是陈旧问题。"""
     with _sandbox():
-        models.save_store(_store())
+        models.save_store(_store(), models.owner_user_id())
         original = boot.check_mirror_freshness
 
         def _locked() -> None:
@@ -482,7 +483,7 @@ def test_guard_passes_when_the_freshness_check_itself_hits_a_locked_db():
 def test_guard_refuses_to_start_on_a_corrupt_db():
     """真损坏（不是 SQLite 文件）仍然 fail-closed，且给的是损坏那套说明。"""
     with _sandbox():
-        models.save_store(_store())
+        models.save_store(_store(), models.owner_user_id())
         models.DB_PATH.write_bytes(b"this is definitely not a sqlite database")
 
         err = io.StringIO()
@@ -501,7 +502,7 @@ def test_guard_refuses_to_start_on_a_corrupt_db():
 def test_guard_survives_an_exploding_adoption():
     """认领是锦上添花：它炸了只能让防呆晚一轮武装，不许升级成服务起不来。"""
     with _sandbox():
-        models.save_store(_store())
+        models.save_store(_store(), models.owner_user_id())
         original = boot.adopt_mirror_fingerprint
 
         def _boom(*a, **kw):
@@ -535,7 +536,7 @@ def test_adopt_holds_the_write_lock_across_read_and_write():
         original = db.load_dump
         observed: list[str] = []
 
-        def _spy(conn):
+        def _spy(conn, user_id):
             other = sqlite3.connect(models.DB_PATH, timeout=0)
             try:
                 other.execute("BEGIN IMMEDIATE")
@@ -545,7 +546,7 @@ def test_adopt_holds_the_write_lock_across_read_and_write():
                 observed.append("锁在认领手里")
             finally:
                 other.close()
-            return original(conn)
+            return original(conn, user_id)
 
         db.load_dump = _spy
         try:
@@ -565,7 +566,7 @@ def test_explicit_db_path_keeps_the_mirror_next_to_that_db():
     ``load_store`` 又成了一条写镜像的途径，路径要是取全局，缝就开回来了。
     """
     with _sandbox() as tmpdir:
-        models.save_store(_store())                  # 「真实」那一份，不许被碰
+        models.save_store(_store(), models.owner_user_id())                  # 「真实」那一份，不许被碰
         real_bytes = models.STORE_PATH.read_bytes()
         real_mtime = models.STORE_PATH.stat().st_mtime_ns
 
@@ -577,13 +578,13 @@ def test_explicit_db_path_keeps_the_mirror_next_to_that_db():
         import_json(src, copy_db)
         (scratch / "store.json").unlink()            # 逼出「补刷镜像」那条分支
 
-        models.load_store(copy_db)
+        models.load_store(models.owner_user_id(copy_db), copy_db)
 
         assert (scratch / "store.json").exists()     # 补刷到副本旁边
         assert models.STORE_PATH.read_bytes() == real_bytes
         assert models.STORE_PATH.stat().st_mtime_ns == real_mtime, "真实镜像连 mtime 都不许动"
 
-        models.save_store(_store(), copy_db)         # save 也一样
+        models.save_store(_store(), models.owner_user_id(copy_db), copy_db)  # save 也一样
         assert models.STORE_PATH.stat().st_mtime_ns == real_mtime
         assert (scratch / "store.json").read_bytes() == models._mirror_bytes(_store())
 
@@ -608,7 +609,7 @@ def test_unreadable_mirror_is_never_silently_overwritten():
     静默消失，权限还被重置。对一个专门防止镜像被静默覆盖的功能来说方向反了。
     """
     with _sandbox():
-        models.save_store(_store())
+        models.save_store(_store(), models.owner_user_id())
         # 往镜像里塞一条只有它才有的记录，模拟「旧代码写过、库里没有」
         only_in_mirror = json.loads(models.STORE_PATH.read_text(encoding="utf-8"))
         only_in_mirror["days"]["2026-09-06"] = {"note": "只存在于镜像里"}
@@ -619,7 +620,7 @@ def test_unreadable_mirror_is_never_silently_overwritten():
         mtime = models.STORE_PATH.stat().st_mtime_ns
 
         with _unreadable(models.STORE_PATH):
-            models.load_store()
+            models.load_store(models.owner_user_id())
 
         assert models.STORE_PATH.read_bytes() == before, "读不了就不许重写它"
         assert models.STORE_PATH.stat().st_mtime_ns == mtime
@@ -634,7 +635,7 @@ def test_unreadable_mirror_does_not_blow_up_the_startup_guard():
     变成一个 traceback——正是自检要消除的东西。
     """
     with _sandbox():
-        models.save_store(_store())
+        models.save_store(_store(), models.owner_user_id())
         with _unreadable(models.STORE_PATH):
             models.check_mirror_freshness()          # 不抛就是通过
             err = io.StringIO()

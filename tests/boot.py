@@ -101,7 +101,7 @@ def seed_two_videos() -> None:
             "sourceName": "A",
         }
     store["tracks"]["A"]["queue"] = ["yt:a1", "yt:a2"]
-    models.save_store(store)
+    models.save_store(store, models.owner_user_id())
 
 
 def seed_one_video() -> None:
@@ -117,12 +117,12 @@ def seed_one_video() -> None:
         "sourceName": "A",
     }
     store["tracks"]["A"]["queue"] = ["yt:a1"]
-    models.save_store(store)
+    models.save_store(store, models.owner_user_id())
 
 
 def seed_empty() -> None:
     """`tests/test_import_flow.py:37` 的种子：什么都没有，导入自己填。"""
-    models.save_store(models.empty_store())
+    models.save_store(models.empty_store(), models.owner_user_id())
 
 
 class Boot:
@@ -208,7 +208,7 @@ class Boot:
         return self.request("POST", path, body, timeout=timeout)
 
     def store(self) -> dict:
-        return models.load_store()
+        return models.load_store(models.owner_user_id())
 
 
 class patched:

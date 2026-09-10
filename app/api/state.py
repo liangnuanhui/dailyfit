@@ -20,7 +20,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 
 from app import auth
-from app.api.deps import require_auth, store_guard
+from app.api.deps import require_auth, store_guard, token_from
 from app.models import load_store
 from app.payloads import state_payload
 from app.schedule import build_schedule, review_weeks
@@ -33,37 +33,39 @@ router = APIRouter(tags=["state"], dependencies=[Depends(require_auth)])
 
 @router.get("/api/state")
 @store_guard
-def get_state(token: str | None = Depends(require_auth)):
+def get_state(user_id: str = Depends(require_auth),
+              token: str | None = Depends(token_from)):
     """`app/server.py:274-277`。
 
+    `require_auth` 给的是**作用域**（user_id），`token_from` 给的是**会话**标识。
     `state_payload` 里填的 `auth` 是 `auth_status(None)` 占位，handler 必须用
     **真实 token** 覆盖掉它（`app/server.py:276`），否则登录状态永远是「未登录」。
     """
-    store = load_store()
-    payload = state_payload(store)
+    store = load_store(user_id)
+    payload = state_payload(store, user_id)
     payload["auth"] = auth.auth_status(token)
     return payload
 
 
 @router.get("/api/schedule")
 @store_guard
-def get_schedule():
+def get_schedule(user_id: str = Depends(require_auth)):
     """`app/server.py:278-279`。"""
-    store = load_store()
+    store = load_store(user_id)
     return {"schedule": build_schedule(store)}
 
 
 @router.get("/api/review/weeks")
 @store_guard
-def get_review_weeks(n: int = 12):
+def get_review_weeks(n: int = 12, user_id: str = Depends(require_auth)):
     """`app/server.py:280-282`：`?n=` 缺省 12。"""
-    store = load_store()
+    store = load_store(user_id)
     return {"weeks": review_weeks(store, n)}
 
 
 @router.get("/api/store/export")
 @store_guard
-def get_store_export():
+def get_store_export(user_id: str = Depends(require_auth)):
     """`app/server.py:285-286`。"""
-    store = load_store()
+    store = load_store(user_id)
     return {"store": store}

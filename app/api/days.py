@@ -21,7 +21,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends
 
 from app import auth
-from app.api.deps import require_auth, store_guard
+from app.api.deps import require_auth, store_guard, token_from
 from app.api.schemas import CompleteIn, DayPatch, SwapIn, parse_iso_date
 from app.days_ops import add_day_extra, normalize_day_pin, replace_day_extras, swap_days
 from app.models import ensure_day, load_store, save_store
@@ -32,32 +32,36 @@ router = APIRouter(tags=["days"], dependencies=[Depends(require_auth)])
 
 @router.post("/api/days/swap")
 @store_guard
-def swap(body: SwapIn, token: str | None = Depends(require_auth)):
+def swap(body: SwapIn,
+         user_id: str = Depends(require_auth),
+         token: str | None = Depends(token_from)):
     """`app/server.py:370-377`。
 
     `dateA` / `date_a` 两种写法都收（`SwapIn` 的 `AliasChoices`），日期由模型的
     `parse_iso_date` 校验器把非法值挡在 400。
     """
-    store = load_store()
+    store = load_store(user_id)
     swap_days(store, body.dateA, body.dateB)
-    save_store(store)
-    payload = state_payload(store)
+    save_store(store, user_id)
+    payload = state_payload(store, user_id)
     payload["auth"] = auth.auth_status(token)
     return payload
 
 
 @router.post("/api/days/complete")
 @store_guard
-def complete(body: CompleteIn, token: str | None = Depends(require_auth)):
+def complete(body: CompleteIn,
+             user_id: str = Depends(require_auth),
+             token: str | None = Depends(token_from)):
     """`app/server.py:379-389`。"""
-    store = load_store()
+    store = load_store(user_id)
     day = ensure_day(store, body.date)
     day["completed"] = True
     day["completedAt"] = datetime.now().isoformat(timespec="seconds")
     if day.get("status") != "rest":
         day["status"] = "completed"
-    save_store(store)
-    payload = state_payload(store)
+    save_store(store, user_id)
+    payload = state_payload(store, user_id)
     payload["auth"] = auth.auth_status(token)
     return payload
 
@@ -67,9 +71,18 @@ def complete(body: CompleteIn, token: str | None = Depends(require_auth)):
 def patch_day(
     date_str: str,
     patch: DayPatch | None = None,
-    token: str | None = Depends(require_auth),
+    user_id: str = Depends(require_auth),
+    token: str | None = Depends(token_from),
 ):
     """`app/server.py:420-504`，**逐字段、逐次序照抄**。
+
+    ## 作用域
+
+    `date_str` 是路径参数，也就是这条路由里**唯一**一个「客户端指名的资源」。
+    它被解出来之后只用在 `load_store(user_id)` 拿到的那份 store 上——别人的
+    `2026-09-01` 从这里根本不可达，不需要（也不能）再去查一次「这天是不是别人
+    的」：那次查询本身就是泄露。作用域外的请求（会话指向一个库里不存在的用户）
+    由 `app/asgi.py` 统一变成 **404**，不是 403。
 
     ## 两条不许动的东西
 
@@ -89,7 +102,7 @@ def patch_day(
     # 不是看得见的错误（`app/server.py:427-429`）。
     date_str = parse_iso_date(date_str)
     data = patch.model_dump(exclude_unset=True) if patch is not None else {}
-    store = load_store()
+    store = load_store(user_id)
     day = ensure_day(store, date_str)
 
     if "status" in data:
@@ -154,7 +167,7 @@ def patch_day(
     # 改主课 · 推进 Track edits the program, not the date — see normalize_day_pin.
     normalize_day_pin(store, date_str)
 
-    save_store(store)
-    payload = state_payload(store)
+    save_store(store, user_id)
+    payload = state_payload(store, user_id)
     payload["auth"] = auth.auth_status(token)
     return payload

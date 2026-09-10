@@ -81,19 +81,24 @@ def token_from(request: Request) -> str | None:
     return request.cookies.get(auth.COOKIE_NAME)
 
 
-def require_auth(request: Request) -> str | None:
+def require_auth(request: Request) -> str:
     """挂在需要登录的 router 上：`APIRouter(dependencies=[Depends(require_auth)])`。
 
-    返回 token 而不是 True/False，因为几乎每个 handler 后面都要拿它填
-    `payload["auth"] = auth.auth_status(token)`。
+    **P3-A 起返回 `user_id`，不再返回 token。** handler 从它拿 store 的作用域：
+    `load_store(user_id)` / `save_store(store, user_id)`。还要 token 的 handler
+    （填 `payload["auth"]`）自己再 `Depends(token_from)` 拿一次——那是**会话**的
+    标识，和**作用域**是两件事，混在一个返回值里迟早会有人把 token 当 user_id 用。
+
+    没配口令时 `session_user` 返回 owner，等价于今天的「直接放行」；配了口令而
+    没有有效会话就 401。
 
     401 的响应体形状由 `app/asgi.py` 的 `HTTPException` handler 保证是
     `{"error": "未登录", "authRequired": true}` —— 前端 `app/static/app.js:217`
     靠 `data.authRequired` 决定弹不弹登录框，这两个键一个都不能少。
     """
-    token = token_from(request)
-    if not auth.password_configured() or auth.valid_session(token):
-        return token
+    user_id = auth.session_user(token_from(request))
+    if user_id is not None:
+        return user_id
     raise HTTPException(401, {"error": "未登录", "authRequired": True})
 
 

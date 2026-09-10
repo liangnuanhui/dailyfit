@@ -2,6 +2,18 @@
 
 ``data/forgeboard.db`` 保存全部状态；``data/store.json`` 每次写后同步刷新，
 只作为回滚保险与备份格式（首次启动时它还是种子：空库会把它导入进来）。
+
+===========================================================================
+# P3-A：store 按用户作用域
+
+``load_store(user_id)`` / ``save_store(store, user_id)`` 的 ``user_id`` 是
+**必需参数，不是可选参数**。可选参数意味着漏传时**静默读到 / 写进别人的训练
+记录**，不报错、不留痕迹——这是整个多用户改造里最危险的失败模式。
+``tests/test_multiuser.py`` 有一条测试专门钉住它。
+
+``data/store.json`` 这份遗留镜像只镜 **owner** 的 store（见 ``_is_owner``）：
+它同时是空库种子、回滚保险和备份源，多用户之后只能属于一个人。这一期库里只有
+owner，所以磁盘行为与今天逐字节相同。
 """
 
 from __future__ import annotations
@@ -48,6 +60,47 @@ _STORE_LOCK = threading.RLock()
 def store_lock() -> threading.RLock:
     """Guard a load_store -> mutate -> save_store cycle. Re-entrant."""
     return _STORE_LOCK
+
+
+# 作用域指向一个库里不存在的用户。路由层把它变成 **404**（不是 403）——403 等于
+# 承认「这东西存在，只是不归你」，本身就是一次泄露。见 `app/asgi.py`。
+UnknownUserError = db.UnknownUserError
+
+
+def owner_user_id(path: Path | None = None) -> str:
+    """这个库的首个账号（owner）的 id，没有就建一个。幂等。
+
+    这一期唯一的登录方式仍是环境变量口令 `FORGEBOARD_PASSWORD`，登录成功 =
+    认成 owner；没配口令（本地开发常态）也认成 owner。所以「谁是 owner」是个
+    **库级**事实，存在 `meta.owner_user_id` 里。
+
+    `path` 默认取模块级 `DB_PATH` —— **调用时才取**，测试靠 monkeypatch 它把
+    整套 IO 挪进临时目录。
+    """
+    conn = db.connect(Path(path or DB_PATH))
+    try:
+        return db.ensure_owner(conn)
+    finally:
+        conn.close()
+
+
+def create_user(display_name: str | None = None,
+                path: Path | None = None) -> str:
+    """新建一个用户，返回它的 id。**不给它任何 store**——第一次
+    `load_store(uid)` 才会种子化出一个空 store（绝不会导入 owner 的遗留 JSON，
+    见 `_initial_store` 的调用点）。
+
+    这一期没有任何登录方式会走到它；它存在是为了让「多用户」这件事**可被测试**，
+    也给 P3-B/P3-C 的注册流程留好唯一的建号入口。
+    """
+    conn = db.connect(Path(path or DB_PATH))
+    try:
+        uid = db.new_user_id()
+        with conn:
+            db.create_user(conn, uid, display_name)
+        return uid
+    finally:
+        conn.close()
 
 
 DEFAULT_STORE: dict[str, Any] = {
@@ -201,7 +254,9 @@ def check_mirror_freshness(db_path: Path | None = None,
 
     conn = db.connect(p)
     try:
-        if db.load_dump(conn) is None:
+        # 镜像是**遗留的单用户产物**，镜的是 owner 的 store（见 `_is_owner`），
+        # 所以自检也只看 owner 的作用域。
+        if db.load_dump(conn, db.ensure_owner(conn)) is None:
             return                  # 2. 空库：首启，会从 JSON 种子化
         sha_db, sha_prev = db.read_mirror_sha(conn)
     finally:
@@ -285,9 +340,10 @@ def adopt_mirror_fingerprint(db_path: Path | None = None,
         # 拿不到锁就别等了：认领是可有可无的，为它把启动卡满 db.connect 那 10 秒
         # 超时（比如另一个进程正在写）是本末倒置——放弃就是了，下次启动再来。
         conn.execute("PRAGMA busy_timeout=2000")
+        owner = db.ensure_owner(conn)       # 镜像镜的是 owner 的 store
         conn.execute("BEGIN IMMEDIATE")     # 写锁先拿到手，再读再判断再写
         try:
-            store = db.load_dump(conn)      # 外层已开事务，它不会自己 COMMIT
+            store = db.load_dump(conn, owner)   # 外层已开事务，它不会自己 COMMIT
             if store is None:
                 return False                    # 空库：首启会自己写指纹
             if db.read_mirror_sha(conn)[0] is not None:
@@ -314,16 +370,41 @@ def mirror_guard_unarmed(db_path: Path | None = None,
         return False
     conn = db.connect(p)
     try:
-        return db.load_dump(conn) is not None and db.read_mirror_sha(conn)[0] is None
+        return (db.load_dump(conn, db.ensure_owner(conn)) is not None
+                and db.read_mirror_sha(conn)[0] is None)
     finally:
         conn.close()
 
 
-def load_store(path: Path | None = None) -> dict[str, Any]:
-    """从 SQLite 读出 store（``path`` 现在是 **DB 路径**）。
+def _is_owner(conn, user_id: str) -> bool:
+    """这个作用域是不是库的首个账号？
 
-    空库 = 第一次跑：导入遗留 JSON（没有就用空 store）并落库。迁移在
-    load_dump 之后跑；跑过了（或刚导入）就重新落库并刷新 JSON 镜像。
+    ``data/store.json`` 是**遗留的单用户产物**：它既是空库的种子，也是每次写后
+    刷新的回滚镜像，还是 ``backup_store.sh`` 备份的东西。多用户之后它只能镜一个
+    人的 store，所以规矩定死为「镜 owner 的」：
+
+    * **种子**只对 owner 生效——新用户绝不能把 owner 的训练记录当成自己的初始库
+      （P3-1 把这份 JSON 从仓库里删掉，防的就是同一件事）；
+    * **刷镜像 / 写指纹**也只对 owner 生效——否则第二个用户随手一次保存就会把
+      owner 的镜像覆盖成自己的，而备份脚本会照单全收。
+
+    这一期库里只有一个用户，所以线上行为与今天逐字节相同。镜像本身的退役留给
+    后面两期。
+    """
+    return user_id == db.owner_id(conn)
+
+
+def load_store(user_id: str, path: Path | None = None) -> dict[str, Any]:
+    """从 SQLite 读出**某个用户的** store（``path`` 是 **DB 路径**）。
+
+    ``user_id`` 是**必需的第一个位置参数，不是可选参数**。这不是风格问题：给它
+    一个默认值，任何一处漏传都会静默地读到别人的训练记录，而且不报错、不留痕迹
+    ——这是整个多用户改造里最危险的失败模式。宁可 ``TypeError``。
+    ``tests/test_multiuser.py`` 有一条测试专门钉住这个约定。
+
+    这个用户还没有数据 = 第一次跑：种子化并落库。owner 的种子是遗留 JSON
+    （没有就是空 store），**其他用户一律空 store**（见 ``_is_owner``）。迁移在
+    load_dump 之后跑；跑过了（或刚种子化）就重新落库并刷新 JSON 镜像。
 
     镜像字节在事务里算好（指纹是库的状态，跟着事务一起提交），文件在
     ``conn.close()`` **之后**才落盘（那是文件状态，不该占着库锁做 IO）。镜像
@@ -331,8 +412,8 @@ def load_store(path: Path | None = None) -> dict[str, Any]:
 
     镜像**不存在**时补写一份（第三个条件）。这是防呆报错里 B 方向的兑现——
     「把 store.json 改名，程序会用库重新刷出一份」必须真的发生：少了它，
-    backup_store.sh 没东西可备、GitHub 同步没有源，等于把一个可恢复的状态变成
-    坏掉的部署。文件都不在，也就没有 mtime 要保。
+    backup_store.sh 没东西可备，等于把一个可恢复的状态变成坏掉的部署。
+    文件都不在，也就没有 mtime 要保。
     **镜像跟着 ``path`` 走**（见 ``_mirror_path``）：
     补刷这条分支让 load_store 也成了写镜像的途径，路径要是取全局，指着副本库跑的
     ``scripts/diff_render.py`` 就会拐去写真实的 ``data/store.json``。
@@ -342,21 +423,24 @@ def load_store(path: Path | None = None) -> dict[str, Any]:
     on_disk = _disk_mirror_sha(sp)      # 落库这一刻磁盘上的镜像（不在就是 None）
     conn = db.connect(p)
     try:
+        owner = _is_owner(conn, user_id)
         mirror_data: bytes | None = None
         with conn:
-            store = db.load_dump(conn)
+            store = db.load_dump(conn, user_id)      # 未知 user → UnknownUserError
             fresh = store is None
             if fresh:
-                store = _initial_store(sp)
-                db.dump_store(conn, store)
+                store = _initial_store(sp) if owner else empty_store()
+                db.dump_store(conn, store, user_id)
             else:
                 store = merge_defaults(store)
-            if run_migrations(store) is not None or fresh:
-                mirror_data = _mirror_bytes(store)
-                db.dump_store(conn, store)     # 先落库：它会清空 meta
-                db.write_mirror_sha(
-                    conn, hashlib.sha256(mirror_data).hexdigest(), on_disk)
-            elif on_disk is None and not sp.exists():
+            migrated = run_migrations(store) is not None
+            if migrated or fresh:
+                db.dump_store(conn, store, user_id)
+                if owner:
+                    mirror_data = _mirror_bytes(store)
+                    db.write_mirror_sha(
+                        conn, hashlib.sha256(mirror_data).hexdigest(), on_disk)
+            elif owner and on_disk is None and not sp.exists():
                 # 只是镜像文件不见了：补文件、补指纹，但**不重写库**——
                 # merge_defaults 是读时软合并，那些默认值不许回写进库。
                 #
@@ -376,8 +460,15 @@ def load_store(path: Path | None = None) -> dict[str, Any]:
     return store
 
 
-def save_store(store: dict[str, Any], path: Path | None = None) -> None:
-    """整体写回 SQLite（``path`` 是 DB 路径），然后刷新 JSON 镜像。
+def save_store(store: dict[str, Any], user_id: str,
+               path: Path | None = None) -> None:
+    """把 store 整体写回**某个用户的**作用域（``path`` 是 DB 路径），然后刷新镜像。
+
+    ``user_id`` **必需**，理由同 ``load_store``：漏传 = 静默写进别人的作用域。
+
+    JSON 镜像只跟着 **owner** 走（见 ``_is_owner``）：别的用户保存时只写库，
+    不碰 ``store.json``、不动指纹。这一期库里只有 owner，所以磁盘行为与今天完全
+    一致。
 
     两个指纹的含义：``mirror_sha`` = 这次将要落盘的那串字节；``mirror_sha_prev``
     = **落库这一刻磁盘上镜像的真实 sha**（不是「上一个 mirror_sha」）。
@@ -400,8 +491,8 @@ def save_store(store: dict[str, Any], path: Path | None = None) -> None:
     解法是 ``BEGIN IMMEDIATE``（``adopt_mirror_fingerprint`` 已经这么做了），
     整条写路径改用它留给 P2b-2 退役全局锁时一起做（见交接文档 §8）。
 
-    顺序仍然有讲究：``dump_store`` 第一件事是清空 meta，所以指纹写在它之后，
-    两步同一个事务；镜像文件等事务提交完才落盘，路径跟着 ``path`` 走。
+    顺序仍然有讲究：指纹写在 ``dump_store`` 之后，两步同一个事务；镜像文件等
+    事务提交完才落盘，路径跟着 ``path`` 走。
     """
     p = Path(path or DB_PATH)
     sp = _mirror_path(path)
@@ -410,12 +501,15 @@ def save_store(store: dict[str, Any], path: Path | None = None) -> None:
     on_disk = _disk_mirror_sha(sp)
     conn = db.connect(p)
     try:
+        owner = _is_owner(conn, user_id)
         with conn:
-            db.dump_store(conn, store)
-            db.write_mirror_sha(conn, sha, on_disk)
+            db.dump_store(conn, store, user_id)   # 未知 user → UnknownUserError
+            if owner:
+                db.write_mirror_sha(conn, sha, on_disk)
     finally:
         conn.close()
-    _write_mirror(data, sp)
+    if owner:
+        _write_mirror(data, sp)
 
 
 def ensure_day(store: dict[str, Any], date_str: str) -> dict[str, Any]:

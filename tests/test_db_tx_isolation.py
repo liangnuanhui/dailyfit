@@ -30,8 +30,9 @@ def test_load_dump_reads_one_consistent_snapshot():
         writer = db.connect(path)
         reader = db.connect(path)
         try:
+            owner = db.ensure_owner(writer)
             with writer:
-                db.dump_store(writer, before)
+                db.dump_store(writer, before, owner)
 
             fired: list[bool] = []
 
@@ -40,11 +41,11 @@ def test_load_dump_reads_one_consistent_snapshot():
                 if action == sqlite3.SQLITE_READ and arg1 == "days" and not fired:
                     fired.append(True)
                     with writer:
-                        db.dump_store(writer, after)
+                        db.dump_store(writer, after, owner)
                 return sqlite3.SQLITE_OK
 
             reader.set_authorizer(commit_between_selects)
-            got = db.load_dump(reader)
+            got = db.load_dump(reader, owner)
             reader.set_authorizer(None)
 
             assert fired, "authorizer 没被触发，这个测试没有真的交错写入"
@@ -55,7 +56,7 @@ def test_load_dump_reads_one_consistent_snapshot():
             # 写者确实提交了：新连接看得到 after
             fresh = db.connect(path)
             try:
-                assert db.load_dump(fresh) == after
+                assert db.load_dump(fresh, owner) == after
             finally:
                 fresh.close()
         finally:

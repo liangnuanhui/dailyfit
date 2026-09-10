@@ -52,7 +52,7 @@ from typing import Any
 from fastapi import APIRouter, Depends
 
 from app import auth
-from app.api.deps import require_auth, self_locked, unlocked
+from app.api.deps import require_auth, self_locked, token_from, unlocked
 from app.api.schemas import EnrichIn, ImportIn, ParseIn
 from app.models import load_store, save_store, store_lock
 from app.payloads import state_payload
@@ -72,7 +72,7 @@ router = APIRouter(tags=["library"], dependencies=[Depends(require_auth)])
 
 @router.post("/api/parse")
 @unlocked
-def parse(body: ParseIn | None = None):
+def parse(body: ParseIn | None = None, user_id: str = Depends(require_auth)):
     """`app/server.py:332-338`。**无锁，而且必须保持无锁。**
 
     它 shell out 给 yt-dlp，可以跑几分钟，而且从头到尾不写 store。一旦让它去等
@@ -81,7 +81,7 @@ def parse(body: ParseIn | None = None):
     `UNLOCKED_API` 走的就是 `nullcontext()`。
     """
     body = body or ParseIn()
-    store = load_store()
+    store = load_store(user_id)
     url = (body.url or "").strip()
     result = parse_or_library(url, store.get("library", {}).get("videos"))
     # default: enrich ALL durations unless explicitly false
@@ -93,13 +93,15 @@ def parse(body: ParseIn | None = None):
 @router.post("/api/library/import")
 @self_locked
 def library_import(
-    body: ImportIn | None = None, token: str | None = Depends(require_auth)
+    body: ImportIn | None = None,
+    user_id: str = Depends(require_auth),
+    token: str | None = Depends(token_from),
 ):
     """`app/server.py:340-341` → `_import`。两段式的入口，形状见 `_import`。"""
-    return _import(body or ImportIn(), token)
+    return _import(body or ImportIn(), user_id, token)
 
 
-def _import(body: ImportIn, token: str | None) -> dict[str, Any]:
+def _import(body: ImportIn, user_id: str, token: str | None) -> dict[str, Any]:
     """Self-locked: enrich first with no lock held, then write under one.
 
     The enrich is the only slow part and it needs nothing from the store —
@@ -119,7 +121,7 @@ def _import(body: ImportIn, token: str | None) -> dict[str, Any]:
         videos = enrich_durations(videos, limit=None)
 
     with store_lock():
-        return _import_write(videos, action, track_id, playlist, token)
+        return _import_write(videos, action, track_id, playlist, user_id, token)
 
 
 def _import_write(
@@ -127,6 +129,7 @@ def _import_write(
     action: str,
     track_id: Any,
     playlist: dict[str, Any],
+    user_id: str,
     token: str | None,
 ) -> dict[str, Any]:
     """The read-modify-write half of an import. Call with the lock held.
@@ -134,10 +137,10 @@ def _import_write(
     The store is loaded here, after the enrich, not before it: however long
     the network took, this is the store as it is right now.
 
-    （`app/server.py:525-607` 原样搬，只多收一个 `token` —— 老壳在这里读的是
-    `self._token()`。）
+    （`app/server.py:525-607` 原样搬，多收一个 `user_id`（store 的作用域）和一个
+    `token`（填 `payload["auth"]`；老壳在这里读的是 `self._token()`）。）
     """
-    store = load_store()
+    store = load_store(user_id)
 
     if playlist.get("id"):
         store["library"]["playlists"][playlist["id"]] = {
@@ -193,8 +196,8 @@ def _import_write(
         tr["queue"] = ids
         tr["cursor"] = 0
 
-    save_store(store)
-    payload = state_payload(store)
+    save_store(store, user_id)
+    payload = state_payload(store, user_id)
     payload["auth"] = auth.auth_status(token)
     payload["importStats"] = {
         "count": len(ids),
@@ -209,7 +212,9 @@ def _import_write(
 
 @router.post("/api/library/enrich-durations")
 @self_locked
-def enrich(body: EnrichIn | None = None, token: str | None = Depends(require_auth)):
+def enrich(body: EnrichIn | None = None,
+           user_id: str = Depends(require_auth),
+           token: str | None = Depends(token_from)):
     """`app/server.py:343-362`。**自管锁，三段，次序就是它的全部意义。**
 
     锁内取快照（谁缺时长）→ **放锁** → `enrich_durations` 上网 → **重新进锁、
@@ -222,16 +227,16 @@ def enrich(body: EnrichIn | None = None, token: str | None = Depends(require_aut
     # 老壳的 `app/server.py:329-330`：自管锁的路由，这次 `load_store()` 是它
     # **唯一**一次持锁，而且在慢调用之前就放掉。
     with store_lock():
-        store = load_store()
+        store = load_store(user_id)
 
     ids = body.videoIds  # optional subset
     batch = select_library_batch(store["library"]["videos"], ids)
     enriched = enrich_durations(batch, limit=None)
     with store_lock():
-        store = load_store()
+        store = load_store(user_id)
         filled = merge_enriched_durations(store["library"]["videos"], enriched)
-        save_store(store)
-        payload = state_payload(store)
+        save_store(store, user_id)
+        payload = state_payload(store, user_id)
     payload["auth"] = auth.auth_status(token)
     payload["enrichStats"] = {
         "requested": len(batch),

@@ -23,8 +23,8 @@ def sandbox():
 def test_save_then_load_is_exact():
     with sandbox():
         store = _store()
-        models.save_store(store)
-        assert models.load_store() == store
+        models.save_store(store, models.owner_user_id())
+        assert models.load_store(models.owner_user_id()) == store
 
 
 def test_first_load_imports_legacy_json_and_migrates():
@@ -37,17 +37,17 @@ def test_first_load_imports_legacy_json_and_migrates():
                          "B": {"id": "B", "name": "乙", "queue": [], "cursor": 0}},
               "days": {}}
         models.STORE_PATH.write_text(json.dumps(v1), encoding="utf-8")
-        store = models.load_store()
+        store = models.load_store(models.owner_user_id())
         assert store["version"] == 3
         assert "yt:a1" in store["library"]["videos"]        # 迁移跑过了
-        assert models.load_store() == store                  # 幂等
+        assert models.load_store(models.owner_user_id()) == store                  # 幂等
         mirrored = json.loads(models.STORE_PATH.read_text(encoding="utf-8"))
         assert mirrored["version"] == 3                      # 镜像已更新
 
 
 def test_fresh_dir_without_json_creates_empty_store():
     with sandbox():
-        store = models.load_store()
+        store = models.load_store(models.owner_user_id())
         assert store["version"] == models.DEFAULT_STORE["version"]
         assert store["tracks"].keys() == models.DEFAULT_STORE["tracks"].keys()
 
@@ -57,17 +57,17 @@ def test_save_updates_json_mirror():
         store = _store()
         store["days"]["2026-08-01"] = {"date": "2026-08-01", "status": "planned",
                                        "extras": [], "note": "镜像检查"}
-        models.save_store(store)
+        models.save_store(store, models.owner_user_id())
         mirrored = json.loads(models.STORE_PATH.read_text(encoding="utf-8"))
         assert mirrored["days"]["2026-08-01"]["note"] == "镜像检查"
 
 
 def test_db_wins_over_stale_json():
     with sandbox():
-        models.save_store(_store())                 # DB + 镜像都写了
+        models.save_store(_store(), models.owner_user_id())                 # DB + 镜像都写了
         models.STORE_PATH.write_text(json.dumps({"version": 3, "tracks": {}}),
                                      encoding="utf-8")   # 弄脏 JSON
-        store = models.load_store()
+        store = models.load_store(models.owner_user_id())
         assert store["tracks"]                       # 读到的是 DB 的内容，不是脏 JSON
 
 
@@ -81,7 +81,7 @@ def test_first_load_mirror_matches_db_content():
                          "B": {"id": "B", "name": "乙", "queue": [], "cursor": 0}},
               "days": {}}
         models.STORE_PATH.write_text(json.dumps(v1), encoding="utf-8")
-        store = models.load_store()                          # 首启：空库 + 遗留 JSON
+        store = models.load_store(models.owner_user_id())                          # 首启：空库 + 遗留 JSON
         assert models.STORE_PATH.exists()
         mirrored = json.loads(models.STORE_PATH.read_text(encoding="utf-8"))
         assert mirrored == store                              # 镜像与库拼出来的内容一致
@@ -89,10 +89,10 @@ def test_first_load_mirror_matches_db_content():
 
 def test_pure_read_does_not_touch_json_mtime():
     with sandbox():
-        models.save_store(_store())                           # 库非空，镜像已是最新
+        models.save_store(_store(), models.owner_user_id())                           # 库非空，镜像已是最新
         mtime_before = models.STORE_PATH.stat().st_mtime_ns
 
-        store = models.load_store()                           # 纯读：不触发迁移、不是首启
+        store = models.load_store(models.owner_user_id())                           # 纯读：不触发迁移、不是首启
 
         assert store == _store()
         assert models.STORE_PATH.stat().st_mtime_ns == mtime_before   # 镜像文件完全没被碰
@@ -101,9 +101,9 @@ def test_pure_read_does_not_touch_json_mtime():
 def test_load_soft_merges_defaults_without_persisting_them():
     with sandbox():
         partial = {"version": 3, "tracks": _store()["tracks"]}   # 缺 settings/library/days
-        models.save_store(partial)
+        models.save_store(partial, models.owner_user_id())
 
-        store = models.load_store()
+        store = models.load_store(models.owner_user_id())
         assert store["settings"] == models.DEFAULT_STORE["settings"]
         assert store["library"] == models.DEFAULT_STORE["library"]
         assert store["days"] == models.DEFAULT_STORE["days"]
@@ -111,7 +111,7 @@ def test_load_soft_merges_defaults_without_persisting_them():
         # 内存合并不能回写：DB 里仍是残缺版
         conn = db.connect(models.DB_PATH)
         try:
-            raw = db.load_dump(conn)
+            raw = db.load_dump(conn, db.ensure_owner(conn))
         finally:
             conn.close()
         assert raw["settings"] == {}
