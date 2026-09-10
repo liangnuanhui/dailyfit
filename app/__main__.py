@@ -12,10 +12,21 @@ spec §10。P2b-1 第二段（下）把老壳删掉之后，这个文件是进�
 所有会碰到 store 的东西都在这一行**之后**才 import 或调用，
 `app.asgi` 更是以**字符串**交给 uvicorn（reload 模式下它只在子进程里 import）。
 
+## 第二条自检：`guard_oauth_config()`
+
+配了 Google 登录却没给 `GOOGLE_OAUTH_REDIRECT_URI` → 同样 `exit 1`，一个端口都不开。
+它只读环境变量、不碰 store，所以排在陈旧库自检之后（那一条必须占着第一行）。
+拦在启动这一刻的理由：那是个**不报错**的故障——缺省值一生效，线上就把一条
+localhost 发给 Google，Google 照单全收，用户的浏览器被扔到 `localhost:8765`。
+配置错误要在部署那一刻暴露，不能等某个真实用户点了登录按钮才暴露。
+详见 `app/boot.py:guard_oauth_config()` 与 `app/oauth.py` 的模块注释。
+
 ## 不许绕过这个入口去直接调 uvicorn 命令行
 
-`uvicorn app.asgi:app ...` 能起来，但它**跳过了上面那次自检**——陈旧库会被
-静默刷掉。Dockerfile、systemd、文档、脚本一律只能写 `python3 -m app`
+`uvicorn app.asgi:app ...` 能起来，但它**跳过了上面这两次自检**——陈旧库会被
+静默刷掉，漏配的 `GOOGLE_OAUTH_REDIRECT_URI` 也不会被拦下（那种情况下只剩
+`app/oauth.py:redirect_uri()` 那道兜底，用户看到的是一个 400）。
+Dockerfile、systemd、文档、脚本一律只能写 `python3 -m app`
 （第三段把 `Dockerfile` 的 `CMD` 改成 `["python3", "-m", "app", "--no-reload"]`）。
 
 ## 自检从「两次」变成「一次」，这不是漏抄
@@ -32,11 +43,13 @@ watchfiles，父进程在这里查过一次就直接 exit(1)，根本走不到�
 
 ## `workers=1` 是写死的，不是默认值
 
-`app/auth.py:11` 的 `_SESSIONS` 是**进程内** dict，`app/models.py:31` 的
-`_STORE_LOCK` 是**进程内** `threading.RLock`。多开一个 worker 就同时打断两件事：
-登录态（请求随机落到没有该 session 的进程 → 登录后随机 401）和丢更新防护
-（两个进程各拿各的锁，`load → 改 → save` 不再原子）。
-多 worker 是 P3 / P2b-2 之后的事，那之前这个 1 不许动。
+`app/models.py` 的 `_STORE_LOCK` 是**进程内** `threading.RLock`：多开一个 worker
+就打断丢更新防护（两个进程各拿各的锁，`load → 改 → save` 不再原子）。
+`app/oauth.py` 的 `_STATES`（OAuth 的一次性 `state`）同样是进程内的：请求随机落到
+另一个进程 → 回调时 state 查不到 → 登录随机失败。
+
+（**会话不再是这里的理由**：P3-B 把它搬进了 `sessions` 表，跨进程、跨重启都还在。）
+多 worker 是把 `_STORE_LOCK` 换掉之后的事，那之前这个 1 不许动。
 
 ## handler 一律普通 `def`，不写 `async def`
 
@@ -54,7 +67,7 @@ from pathlib import Path
 
 import uvicorn
 
-from app.boot import guard_store_freshness
+from app.boot import guard_oauth_config, guard_store_freshness
 
 APP_DIR = Path(__file__).resolve().parent
 ROOT = APP_DIR.parent
@@ -92,6 +105,11 @@ def reload_enabled(argv: list[str] | None = None) -> bool:
 def main() -> None:
     # ↓ 第一件事。这一行之前不许出现任何会碰 store 的 import 或调用（见模块注释）。
     guard_store_freshness()
+
+    # 配置自检：配了 Google 登录就必须显式给出 GOOGLE_OAUTH_REDIRECT_URI。
+    # 排在陈旧库自检**之后**（那一条必须是第一行）、`load_store()` 与 bind
+    # **之前**——它只读环境变量，不碰 store，但它拦下来的时候同样要一个端口都不开。
+    guard_oauth_config()
 
     # 自检过了才轮到它们：`app.models` 一 import 就有可能被人顺手调到 load_store。
     from app import auth

@@ -22,8 +22,12 @@ from __future__ import annotations
 import io
 import os
 import re
+import socket
+import subprocess
+import sys
 import tempfile
-from contextlib import contextmanager, redirect_stdout
+import time
+from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from app import __main__ as entry
@@ -31,6 +35,11 @@ from app import models
 from tests.boot import patched
 
 ROOT = Path(__file__).resolve().parent.parent
+
+# 假凭据，**故意长得完全不像真的**：本机 `.env` 里那份既不读也不碰。
+FAKE_CLIENT_ID = "test-client-id.apps.googleusercontent.example"
+FAKE_CLIENT_SECRET = "test-not-a-real-secret"
+FAKE_REDIRECT = "https://forgeboard.example/api/auth/callback/google"
 
 
 @contextmanager
@@ -70,12 +79,28 @@ class _Run:
 
     `guard` / `load_store` / `uvicorn.run` 三样全部替身，一个真活都不干：
     这条测试要验的是次序和参数，不是启动本身。
+
+    **`GOOGLE_OAUTH_*` 三个变量由 `_Run` 管**，默认全部清空（理由同
+    `tests/boot.py` 里 `Boot` 管 `FORGEBOARD_PASSWORD`：开发机上恰好 export 了
+    这几个变量的话，不管这件事的测试会撞上 `guard_oauth_config()` 的 `exit 1`，
+    报出来的原因和它们真正要验的东西毫无关系）。传 `google=` 才配上。
+
+    `guard_oauth_config()` **故意不打桩**：它就是被验的对象之一。
     """
 
-    def __init__(self, guard_raises: BaseException | None = None):
+    def __init__(self, guard_raises: BaseException | None = None,
+                 google: dict[str, str | None] | None = None):
         self.order: list[str] = []
         self.kwargs: dict = {}
         self.guard_raises = guard_raises
+        self.err = io.StringIO()
+        self.google: dict[str, str | None] = {
+            "GOOGLE_OAUTH_CLIENT_ID": None,
+            "GOOGLE_OAUTH_CLIENT_SECRET": None,
+            "GOOGLE_OAUTH_REDIRECT_URI": None,
+        }
+        if google:
+            self.google.update(google)
 
     def _guard(self) -> None:
         self.order.append("guard")
@@ -94,6 +119,9 @@ class _Run:
         self._stack = [
             # `main()` 会打三行启动说明；测试里那是噪音，收进内存。
             redirect_stdout(io.StringIO()),
+            # 处置说明打在 stderr 上，测试要读它，同样收进内存。
+            redirect_stderr(self.err),
+            _env(**self.google),
             _store_in_tempdir(),
             patched(entry, "guard_store_freshness", self._guard),
             patched(models, "load_store", self._load),
@@ -148,9 +176,10 @@ def test_a_refused_guard_never_reaches_bind():
 def test_uvicorn_gets_one_worker_and_an_import_string():
     """`workers=1` 写死，app 是字符串。
 
-    多 worker 会同时打断两件事：`app/auth.py:11` 的 `_SESSIONS` 是进程内 dict
-    （登录后随机 401），`app/models.py:31` 的 `_STORE_LOCK` 是进程内 `RLock`
-    （丢更新防护失效）。这两个都不是 P2b-1 能解的，所以这个 1 不许动。
+    多 worker 会同时打断两件事：`app/models.py` 的 `_STORE_LOCK` 是进程内 `RLock`
+    （丢更新防护失效），`app/oauth.py` 的 `_STATES` 是进程内 dict（OAuth 回调
+    随机查不到 state → 登录随机失败）。会话本身 P3-B 已经落库，不再是理由。
+    剩下这两个都不是入口层能解的，所以这个 1 不许动。
     """
     with _env(FORGEBOARD_RELOAD="0"), _Run() as run:
         entry.main()
@@ -256,3 +285,165 @@ def test_the_old_shell_is_gone_and_nothing_still_imports_it():
         for m in live.finditer(path.read_text(encoding="utf-8")):
             offenders.append(f"{path.relative_to(ROOT)}: {m.group(0).strip()}")
     assert not offenders, offenders
+
+
+# ---------------------------------------------------------------------------
+# 6. OAuth 配置自检：`guard_oauth_config()`（起真进程，见下面为什么）
+# ---------------------------------------------------------------------------
+#
+# 上面 1–3 那几条用替身验次序，够验「main() 里谁在谁前面」。这一节验的是另一件
+# 事：**这道自检拒绝的时候，操作系统层面一个端口都没被开过。**
+#
+# 只断言 exit code 是不够的——一个「先 bind、再检查配置」的退化写法照样 exit 1，
+# 而那正是这道自检要防的东西：配置错误必须在开端口之前暴露，不能等某个真实用户
+# 点了登录按钮（甚至只是撞进那个半开的端口）才暴露。所以这三条起**真的**
+# `python3 -m app` 子进程，真的拿 socket 去连那个端口。
+#
+# 三条红线，缺一不可：
+#   * 凭据一律是假的（`FAKE_*`），本机 `.env` 既不读也不碰；
+#   * 子进程的环境**显式清掉**继承来的 GOOGLE_/FORGEBOARD_/GITHUB_ —— 否则
+#     「配没配 Google」这件事就由跑测试的那台机器决定，换台机器结论就变；
+#   * `FORGEBOARD_DATA_DIR` 指临时目录，真实 `data/` 一个字节都不碰。
+
+# 起子进程前要抹掉的继承变量前缀。见上面第二条红线。
+_WIPE_PREFIXES = ("GOOGLE_", "FORGEBOARD_", "GITHUB_")
+
+
+def _free_port() -> int:
+    """先 bind 一次拿个没人用的端口，关掉，再交给子进程（`tests/boot.py:51`）。"""
+    with closing(socket.socket()) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _listening(port: int) -> bool:
+    """这一刻有人在这个端口上 accept 吗。"""
+    with closing(socket.socket()) as s:
+        s.settimeout(0.3)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+@contextmanager
+def _entry_process(port: int, data_dir: str, **google: str):
+    """真的跑一次 `python3 -m app --no-reload`，退出块时**保证**收尸。
+
+    `--no-reload`：热更新会再派生一层 watchfiles 子进程，那一层跟这道自检无关，
+    只会让收尸变复杂。
+    """
+    env = {k: v for k, v in os.environ.items() if not k.startswith(_WIPE_PREFIXES)}
+    env["FORGEBOARD_DATA_DIR"] = data_dir
+    env["FORGEBOARD_HOST"] = "127.0.0.1"
+    env["FORGEBOARD_PORT"] = str(port)
+    env["FORGEBOARD_RELOAD"] = "0"
+    env.update(google)
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "app", "--no-reload"],
+        cwd=str(ROOT), env=env,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    try:
+        yield proc
+    finally:
+        # 断言炸了也不许留下一个占着端口的进程。
+        if proc.poll() is None:
+            proc.kill()
+            try:
+                proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:  # pragma: no cover - 兜底
+                pass
+
+
+def _reap(proc, timeout: float = 20.0):
+    """还活着就先请它退，然后把 stdout / stderr 收干净。→ (out, err, code)。"""
+    if proc.poll() is None:
+        proc.terminate()
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        out, err = proc.communicate(timeout=timeout)
+    return out, err, proc.returncode
+
+
+def _ever_listened(proc, port: int, timeout: float = 30.0) -> bool:
+    """在子进程活着的**整段时间里**，这个端口被开过一次没有。
+
+    轮询到进程退出为止，退出后再补探两次——「开了又立刻关」也算开过。
+    """
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if _listening(port):
+            return True
+        if proc.poll() is not None:
+            return _listening(port) or _listening(port)
+        time.sleep(0.01)
+    return _listening(port)
+
+
+def _wait_until_listening(proc, port: int, timeout: float = 40.0) -> bool:
+    """等到端口真的能连上。子进程中途死了就当没起来，不干等到超时。"""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if _listening(port):
+            return True
+        if proc.poll() is not None:
+            return _listening(port)
+        time.sleep(0.02)
+    return False
+
+
+def test_google_without_a_redirect_uri_refuses_to_start_and_never_binds():
+    """配了 Google 却漏了 `GOOGLE_OAUTH_REDIRECT_URI` → `exit 1`，**端口一个都不开**。
+
+    「从未监听端口」这半条不能省。缺省值那个坑（本地对、线上静默错）要求这类配置
+    错误在**部署那一刻**就响，而不是先把服务开起来、等某个用户点了登录按钮才发现
+    浏览器被扔去了 localhost:8765。一个「先 bind 再检查」的写法 exit code 一样是
+    1，只有这条断言认得出它。
+    """
+    port = _free_port()
+    with tempfile.TemporaryDirectory() as tmp:
+        with _entry_process(
+            port, tmp,
+            GOOGLE_OAUTH_CLIENT_ID=FAKE_CLIENT_ID,
+            GOOGLE_OAUTH_CLIENT_SECRET=FAKE_CLIENT_SECRET,
+        ) as proc:
+            listened = _ever_listened(proc, port)
+            _out, err, code = _reap(proc)
+
+    assert not listened, "自检说要拦住启动，端口却开过——「先 bind 再检查」正是它要防的"
+    assert code == 1, f"该 exit 1，实际 {code}\n{err}"
+    for keyword in ("ForgeBoard 拒绝启动", "配了 Google 登录",
+                    "GOOGLE_OAUTH_REDIRECT_URI"):
+        assert keyword in err, f"stderr 里没有「{keyword}」，运维照着这段话改配置\n{err}"
+
+
+def test_google_with_a_redirect_uri_starts_normally():
+    """两个凭据 + 回调地址都给了 → 照常启动、照常监听。自检不许误伤配对了的实例。"""
+    port = _free_port()
+    with tempfile.TemporaryDirectory() as tmp:
+        with _entry_process(
+            port, tmp,
+            GOOGLE_OAUTH_CLIENT_ID=FAKE_CLIENT_ID,
+            GOOGLE_OAUTH_CLIENT_SECRET=FAKE_CLIENT_SECRET,
+            GOOGLE_OAUTH_REDIRECT_URI=FAKE_REDIRECT,
+        ) as proc:
+            listened = _wait_until_listening(proc, port)
+            _out, err, code = _reap(proc)
+
+    assert listened, f"配全了却没监听端口：exit={code}\n{err}"
+
+
+def test_an_instance_without_google_is_not_asked_for_a_redirect_uri():
+    """完全没配 Google → 这条自检一个字都不检查。
+
+    `GOOGLE_OAUTH_REDIRECT_URI` 只对「配了 Google」的实例是必填项。把它变成人人
+    必填，本地开发和所有只用口令登录的部署会在启动时集体被拦下——那是拿一条安全
+    规则去砸不相干的人。
+    """
+    port = _free_port()
+    with tempfile.TemporaryDirectory() as tmp:
+        with _entry_process(port, tmp) as proc:
+            listened = _wait_until_listening(proc, port)
+            _out, err, code = _reap(proc)
+
+    assert listened, f"没配 Google 的实例被拦下了：exit={code}\n{err}"

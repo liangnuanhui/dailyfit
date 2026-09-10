@@ -62,7 +62,7 @@ python3 -m app
 | 视频来源 | YouTube 与 **B 站**并存，可混排进同一条 Track。B 站支持单集、分 P、**合集**、**系列 / 列表**、**收藏夹**、`b23.tv` 短链 |
 | 计划日历 | **多月翻页**；点「交换」再点两天，或拖拽交换。交换改的是队列顺序，不往日期上钉视频 |
 | 回顾 | 本周 / 本月 / 自选日期合计时长（默认分钟，可切小时）；近 5 周双轴折线（左次数、右时长）；近 12 周柱状图 |
-| 账号 | 可选 `FORGEBOARD_PASSWORD` 登录墙 |
+| 账号 | 可选 `FORGEBOARD_PASSWORD` 登录墙；可选 Google 登录（按**已验证邮箱**认亲） |
 | 本地备份 | 下载完整 `store.json` |
 
 网站六个页面对应：
@@ -110,6 +110,34 @@ export FORGEBOARD_RELOAD=1                 # 热更新（默认 1；0 关闭）
 export MODELSCOPE_TOKEN=ms-xxxxxxxx        # 可选：标题抽关键词；不设则用规则
 export MODELSCOPE_MODEL=deepseek-ai/DeepSeek-V4-Flash-0731
 ```
+
+### Google 登录（可选）
+
+三个变量**都配上**才会出现「使用 Google 登录」按钮；只要缺一个，按钮不渲染、
+两条路由一律 404 —— 和 `YOUTUBE_API_KEY` 决定走 Data API 还是 yt-dlp 是同一个套路。
+
+```bash
+export GOOGLE_OAUTH_CLIENT_ID='xxxxx.apps.googleusercontent.com'
+export GOOGLE_OAUTH_CLIENT_SECRET='xxxxx'          # 只在服务端出现，绝不进前端
+export GOOGLE_OAUTH_REDIRECT_URI='https://你的域名/api/auth/callback/google'
+```
+
+`GOOGLE_OAUTH_REDIRECT_URI` 必须和 Google 控制台里登记的那条**逐字符相同**
+（不设时缺省是 `http://localhost:8765/api/auth/callback/google`，只够本地开发用）。
+口令登录**照常保留**，两条路径共用同一套会话。
+
+登录后按 **`email_verified` 为真的邮箱**认亲：邮箱对得上就落到已有账号，
+对不上（或邮箱没验证）就是一个全新的空账号。**未验证的邮箱永远不合并**
+——那条路径是 OAuth 最经典的账号接管方式，见 `app/oauth.py` 的模块注释。
+
+```bash
+export FORGEBOARD_OWNER_EMAIL='you@example.com'    # 一次性：认领 owner 账号
+```
+
+`FORGEBOARD_OWNER_EMAIL` 只在 owner 那行**还没有邮箱**时盖上去，已有邮箱绝不覆盖，
+不设就什么都不做。它的用途只有一个：让升级前就存在的那个 owner 账号（挂着全部
+训练记录、但没有邮箱）能被 Google 登录按邮箱认出来，而不是被当成陌生人新建一个
+空账号。盖过一次之后这个变量可以删掉。
 
 魔搭 Token 在 [ModelScope 令牌页](https://modelscope.cn/my/myaccesstoken) 创建，**不要提交进 Git**。VPS 改完 `.env` 后：
 
