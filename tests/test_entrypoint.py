@@ -41,6 +41,11 @@ FAKE_CLIENT_ID = "test-client-id.apps.googleusercontent.example"
 FAKE_CLIENT_SECRET = "test-not-a-real-secret"
 FAKE_REDIRECT = "https://forgeboard.example/api/auth/callback/google"
 
+# P3-C：GitHub 那三个。同样是**故意长得不像真的**的假值。
+FAKE_GH_CLIENT_ID = "Iv1.testonlynotreal"
+FAKE_GH_CLIENT_SECRET = "test-not-a-real-github-secret"
+FAKE_GH_REDIRECT = "https://forgeboard.example/api/auth/callback/github"
+
 
 @contextmanager
 def _env(**values: str | None):
@@ -80,7 +85,7 @@ class _Run:
     `guard` / `load_store` / `uvicorn.run` 三样全部替身，一个真活都不干：
     这条测试要验的是次序和参数，不是启动本身。
 
-    **`GOOGLE_OAUTH_*` 三个变量由 `_Run` 管**，默认全部清空（理由同
+    **`GOOGLE_OAUTH_*` / `GITHUB_OAUTH_*` 六个变量由 `_Run` 管**，默认全部清空（理由同
     `tests/boot.py` 里 `Boot` 管 `FORGEBOARD_PASSWORD`：开发机上恰好 export 了
     这几个变量的话，不管这件事的测试会撞上 `guard_oauth_config()` 的 `exit 1`，
     报出来的原因和它们真正要验的东西毫无关系）。传 `google=` 才配上。
@@ -98,6 +103,11 @@ class _Run:
             "GOOGLE_OAUTH_CLIENT_ID": None,
             "GOOGLE_OAUTH_CLIENT_SECRET": None,
             "GOOGLE_OAUTH_REDIRECT_URI": None,
+            # P3-C：GitHub 那三个同理——`guard_oauth_config()` 现在也检查它们，
+            # 开发机上恰好 export 了的话，不管这件事的测试会撞上那个 exit 1。
+            "GITHUB_OAUTH_CLIENT_ID": None,
+            "GITHUB_OAUTH_CLIENT_SECRET": None,
+            "GITHUB_OAUTH_REDIRECT_URI": None,
         }
         if google:
             self.google.update(google)
@@ -447,3 +457,65 @@ def test_an_instance_without_google_is_not_asked_for_a_redirect_uri():
             _out, err, code = _reap(proc)
 
     assert listened, f"没配 Google 的实例被拦下了：exit={code}\n{err}"
+
+
+def test_github_without_a_redirect_uri_refuses_to_start_and_never_binds():
+    """配了 GitHub 却漏了 `GITHUB_OAUTH_REDIRECT_URI` → `exit 1`，**端口一个都不开**。
+
+    和上面 Google 那条**逐字同构**：同一个坑（一个对本地正确、对生产静默错误的
+    缺省值），同一道自检，只是换了一个 provider。「从未监听端口」这半条同样不能
+    省——一个「先 bind 再检查」的写法 exit code 一样是 1，只有这条断言认得出它。
+    """
+    port = _free_port()
+    with tempfile.TemporaryDirectory() as tmp:
+        with _entry_process(
+            port, tmp,
+            GITHUB_OAUTH_CLIENT_ID=FAKE_GH_CLIENT_ID,
+            GITHUB_OAUTH_CLIENT_SECRET=FAKE_GH_CLIENT_SECRET,
+        ) as proc:
+            listened = _ever_listened(proc, port)
+            _out, err, code = _reap(proc)
+
+    assert not listened, "自检说要拦住启动，端口却开过——「先 bind 再检查」正是它要防的"
+    assert code == 1, f"该 exit 1，实际 {code}\n{err}"
+    for keyword in ("ForgeBoard 拒绝启动", "配了 GitHub 登录",
+                    "GITHUB_OAUTH_REDIRECT_URI"):
+        assert keyword in err, f"stderr 里没有「{keyword}」，运维照着这段话改配置\n{err}"
+
+
+def test_github_with_a_redirect_uri_starts_normally():
+    """两个凭据 + 回调地址都给了 → 照常启动、照常监听。"""
+    port = _free_port()
+    with tempfile.TemporaryDirectory() as tmp:
+        with _entry_process(
+            port, tmp,
+            GITHUB_OAUTH_CLIENT_ID=FAKE_GH_CLIENT_ID,
+            GITHUB_OAUTH_CLIENT_SECRET=FAKE_GH_CLIENT_SECRET,
+            GITHUB_OAUTH_REDIRECT_URI=FAKE_GH_REDIRECT,
+        ) as proc:
+            listened = _wait_until_listening(proc, port)
+            _out, err, code = _reap(proc)
+
+    assert listened, f"配全了却没监听端口：exit={code}\n{err}"
+
+
+def test_each_provider_is_asked_only_for_its_own_redirect_uri():
+    """**逐个 provider 独立判断**：配了 Google 的实例不许被问 GitHub 那个变量。
+
+    写成「任何一个 provider 配了，两条回调地址就都得给」的话，今天线上那台
+    只配了 Google 的机器**下一次重启就起不来**——一道本该只针对新功能的检查，
+    砸的是一个配置完全正确的现役部署。
+    """
+    port = _free_port()
+    with tempfile.TemporaryDirectory() as tmp:
+        with _entry_process(
+            port, tmp,
+            GOOGLE_OAUTH_CLIENT_ID=FAKE_CLIENT_ID,
+            GOOGLE_OAUTH_CLIENT_SECRET=FAKE_CLIENT_SECRET,
+            GOOGLE_OAUTH_REDIRECT_URI=FAKE_REDIRECT,
+        ) as proc:
+            listened = _wait_until_listening(proc, port)
+            _out, err, code = _reap(proc)
+
+    assert listened, f"只配了 Google 的实例被问了 GitHub 的变量：exit={code}\n{err}"
+    assert "GITHUB_OAUTH_REDIRECT_URI" not in err, err

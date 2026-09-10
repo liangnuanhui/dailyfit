@@ -74,16 +74,19 @@ def get_password() -> str:
 def auth_required() -> bool:
     """这个实例要不要登录才能用？
 
-    **配了口令，或者配了 Google，就要。** 只看口令的话会留下一个安静的洞：一台
-    只配了 Google 的机器上 `session_user()` 会对**任何人**返回 owner，登录按钮
-    照常显示、点了也能登，但**不登也照样进得去**——整个库对公网敞开，而且页面
-    上看不出任何异常。
+    **配了口令，或者配了任何一种第三方登录，就要。** 只看口令的话会留下一个安静
+    的洞：一台只配了 Google（P3-C 起：或只配了 GitHub）的机器上 `session_user()`
+    会对**任何人**返回 owner，登录按钮照常显示、点了也能登，但**不登也照样进得
+    去**——整个库对公网敞开，而且页面上看不出任何异常。
 
-    两个都没配 = 本地开发的开放模式，行为和今天逐字一致。
+    `any_provider_configured()` 是**并集**，不是「Google 配了没」：P3-C 加
+    GitHub 时如果忘了改这一行，一台只配 GitHub 的机器就正好落进上面那个洞里。
+
+    全都没配 = 本地开发的开放模式，行为和今天逐字一致。
     """
     from app import oauth
 
-    return password_configured() or oauth.google_configured()
+    return password_configured() or oauth.any_provider_configured()
 
 
 def owner_id() -> str:

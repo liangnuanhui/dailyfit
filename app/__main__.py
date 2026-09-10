@@ -14,7 +14,9 @@ spec §10。P2b-1 第二段（下）把老壳删掉之后，这个文件是进�
 
 ## 第二条自检：`guard_oauth_config()`
 
-配了 Google 登录却没给 `GOOGLE_OAUTH_REDIRECT_URI` → 同样 `exit 1`，一个端口都不开。
+配了某个第三方登录却没给**它那条** `*_OAUTH_REDIRECT_URI`（Google 或 GitHub）
+→ 同样 `exit 1`，一个端口都不开。**逐个 provider 独立判断**：只配了 Google 的
+实例不会被问 `GITHUB_OAUTH_REDIRECT_URI`，否则线上那台机器下次重启就起不来。
 它只读环境变量、不碰 store，所以排在陈旧库自检之后（那一条必须占着第一行）。
 拦在启动这一刻的理由：那是个**不报错**的故障——缺省值一生效，线上就把一条
 localhost 发给 Google，Google 照单全收，用户的浏览器被扔到 `localhost:8765`。
@@ -24,8 +26,8 @@ localhost 发给 Google，Google 照单全收，用户的浏览器被扔到 `loc
 ## 不许绕过这个入口去直接调 uvicorn 命令行
 
 `uvicorn app.asgi:app ...` 能起来，但它**跳过了上面这两次自检**——陈旧库会被
-静默刷掉，漏配的 `GOOGLE_OAUTH_REDIRECT_URI` 也不会被拦下（那种情况下只剩
-`app/oauth.py:redirect_uri()` 那道兜底，用户看到的是一个 400）。
+静默刷掉，漏配的 `*_OAUTH_REDIRECT_URI` 也不会被拦下（那种情况下只剩各 provider
+自己 `redirect_uri()` 那道兜底，用户看到的是一个 400）。
 Dockerfile、systemd、文档、脚本一律只能写 `python3 -m app`
 （第三段把 `Dockerfile` 的 `CMD` 改成 `["python3", "-m", "app", "--no-reload"]`）。
 
@@ -45,8 +47,8 @@ watchfiles，父进程在这里查过一次就直接 exit(1)，根本走不到�
 
 `app/models.py` 的 `_STORE_LOCK` 是**进程内** `threading.RLock`：多开一个 worker
 就打断丢更新防护（两个进程各拿各的锁，`load → 改 → save` 不再原子）。
-`app/oauth.py` 的 `_STATES`（OAuth 的一次性 `state`）同样是进程内的：请求随机落到
-另一个进程 → 回调时 state 查不到 → 登录随机失败。
+`app/oauth.py` 的 `_STATES`（两个 provider 共用的那张一次性 `state` 表）同样是
+进程内的：请求随机落到另一个进程 → 回调时 state 查不到 → 登录随机失败。
 
 （**会话不再是这里的理由**：P3-B 把它搬进了 `sessions` 表，跨进程、跨重启都还在。）
 多 worker 是把 `_STORE_LOCK` 换掉之后的事，那之前这个 1 不许动。
@@ -106,7 +108,7 @@ def main() -> None:
     # ↓ 第一件事。这一行之前不许出现任何会碰 store 的 import 或调用（见模块注释）。
     guard_store_freshness()
 
-    # 配置自检：配了 Google 登录就必须显式给出 GOOGLE_OAUTH_REDIRECT_URI。
+    # 配置自检：配了哪个第三方登录，就必须显式给出它那条 *_OAUTH_REDIRECT_URI。
     # 排在陈旧库自检**之后**（那一条必须是第一行）、`load_store()` 与 bind
     # **之前**——它只读环境变量，不碰 store，但它拦下来的时候同样要一个端口都不开。
     guard_oauth_config()

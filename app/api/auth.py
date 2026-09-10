@@ -1,7 +1,7 @@
 """鉴权路由：`GET /api/auth/status`、`POST /api/auth/{login,logout}`，
-外加 P3-B 的两条 Google 登录路由。
+外加 P3-B 的两条 Google 登录路由和 P3-C 的两条 GitHub 登录路由。
 
-spec §5 第 5/11/12 行：**三条都不鉴权、三条都是无锁**。P3-B 加的两条同样
+spec §5 第 5/11/12 行：**三条都不鉴权、三条都是无锁**。P3-B/P3-C 加的四条同样
 **不鉴权、无锁**——它们正是给没登录的人走的，而且从头到尾不碰 store dict
 （只写 `users` / `identities` / `sessions`），所以 `@unlocked` 在这里是名副其实
 的，不是偷懒。
@@ -19,7 +19,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from starlette.responses import JSONResponse, RedirectResponse, Response
 
-from app import auth, db, models, oauth
+from app import auth, db, models, oauth, oauth_github
 from app.api.deps import token_from, unlocked
 from app.api.schemas import LoginIn
 
@@ -83,16 +83,48 @@ def logout(token: str | None = Depends(token_from)) -> Response:
 
 
 # ---------------------------------------------------------------------------
-# P3-B：Google 登录
+# 第三方登录：两个 provider 共用的两小段
 # ---------------------------------------------------------------------------
-#
-# 两条路径**逐字符**就是下面这两个字面量 —— 已经登记在 Google 控制台里，改一个
-# 字符线上就登不进来了。
 
 
 def _not_found() -> HTTPException:
     """和别处的 404 逐字相同的那一句，不多透露一个字。"""
     return HTTPException(404, {"error": "not found"})
+
+
+def _finish_login(provider: str, ident: dict) -> Response:
+    """认亲 → 建会话 → 302 回 `/`。**两个 provider 共用的那一段尾巴。**
+
+    这一段里没有一个字是 provider 相关的：认亲规则
+    （`app/oauth.py:resolve_identity`）、会话表、Set-Cookie 全都是同一套。
+    抽出来是为了让「只认已验证邮箱」这条规则**只有一个调用点**——
+    每个 provider 各抄一遍的话，哪天有人在其中一遍里漏掉 `email_verified`，
+    另一遍的测试是绿的，没人会发现。
+
+    `ident` 的形状由各 provider 的 `identity_from_token()` 保证：
+    `{sub, email, email_verified, name}`。
+    """
+    conn = db.connect(models.DB_PATH)
+    try:
+        with conn:
+            user_id = oauth.resolve_identity(
+                conn, ident["sub"], ident["email"],
+                ident["email_verified"], ident.get("name"), provider=provider)
+    finally:
+        conn.close()
+
+    session_token = auth.create_session(user_id)
+    return RedirectResponse(
+        "/", status_code=302,
+        headers={"Set-Cookie": _set_cookie_header(session_token)})
+
+
+# ---------------------------------------------------------------------------
+# P3-B：Google 登录
+# ---------------------------------------------------------------------------
+#
+# 两条路径**逐字符**就是下面这两个字面量 —— 已经登记在 Google 控制台里，改一个
+# 字符线上就登不进来了。
 
 
 @router.get("/api/auth/oauth/google")
@@ -135,17 +167,52 @@ def oauth_google_callback(code: str | None = None, state: str | None = None,
 
     token = oauth.fetch_token(code, verifier)
     ident = oauth.identity_from_token(token)
+    return _finish_login(oauth.PROVIDER, ident)
 
-    conn = db.connect(models.DB_PATH)
-    try:
-        with conn:
-            user_id = oauth.resolve_identity(
-                conn, ident["sub"], ident["email"],
-                ident["email_verified"], ident.get("name"))
-    finally:
-        conn.close()
 
-    session_token = auth.create_session(user_id)
-    return RedirectResponse(
-        "/", status_code=302,
-        headers={"Set-Cookie": _set_cookie_header(session_token)})
+# ---------------------------------------------------------------------------
+# P3-C：GitHub 登录
+# ---------------------------------------------------------------------------
+#
+# 两条路径**逐字符**就是下面这两个字面量 —— 已经登记在 GitHub 那个 OAuth App
+# 的 Authorization callback URL 里，改一个字符线上就登不进来了。
+
+
+@router.get("/api/auth/oauth/github")
+@unlocked
+def oauth_github_start() -> Response:
+    """302 到 GitHub 授权页。没配 GitHub 环境变量 → **404**（同 Google）。"""
+    if not oauth_github.github_configured():
+        raise _not_found()
+    return RedirectResponse(oauth_github.authorize_url(), status_code=302)
+
+
+@router.get("/api/auth/callback/github")
+@unlocked
+def oauth_github_callback(code: str | None = None, state: str | None = None,
+                          error: str | None = None) -> Response:
+    """换 token、取身份、认亲、建会话、302 回 `/`。
+
+    **第一件事就是核 `state`**，在碰 `code` 之前。GitHub 的 OAuth App 流程
+    **没有 PKCE**，所以这一道是它**唯一**的 CSRF 防护——Google 那边少了它还有
+    PKCE 兜着，这边没有兜底。`oauth_github.take_state()` 校验并当场作废
+    （一次性），而且**按 provider 隔离**：一个从 Google 入口发出去的 `state`
+    在这里必然是 False（`app/oauth.py:take_state` 比对 provider 名）。
+    缺失 / 不认识 / 过期 / 重放 / 串 provider → 一律 400，**不建任何会话**。
+
+    `error=access_denied`（用户在授权页点了取消）也走同一条 400 —— 但仍然先把
+    state 作废掉，不给它留在表里被重放的机会。
+    """
+    if not oauth_github.github_configured():
+        raise _not_found()
+
+    if not oauth_github.take_state(state):
+        raise oauth.OAuthError("登录状态已失效，请重新点一次登录")
+    if error:
+        raise oauth.OAuthError("GitHub 侧没有完成授权，请重试")
+    if not code:
+        raise oauth.OAuthError("GitHub 没有返回授权码，请重试")
+
+    token = oauth_github.fetch_token(code)
+    ident = oauth_github.identity_from_token(token)
+    return _finish_login(oauth_github.PROVIDER, ident)

@@ -1,7 +1,29 @@
-"""Google OAuth 登录（P3-B）。**这一期只做 Google**，GitHub 留给下一期。
+"""OAuth 登录的**公共内核 + Google 这一个 provider**（P3-B 建，P3-C 扩）。
 
-口令登录（`FORGEBOARD_PASSWORD`）**原样保留**：这里是**新增**一条登录路径，
-不是替换。两条路径共用 `app/auth.py` 的同一套会话。
+口令登录（`FORGEBOARD_PASSWORD`）**原样保留**：这里是**新增**登录路径，
+不是替换。所有路径共用 `app/auth.py` 的同一套会话。
+
+===========================================================================
+# P3-C：这个模块里哪些东西是 provider 无关的
+
+GitHub 在 `app/oauth_github.py`，它**复用**下面这四样，不另起一套：
+
+* `OAuthError` —— 已注册的 400 处理器认的就是它；
+* `_STATES` / `new_state()` / `take_state()` —— 唯一的一次性 `state` 表，
+  **按 provider 打标**（见下面「`state` 按 provider 隔离」一节）；
+* `resolve_identity()` —— 「只认已验证邮箱」的认亲规则，本来就带 `provider` 参数；
+* `enabled_providers()` —— 下发给前端的登录方式清单，是**两个 provider 的并集**。
+
+**没有搬走的东西是故意的**：授权 URL 的参数、换 token 的请求体、
+「token 响应 → 身份」这三段，两个 provider 长得根本不一样（Google 是 OIDC
+`id_token` + PKCE，GitHub 是两次 REST + 没有 PKCE）。硬抽成一个带
+`if provider == ...` 的通用函数，只会把两条流程的差异藏进分支里——只有两个
+provider 的时候，重复比那种抽象便宜得多。
+
+Google 的代码留在这个文件里（而不是对称地搬进 `app/oauth_google.py`）也是故意的：
+`tests/test_google_oauth.py` 用 `patched(oauth, "fetch_token", ...)` 这种
+**模块属性替换**打桩，名字一搬，那些补丁会**静默失效**——测试照样绿，但打桩
+没生效，真去联网。为了对称去动一千行已经在生产验证过的测试，风险远大于收益。
 
 ===========================================================================
 # ⚠️ 本模块最重要的一条规则：只认**已验证**邮箱
@@ -39,7 +61,7 @@ provider 的 `sub` 不变；反过来做会在他改邮箱的那天把他变成�
 被登成攻击者的账号，之后受害者记的每一条训练都写进攻击者的库里。
 
 这里的 `state` 是**服务端存、一次性、验完即弃**的：
-`_new_state()` 生成并存进 `_STATES`，`take_state()` 用 `dict.pop` 取——
+`new_state()` 生成并存进 `_STATES`，`take_state()` 用 `dict.pop` 取——
 取到就没了，第二次拿同一个 `state` 回来必然是 `None`（重放当场失败）。
 
 存在**进程内**而不是库里，是故意的：`state` 只活 10 分钟，而且
@@ -47,6 +69,17 @@ provider 的 `sub` 不变；反过来做会在他改邮箱的那天把他变成�
 代价只有一个——正好在授权页上停留时赶上一次部署，回来会被要求重登一次。
 换成落库则要在一条**未登录**的 GET 路由上写库，那是白送的写放大。
 `_MAX_STATES` 是同一个理由：不封顶的话，反复打开授权入口就能把内存撑爆。
+
+## `state` 按 provider 隔离（P3-C 加的）
+
+表里存的是 `state -> (provider, verifier, 过期时间)`，`take_state()` **必须**
+带上自己是哪个 provider，对不上就当没这个 state。
+
+两个 provider 共用一张表却不打标的话，`/api/auth/callback/github` 会接受一个
+从 Google 入口发出去的 `state`——攻击者只要能让受害者打开我们的 Google 入口
+（一个 `<img src>` 就够），就能拿到一个对 GitHub 回调有效的 `state`，
+`state` 这道 CSRF 防护当场作废。**GitHub 不支持 PKCE，`state` 是它唯一的一道**，
+所以这条隔离在 GitHub 这边不是纵深，是地基。
 
 ===========================================================================
 # 密钥
@@ -184,56 +217,116 @@ def google_configured() -> bool:
     return bool(client_id() and _client_secret())
 
 
+GOOGLE_ENTRY = {
+    "id": PROVIDER,
+    "label": "使用 Google 登录",
+    "href": "/api/auth/oauth/google",
+}
+
+
+# ---------------------------------------------------------------------------
+# provider 名册（P3-C）：**唯一**一处知道「本站一共有哪几种第三方登录」的地方
+# ---------------------------------------------------------------------------
+#
+# `from app import oauth_github` 一律写在**函数体里**，不写在文件顶上：
+# `app/oauth_github.py` 顶上 `from app import oauth`（它要用这里的 state 表和
+# `resolve_identity`），写成模块级 import 就是一个循环。放在调用时才 import，
+# 两个方向都只会拿到一个已经装完的模块。`app/boot.py` 和 `app/auth.py` 里
+# 那几处局部 import 是同一个套路。
+
+
 def enabled_providers() -> list[dict[str, str]]:
-    """下发给前端的登录方式清单。没配就是空列表——**前端照着渲染，不许写死**。"""
-    if not google_configured():
-        return []
-    return [{
-        "id": PROVIDER,
-        "label": "使用 Google 登录",
-        "href": "/api/auth/oauth/google",
-    }]
+    """下发给前端的登录方式清单，**两个 provider 的并集**。
+
+    都没配就是空列表——**前端照着渲染，不许写死**（`app/static/app.js` 的
+    `renderLoginProviders()`）。顺序是固定的：Google 在前，GitHub 在后，
+    免得登录页上的按钮每次刷新换个位置。
+    """
+    from app import oauth_github
+
+    entries: list[dict[str, str]] = []
+    if google_configured():
+        entries.append(dict(GOOGLE_ENTRY))
+    entries.extend(oauth_github.enabled_providers())
+    return entries
+
+
+def any_provider_configured() -> bool:
+    """有没有**任何**一种第三方登录被配上了。
+
+    `app/auth.py:auth_required()` 用它决定这台机器要不要登录墙。写成只看 Google
+    的话，一台只配了 GitHub 的机器会**不登也进得去**——登录按钮照常显示、点了
+    也能登，但整个库对公网敞开，页面上看不出任何异常。和 P3-B 那个「只看
+    `FORGEBOARD_PASSWORD`」的洞是同一个形状，所以这里必须是并集。
+    """
+    from app import oauth_github
+
+    return google_configured() or oauth_github.github_configured()
 
 
 # ---------------------------------------------------------------------------
-# state + PKCE
+# state + PKCE（**provider 无关**：GitHub 用的就是这一张表）
 # ---------------------------------------------------------------------------
 
-# state -> (code_verifier, 过期时间)
-_STATES: dict[str, tuple[str, float]] = {}
+# state -> (provider, code_verifier, 过期时间)
+#
+# ⚠️ `provider` 这一格不是记账，是隔离：`take_state()` 会拿它跟调用方自报的
+# provider 比对，对不上就当没这个 state。理由见模块 docstring
+# 「`state` 按 provider 隔离」——GitHub 没有 PKCE，`state` 是它唯一的 CSRF 防护。
+_STATES: dict[str, tuple[str, str, float]] = {}
+
+# 没有 PKCE 的 provider（GitHub）在 verifier 那一格放它。
+# **是空字符串不是 None**：`take_state()` 用 `is None` 表示「这个 state 不作数」，
+# 拿 None 当「没有 verifier」会让两件事撞在一起，回调那边就分不出成功和失败了。
+NO_PKCE = ""
 
 
 def _purge_states(now: float | None = None) -> None:
     now = time.time() if now is None else now
-    for key in [k for k, (_v, exp) in _STATES.items() if exp < now]:
+    for key in [k for k, (_p, _v, exp) in _STATES.items() if exp < now]:
         _STATES.pop(key, None)
 
 
-def _new_state() -> tuple[str, str]:
-    """(state, code_verifier)。两个都是新鲜随机数，一次性。"""
+def new_state(provider: str, *, pkce: bool = True) -> tuple[str, str]:
+    """(state, code_verifier)。两个都是新鲜随机数，一次性。
+
+    `pkce=False`（GitHub）时 verifier 是 `NO_PKCE`：那条流程不支持 PKCE，
+    发一个用不上的 verifier 只会让人以为它起了作用。
+    """
     _purge_states()
     while len(_STATES) >= _MAX_STATES:
         # 满了就丢最老的那条：宁可让一次陈旧的登录重来，也不让内存无限涨。
-        oldest = min(_STATES, key=lambda k: _STATES[k][1])
+        oldest = min(_STATES, key=lambda k: _STATES[k][2])
         _STATES.pop(oldest, None)
     state = secrets.token_urlsafe(32)
-    verifier = secrets.token_urlsafe(64)
-    _STATES[state] = (verifier, time.time() + STATE_TTL_SEC)
+    verifier = secrets.token_urlsafe(64) if pkce else NO_PKCE
+    _STATES[state] = (provider, verifier, time.time() + STATE_TTL_SEC)
     return state, verifier
 
 
-def take_state(state: str | None) -> str | None:
+def take_state(state: str | None, provider: str = PROVIDER) -> str | None:
     """校验并**立刻作废**这个 state，返回它配的 `code_verifier`。
 
-    缺失 / 不认识 / 过期 / 第二次拿同一个 → 一律 None。`pop` 是「一次性」这三个
-    字的全部实现：取出来的同时它就从表里没了，重放拿到的只能是 None。
+    缺失 / 不认识 / 过期 / **发给别的 provider** / 第二次拿同一个 → 一律 None。
+    `pop` 是「一次性」这三个字的全部实现：取出来的同时它就从表里没了，
+    重放拿到的只能是 None。
+
+    **`provider` 不是可选的语义**（默认值只是给 Google 那条既有调用点留的）：
+    一个 provider 发出去的 state 不许过另一个 provider 的回调，见模块 docstring。
+    provider 对不上时**照样 pop**：那个 state 只有受害者的浏览器知道，作废它
+    不给任何人好处，而留着它反倒多一次可以被拿去试第二个回调的机会。
+
+    成功时返回的可能是 `NO_PKCE`（空字符串）。调用方一律用 `is None` 判失败，
+    不许写 `if not verifier`。
     """
     if not state or not isinstance(state, str):
         return None
     entry = _STATES.pop(state, None)
     if entry is None:
         return None
-    verifier, exp = entry
+    owner, verifier, exp = entry
+    if owner != provider:
+        return None
     if time.time() > exp:
         return None
     return verifier
@@ -250,7 +343,7 @@ def authorize_url() -> str:
 
     **不含 client secret**，只有 client_id —— 后者本来就是公开的。
     """
-    state, verifier = _new_state()
+    state, verifier = new_state(PROVIDER)
     params = {
         "client_id": client_id(),
         "redirect_uri": redirect_uri(),
@@ -427,7 +520,9 @@ def resolve_identity(conn: sqlite3.Connection, sub: str, email: str | None,
 
     if user_id is None:
         user_id = db.new_user_id()
-        db.create_user(conn, user_id, name or key or PROVIDER)
+        # 兜底显示名用的是**参数** `provider`，不是模块级的 `PROVIDER`：
+        # 后者是 "google"，会给一个没名字没邮箱的 GitHub 用户挂上「google」。
+        db.create_user(conn, user_id, name or key or provider)
         if email_verified and key is not None and db.user_by_email(conn, key) is None:
             db.set_user_email(conn, user_id, key)
 

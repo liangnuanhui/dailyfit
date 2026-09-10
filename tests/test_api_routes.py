@@ -57,6 +57,10 @@ SPEC_TABLE: dict[tuple[str, str], str] = {
     # 控制台里。两条都不鉴权（正是给没登录的人走的）、都无锁（不碰 store dict）。
     ("GET", "/api/auth/oauth/google"): FREE,            # +1 否  无锁   api/auth
     ("GET", "/api/auth/callback/google"): FREE,         # +2 否  无锁   api/auth
+    # P3-C 新增的两条 GitHub 登录路由，性质与上面两条逐字相同：路径已经登记在
+    # GitHub 那个 OAuth App 的 Authorization callback URL 里，不许改。
+    ("GET", "/api/auth/oauth/github"): FREE,            # +3 否  无锁   api/auth
+    ("GET", "/api/auth/callback/github"): FREE,         # +4 否  无锁   api/auth
     ("GET", "/api/state"): FULL,                        # 6  是  全程锁 api/state
     ("GET", "/api/schedule"): FULL,                     # 7  是  全程锁 api/state
     ("GET", "/api/review/weeks"): FULL,                 # 8  是  全程锁 api/state
@@ -181,8 +185,9 @@ def test_every_route_in_the_spec_table_is_registered():
     mounts = [r for r in asgi_app.routes if isinstance(r, Mount) and r.path == "/static"]
     assert len(mounts) == 1, [getattr(r, "path", None) for r in asgi_app.routes]
 
-    # 17 = P3-0 之后剩下的那张表；+2 = P3-B 的两条 Google 登录路由。
-    assert len(SPEC_TABLE) + len(mounts) == 19
+    # 17 = P3-0 之后剩下的那张表；+2 = P3-B 的两条 Google 登录路由；
+    # +2 = P3-C 的两条 GitHub 登录路由。
+    assert len(SPEC_TABLE) + len(mounts) == 21
 
 
 def test_routers_are_registered_before_the_bare_path_fallback():
