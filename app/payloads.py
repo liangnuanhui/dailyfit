@@ -1,0 +1,58 @@
+"""`/api/state` 那份响应体。从 `app/server.py:144` 原样搬来，逻辑一个字没改。
+
+--------------------------------------------------------------------------
+第一段建这个文件时 `server.py` 里那份还在，两份并存；第二段（下）删掉老壳之后，
+**这里是唯一的一份**（spec §4 的符号去向表：`state_payload` → `app/payloads.py`）。
+
+--------------------------------------------------------------------------
+`from app.models import save_store` 这行是**约束，不是风格**：
+
+`state_payload` 里 `if hydrate_store_extras(store): save_store(store)` 这次写是
+**真的会发生的**，而 `tests/test_extras.py` 的
+`test_state_payload_does_not_network_repair_extras` 靠
+`patch("app.payloads.save_store")` 挡着它——它 patch 的就是**本模块的模块级
+属性**，所以 `save_store` 必须在这里被 `from ... import` 绑成模块级名字，
+函数体里直接用裸名字调用。
+
+**反例，不许这么写**：`from app import models` 之后写 `models.save_store(store)`。
+那样 patch 就没人读了，真的 `save_store` 会跑起来，**测试照样绿**却往真实训练
+记录里写。（`d5b2ab8` 已经给那条测试补了路径重定向兜底，所以即便补丁失效也不会
+写坏真实数据——但那是安全带，不是许可。）同理 §13.2、`app/boot.py` 的模块注释。
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Any
+
+from app import auth
+from app.models import save_store
+from app.schedule import (
+    build_schedule,
+    find_day,
+    hydrate_store_extras,
+    review_months,
+    review_weeks,
+    track_progress,
+)
+from app.sync_github import status as sync_status
+
+
+def state_payload(store: dict[str, Any]) -> dict[str, Any]:
+    if hydrate_store_extras(store):
+        save_store(store)
+    schedule = build_schedule(store)
+    today = date.today().isoformat()
+    today_row = find_day(schedule, today)
+    return {
+        "store": store,
+        "schedule": schedule,
+        "progress": track_progress(store, schedule),
+        "today": today,
+        "todayRow": today_row,
+        # Reuse schedule — avoid a second full simulation on every /api/state
+        "reviewWeeks": review_weeks(store, 12, schedule),
+        "reviewMonths": review_months(store, 12, schedule),
+        "auth": auth.auth_status(None),  # filled by handler with real token
+        "sync": sync_status(),
+    }

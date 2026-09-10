@@ -1,3 +1,52 @@
-# ForgeBoard P1 uses Python stdlib + system yt-dlp CLI only.
-# Optional: pytest for running tests/ with pytest runner
-# pytest>=8.0
+# ForgeBoard 生产依赖 —— 全部钉死，含每一个传递依赖。
+#
+# 解析环境：python:3.14-slim-bookworm
+#   digest sha256:9ab8d9c8514b44f90cf0029dd42fdd7e9e211e639c8b995304cc04568dee900f
+#   （镜像内 PYTHON_VERSION=3.14.7，与本机 / CI / 生产三边一致）
+# 解析日期：2026-09-08
+#
+# 重新生成（必须在同一个基础镜像里跑，不许在本机 .venv 里 pip freeze——
+# venv 里 freeze 出来的是「开发时装了什么」，不是「生产镜像里解析出什么」）：
+#
+#   docker run --rm python:3.14-slim-bookworm sh -c \
+#     "pip install --quiet fastapi 'uvicorn[standard]' && pip freeze"
+#
+# 本机没有 docker，有 Apple `container` CLI，同一条命令换个前缀即可：
+#
+#   container run --rm python:3.14-slim-bookworm sh -c \
+#     "pip install --quiet fastapi 'uvicorn[standard]' && pip freeze"
+#
+# 2026-09-08 在两个独立环境各解析一次（本机 Apple container、VPS 的 docker，
+# 后者就是构建生产镜像的那台机器），两边拉到的基础镜像 digest 相同，
+# pip freeze 的输出逐字节相同。
+#
+# 为什么全部钉死：这个项目没有 lockfile，requirements.txt 就是唯一的锁。
+# 只钉 fastapi / uvicorn 而让传递依赖浮动等于没钉——镜像不是每次部署都重建，
+# 哪天缓存失效重建一次，starlette / pydantic-core 就换了底，而且换在生产上、
+# 没有任何一次测试跑在那个组合上。要升级就整份重新解析、跑一遍测试、单独提交，
+# 这样 git 里能看见「底座变了」，而不是某天早上悄悄变了。
+#
+# 直接依赖只有两个（其余 17 个都是它们拖进来的）：
+#   fastapi              —— HTTP 层
+#   uvicorn[standard]    —— ASGI 服务器；[standard] 带来 uvloop / httptools /
+#                           watchfiles / websockets / python-dotenv / PyYAML
+
+annotated-doc==0.0.5
+annotated-types==0.8.0
+anyio==4.15.1
+click==8.5.0
+fastapi==0.141.1
+h11==0.16.0
+httptools==0.8.0
+idna==3.19
+pydantic==2.13.5
+pydantic_core==2.46.5
+python-dotenv==1.2.3
+PyYAML==6.0.3
+starlette==1.6.0
+typing-inspection==0.4.4
+typing_extensions==4.16.0
+uvicorn==0.52.4
+uvloop==0.22.1
+watchfiles==1.2.0
+websockets==17.1

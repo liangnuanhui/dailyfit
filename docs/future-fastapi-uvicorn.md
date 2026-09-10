@@ -1,9 +1,11 @@
 # 后续：迁移到 FastAPI + Uvicorn
 
-> 状态：**未开工**。存储那半边（P2a）与数据层加固（P2b-0）已经落地；
-> 排在它前面的还有 **P2b-0.3**（视频解析换 YouTube Data API，修线上故障）
-> 与 **P2b-0.5**（慢调用移出全局锁）——见下面「P2b 拆成了四段」  
-> 记录日期：2026-07-24 · 更新：2026-09-04  
+> 状态：**✅ P2b-1 已交付**（分支 `p2b-1-fastapi`，2026-09-08）。HTTP 层已经是
+> FastAPI + Uvicorn，`app/server.py` / `app/reloader.py` 已删，入口是 `python3 -m app`。
+> **落地细节与逐条验收看 `docs/plans/2026-09-04-p2b1-fastapi.md`**，那份 spec 是事实来源，
+> 这份文档只是当初"以后要不要迁"的决策记录，保留原样以备查。
+> 剩下的是 **P2b-2**（整体 dump 拆成按表增量写，全局写锁才能退役）。  
+> 记录日期：2026-07-24 · 更新：2026-09-04 · **交付：2026-09-08**  
 > 触发：测试阶段讨论热更新 / 产品化与多人协作时的架构选择  
 > 上下文与验收标准见 `docs/plans/2026-09-03-handoff.md` §6 P2b（P2a 的记录在 §5）
 
@@ -49,7 +51,7 @@ v2 和 v3 两次迁移都是这么验的（v3 是 88 行全等）。**先写好�
   `data/store.json` 降级成每次写后刷新的 JSON 镜像兼首启种子。
   验收：真实 store 副本的日历渲染**逐行 123 行全等**，测试 119 → 139 全绿，页面零改动。
   详见 `docs/plans/2026-09-03-p2a-sqlite.md` 与交接文档 §5。
-- **P2b ⬜ `http.server` → FastAPI + Uvicorn。** 就是这份文档剩下的内容。
+- **P2b ✅ `http.server` → FastAPI + Uvicorn。** 就是这份文档剩下的内容。（P2b-1 已于 2026-09-08 交付；仍剩 P2b-2 的按表增量写。）
 
 ### 2026-09-04 再更新：P2b 拆成了四段，P2b-0 已完成
 
@@ -58,16 +60,20 @@ v2 和 v3 两次迁移都是这么验的（v3 是 88 行全等）。**先写好�
   首次健康启动认领指纹、库损坏不再抛 traceback、`load_store` 在镜像缺失时补写一份、
   `db.connect` 不再无条件覆写 `user_version`、CD 预部署快照改 `sqlite3 .backup` 且失败会告警。
   测试 139 → **164 全绿**，页面零改动。详见交接文档 §5「P2b-0」。
-- **P2b-0.3 ⬜ 视频解析换 YouTube Data API + B 站降级（下一个要做的）。**
+- **P2b-0.3 ✅ 视频解析换 YouTube Data API + B 站降级（2026-09-07 上线，`453b7ea`）。**
   线上 `yt-dlp` 100% 报 `Sign in to confirm you're not a bot.`，而失败路径会
   **握着全局锁烧 200 秒、整站冻结三分半钟**；官方 `googleapis.com` 入口在同一台 VPS 上不受影响。
   只动 `app/providers/`，能独立上线。详见
   **`docs/plans/2026-09-04-p2b03-youtube-data-api.md`**。
-- **P2b-0.5 ⬜ 慢调用移出全局锁。** 慢的外部调用挪到锁外，锁内重新 `load_store()`
+- **P2b-0.5 ✅ 慢调用移出全局锁（2026-09-08 合入，PR #5）。** 慢的外部调用挪到锁外，锁内重新 `load_store()`
   并按 id 合并结果，绝不把锁外的陈旧快照整份写回。锁不退役，
   `test_concurrent_writes_do_not_lose_updates` 照常绿。
-- **P2b-1 ⬜ HTTP 层换 FastAPI + Uvicorn。** 就是下面这些内容。
-  详细设计在 `docs/plans/2026-09-04-p2b1-fastapi.md`。
+- **P2b-1 ✅ HTTP 层换 FastAPI + Uvicorn（2026-09-08 交付）。**
+  22 条路由按领域拆进 `app/api/{auth,state,days,library,sync}.py`，请求体全部 Pydantic 建模，
+  错误 wire contract 一字未改；`app/server.py` / `app/reloader.py` 已删，入口只剩
+  `app/__main__.py`（`guard_store_freshness()` 仍是第一行，早于 `load_store()` 与 bind）。
+  测试 236 → **285 全绿**，`requirements.txt` 从"三行注释"变成 19 个全钉死的包。
+  详细设计与验收在 `docs/plans/2026-09-04-p2b1-fastapi.md`。
 - **P2b-2 ⬜ 整体 dump 拆成按表增量写**，全局写锁才能退役。
 
 `user_version` 那条尤其和 P2b-1 相关：现在它只在新库时写 1，可以放心当 schema 版本标记用了。
@@ -95,7 +101,7 @@ FastAPI 那边直接调就行。下面「最小清单」里的第 7 条已完成
 真正剩下的是：路由外壳、鉴权、依赖注入，以及**把整体 dump 拆成按表增量写**——
 全局写锁能不能退役取决于后者，换存储本身并没有解掉它。
 
-## 现在不要做
+## 现在不要做（写于迁移之前，已过期，保留原文）
 
 - 不要为了迁移而大改排期逻辑  
 - 不要顺手改 UI：P2 做完页面应该看起来一模一样  
@@ -106,8 +112,10 @@ FastAPI 那边直接调就行。下面「最小清单」里的第 7 条已完成
 1. 增加依赖：`fastapi`、`uvicorn[standard]`（或等价）  
 2. 用 FastAPI 路由一一对应现有 `/api/*`  
 3. 静态页仍可由 FastAPI `StaticFiles` 挂载 `app/static`  
-4. 启动改为：`uvicorn app.asgi:app --reload --host 127.0.0.1 --port 8765`；
-   **别忘了把 `server.main()` 第一行的 `guard_store_freshness()` 搬到新入口**，仍然早于 `load_store()` 与 bind  
+4. ~~启动改为：`uvicorn app.asgi:app --reload --host 127.0.0.1 --port 8765`~~
+   **实际落成的相反**：入口只能是 `python3 -m app`，**不许直接调 uvicorn 命令行**——
+   那会跳过 `main()` 第一行的 `guard_store_freshness()`，陈旧库被静默刷掉。
+   `uvicorn.run()` 由 `app/__main__.py` 在自检之后调用，`app.asgi:app` 以**字符串**传入  
 5. 鉴权 / GitHub sync 改为依赖注入或 middleware  
 6. 回归：现有 `tests/`（2026-09-04 实测 172 个）+ 手动改主课 / 休息 / 交换 / 导出  
 7. ~~数据层：设计表，写一次性 `store.json` → SQLite 导入脚本~~ **✅ P2a 已完成**：

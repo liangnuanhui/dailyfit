@@ -1,155 +1,107 @@
 """HTTP-level guards: path traversal, date validation, concurrent writes.
 
-Unlike the other suites these boot a real ThreadingHTTPServer, because every bug
-here lives in the request shell rather than in the schedule logic.
+Unlike the other suites these boot a real server, because every bug here lives
+in the request shell rather than in the schedule logic.
+
+P2b-1 第二段（下）：脚手架从 `ThreadingHTTPServer(..., server.Handler)` 换成
+`tests/boot.py` 里那份共用的 uvicorn `Boot`（spec §13.1）。**断言一条没动**，
+只有 `test_bad_date_rejected` 里带 `/` 的那个用例的状态码变了 —— 原因写在那条
+测试里。
 """
 
 from __future__ import annotations
 
-import json
-import socket
-import tempfile
 import threading
-from contextlib import closing
-from http.client import HTTPConnection
-from http.server import ThreadingHTTPServer
-from pathlib import Path
 
-from app import models, server
-
-
-def _free_port() -> int:
-    with closing(socket.socket()) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-def _seed_store() -> None:
-    store = models.empty_store()
-    store["library"]["videos"]["yt:a1"] = {
-        "id": "yt:a1",
-        "title": "A1",
-        "url": "https://youtu.be/a1",
-        "durationSec": 600,
-        "keywords": [],
-        "dayLabel": 1,
-        "sourceName": "A",
-    }
-    store["tracks"]["A"]["queue"] = ["yt:a1"]
-    models.save_store(store)
-
-
-class Boot:
-    """Run the real handler against a throwaway store on an ephemeral port."""
-
-    def __enter__(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        tmp = Path(self._tmp.name)
-        # SQLite is the source of truth now: redirect both module-level paths
-        # into the tempdir, or this suite would write into real data/.
-        self._old_db, self._old_store = models.DB_PATH, models.STORE_PATH
-        models.DB_PATH = tmp / "forgeboard.db"
-        models.STORE_PATH = tmp / "store.json"   # mirror also into the tempdir
-        _seed_store()
-        self.port = _free_port()
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", self.port), server.Handler)
-        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
-        self.thread.start()
-        return self
-
-    def __exit__(self, *exc):
-        self.httpd.shutdown()
-        self.httpd.server_close()
-        self.thread.join(timeout=5)
-        models.DB_PATH, models.STORE_PATH = self._old_db, self._old_store
-        self._tmp.cleanup()
-        return False
-
-    def request(self, method: str, path: str, body: dict | None = None):
-        """Send `path` verbatim — no client-side normalization of `..` segments."""
-        conn = HTTPConnection("127.0.0.1", self.port, timeout=30)
-        raw = json.dumps(body).encode() if body is not None else None
-        headers = {"Content-Type": "application/json"} if raw else {}
-        conn.request(method, path, body=raw, headers=headers)
-        resp = conn.getresponse()
-        payload = resp.read()
-        conn.close()
-        return resp.status, payload
-
-    def store(self) -> dict:
-        return models.load_store()
+from tests.boot import Boot, seed_one_video
 
 
 def test_traversal_cannot_escape_static_dir():
-    with Boot() as app:
+    with Boot(seed=seed_one_video) as app:
         for path in (
             "/../../README.md",
             "/../../data/store.json",
             "/../../.env.example",
             "/static/../../README.md",
         ):
-            status, body = app.request("GET", path)
+            status, body = app.bytes("GET", path)
             assert status in (403, 404), f"{path} leaked: {status} {body[:120]!r}"
 
 
 def test_static_assets_still_served():
-    with Boot() as app:
-        status, body = app.request("GET", "/static/app.js")
+    with Boot(seed=seed_one_video) as app:
+        status, body = app.bytes("GET", "/static/app.js")
         assert status == 200, status
         assert b"forgeboard" in body.lower() or len(body) > 1000
 
-        status, _ = app.request("GET", "/")
+        status, _ = app.bytes("GET", "/")
         assert status == 200, status
 
 
 def test_bad_date_rejected():
-    with Boot() as app:
-        for bad in ("not-a-date", "2026-13-01", "2026-02-30", "2026-08", "x/../y"):
-            status, _ = app.request("PATCH", f"/api/days/{bad}", {"note": "x"})
+    with Boot(seed=seed_one_video) as app:
+        for bad in ("not-a-date", "2026-13-01", "2026-02-30", "2026-08"):
+            status, _ = app.bytes("PATCH", f"/api/days/{bad}", {"note": "x"})
             assert status == 400, f"{bad} accepted with {status}"
+
+        # `x/../y` 是这一批里唯一带 `/` 的。老壳把整条路径尾巴当日期喂给
+        # `parse_iso_date` → ValueError → 400（`app/server.py:427-429`）；新壳里
+        # 它压根匹配不上 `/api/days/{date_str}`（路径参数不吃 `/`），落到裸路径
+        # 兜底，而那条只注册了 GET → 405。
+        # **这条断言守的东西没变**：请求被拒、而且没有凭空造出一个日历永远不读的
+        # `days[]` 键。变的只是拒绝的编号，前端从不发这种路径。
+        status, _ = app.bytes("PATCH", "/api/days/x/../y", {"note": "x"})
+        assert status == 405, f"x/../y accepted with {status}"
+
         assert app.store()["days"] == {}, app.store()["days"]
 
 
 def test_compact_date_is_normalized():
     """Python accepts basic ISO (20260101); it must land under the canonical key."""
-    with Boot() as app:
-        status, _ = app.request("PATCH", "/api/days/20260101", {"note": "compact"})
+    with Boot(seed=seed_one_video) as app:
+        status, _ = app.bytes("PATCH", "/api/days/20260101", {"note": "compact"})
         assert status == 200, status
         days = app.store()["days"]
         assert list(days) == ["2026-01-01"], list(days)
 
 
 def test_good_date_accepted():
-    with Boot() as app:
-        status, _ = app.request("PATCH", "/api/days/2026-08-01", {"note": "hi"})
+    with Boot(seed=seed_one_video) as app:
+        status, _ = app.bytes("PATCH", "/api/days/2026-08-01", {"note": "hi"})
         assert status == 200, status
         assert app.store()["days"]["2026-08-01"]["note"] == "hi"
 
 
 def test_course_count_is_clamped():
-    with Boot() as app:
-        status, _ = app.request("PATCH", "/api/days/2026-08-01", {"courseCount": 99999})
+    with Boot(seed=seed_one_video) as app:
+        status, _ = app.bytes("PATCH", "/api/days/2026-08-01", {"courseCount": 99999})
         assert status == 400, f"absurd courseCount accepted: {status}"
 
-        status, _ = app.request("PATCH", "/api/days/2026-08-01", {"courseCount": 3})
+        status, _ = app.bytes("PATCH", "/api/days/2026-08-01", {"courseCount": 3})
         assert status == 200, status
         assert app.store()["days"]["2026-08-01"]["courseCount"] == 3
 
 
 def test_complete_rejects_bad_date():
-    with Boot() as app:
-        status, _ = app.request("POST", "/api/days/complete", {"date": "nope"})
+    with Boot(seed=seed_one_video) as app:
+        status, _ = app.bytes("POST", "/api/days/complete", {"date": "nope"})
         assert status == 400, status
 
 
 def test_concurrent_writes_do_not_lose_updates():
-    """Ten dates patched at once must all survive — the read-modify-write race."""
-    with Boot() as app:
+    """Ten dates patched at once must all survive — the read-modify-write race.
+
+    **任何动锁的改动都必须先看这个测试**（spec 附录 A.1）。它守的是全局写锁存在
+    的唯一理由：`load → 改 → save` 之间插进另一个人的 `save`，先写的那次就被
+    静默抹掉了。换成 FastAPI 之后守的还是同一件事，只是锁由 `@store_guard`
+    装饰器加（`app/api/deps.py:98`）。
+    """
+    with Boot(seed=seed_one_video) as app:
         dates = [f"2026-08-{d:02d}" for d in range(1, 11)]
         errors: list[str] = []
 
         def patch(date_str: str) -> None:
-            status, body = app.request("PATCH", f"/api/days/{date_str}", {"note": date_str})
+            status, body = app.bytes("PATCH", f"/api/days/{date_str}", {"note": date_str})
             if status != 200:
                 errors.append(f"{date_str} -> {status} {body[:80]!r}")
 

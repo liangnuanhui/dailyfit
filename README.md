@@ -7,17 +7,20 @@
 
 ## 依赖
 
-- Python 3.10+
-- [yt-dlp](https://github.com/yt-dlp/yt-dlp)（解析 YouTube 标题 / 时长）
+- Python 3.10+（本机 / CI / 生产三边都是 **3.14.7**）
+- `pip install -r requirements.txt` —— **FastAPI + Uvicorn**，
+  连传递依赖共 19 个包，**全部钉死版本**（没有 lockfile，这份清单就是锁）
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp)（没配 `YOUTUBE_API_KEY` 时用它解析 YouTube 标题 / 时长）
 
 B 站走官方 web JSON 接口，只用 stdlib，不需要 yt-dlp。
 
 ```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 brew install yt-dlp   # 若尚未安装
 ```
 
-无需 pip 安装 Web 框架（stdlib `http.server`），数据库也不用装驱动（stdlib `sqlite3`）。
-魔搭关键词可选，也不额外装 SDK。**整个项目依旧零 pip 依赖。**
+数据库不用装驱动（stdlib `sqlite3`），魔搭关键词可选、也不额外装 SDK。
+~~整个项目零 pip 依赖~~ 这条从 **P2b-1（HTTP 层迁 FastAPI）** 起作废。
 
 ## 快速开始
 
@@ -29,21 +32,21 @@ python3 scripts/seed_store.py
 
 # 启动（默认开启热更新：改 app/**/*.py 或 static 后自动重启）
 python3 -m app
-# 或
-python3 -m app.server
 
 # 浏览器打开 http://127.0.0.1:8765
 ```
+
+`python3 -m app` 是**唯一**入口：陈旧数据库自检跑在绑定端口之前，直接调 `uvicorn` 命令行会绕过它。
 
 热更新说明：
 
 | 启动方式 | 行为 |
 | --- | --- |
-| `python3 -m app` / `python3 -m app.server` | **默认热更新 ON**（轮询 `app/` 下 `.py` 与 static） |
+| `python3 -m app` | **默认热更新 ON**（uvicorn watchfiles，盯 `app/` 与 `scripts/` 下的 `.py` 与 static） |
 | `FORGEBOARD_RELOAD=0 python3 -m app` | 关闭热更新 |
 | `python3 -m app --no-reload` | 关闭热更新 |
 
-改后端 `.py` 后终端会出现 `[reload] change detected` 并自动重启；前端 `static/` 保存后刷新浏览器即可（已 `Cache-Control: no-store`）。
+改后端 `.py` 后终端会出现 uvicorn 的 `Reloading...` 并自动重启；前端 `static/` 保存后刷新浏览器即可（已 `Cache-Control: no-store`）。
 
 ## 功能
 
