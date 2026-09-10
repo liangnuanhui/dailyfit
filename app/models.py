@@ -20,8 +20,22 @@ from app import db
 from app.migrations import STORE_VERSION, run_migrations
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = ROOT / "data"
-STORE_PATH = DATA_DIR / "store.json"   # 遗留 JSON：首启种子 + 每次写后的镜像
+
+# 数据目录默认是仓库里的 ``data/``——**相对代码位置解析，和 cwd 无关**。
+# 后果是：只要从仓库里起一个真实服务，就必然读写**真实的** data/。这条坑绊倒过
+# 好几个验证脚本和 subagent，每次都是在明确知道「要用副本」的前提下——靠纪律解决
+# 不了，所以给它一个机制上的出口。
+#
+# ``FORGEBOARD_DATA_DIR`` 的用途是**测试与本地验证**（起一个真实进程但让它的 IO
+# 落在临时目录里），**不是部署配置**：Dockerfile / docker-compose.yml 都不设它，
+# 默认值就是对的。
+#
+# 下面三个名字必须**保持模块级属性**。大量测试靠 monkeypatch ``models.DB_PATH`` /
+# ``models.STORE_PATH`` 把整套 IO 挪进临时目录（``tests/boot.py``、
+# ``tests/test_extras.py`` 等）。改成函数调用形式会让那些补丁**静默失效**——
+# 测试照样绿，隔离却没了。见 app/boot.py 头部注释。
+DATA_DIR = Path(os.environ.get("FORGEBOARD_DATA_DIR") or (ROOT / "data"))
+STORE_PATH = DATA_DIR / "store.json"   # 遗留 JSON：空库启动时的导入源 + 每次写后的镜像
 DB_PATH = DATA_DIR / "forgeboard.db"   # 事实源
 
 # Every write is a read-modify-write over the whole store, and the server is
@@ -317,9 +331,9 @@ def load_store(path: Path | None = None) -> dict[str, Any]:
 
     镜像**不存在**时补写一份（第三个条件）。这是防呆报错里 B 方向的兑现——
     「把 store.json 改名，程序会用库重新刷出一份」必须真的发生：少了它，
-    backup_store.sh 没东西可备、GitHub 同步没有源，而且下一次部署会因为
-    ``data/store.json`` 缺失直接失败，等于把一个可恢复的状态变成坏掉的部署。
-    文件都不在，也就没有 mtime 要保。**镜像跟着 ``path`` 走**（见 ``_mirror_path``）：
+    backup_store.sh 没东西可备、GitHub 同步没有源，等于把一个可恢复的状态变成
+    坏掉的部署。文件都不在，也就没有 mtime 要保。
+    **镜像跟着 ``path`` 走**（见 ``_mirror_path``）：
     补刷这条分支让 load_store 也成了写镜像的途径，路径要是取全局，指着副本库跑的
     ``scripts/diff_render.py`` 就会拐去写真实的 ``data/store.json``。
     """

@@ -40,5 +40,11 @@ htmlcov/
 # Local-only override if you generate a personal build-info; repo keeps a default
 # app/static/build-info.json is committed as local@dev fallback for offline/dev
 
-# 本地 SQLite 事实源（含 WAL/SHM 副产品）；data/store.json 作为镜像仍然入库
+# 运行时数据目录：SQLite 事实源（含 WAL/SHM 副产品）与它的 JSON 镜像。
+# store.json 曾经既是镜像、又是新部署的首启种子，所以一直入库；种子这个角色
+# 已经取消（CD 不再推它），它现在纯粹是本机运行时产物 —— 而且是一份真人的
+# 训练记录，不该再进 Git。
+# 注意：磁盘上的 data/store.json 仍然要在（陈旧库自检、备份、GitHub 同步都读它），
+# 只是不再被跟踪。它已经在的历史提交里，删不掉 —— 见 README「数据」一节记的债。
 data/forgeboard.db*
+data/store.json
