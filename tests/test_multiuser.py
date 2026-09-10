@@ -17,7 +17,6 @@ import inspect
 import json
 import sqlite3
 import tempfile
-import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -195,17 +194,18 @@ def test_a_non_owner_save_leaves_the_legacy_mirror_alone():
 
 @contextmanager
 def _session_for(user_id: str):
-    """给某个 user_id 造一个进程内会话，返回 Cookie 头。
+    """给某个 user_id 造一个会话，返回 Cookie 头。
 
-    这一期**没有第二种登录方式**（红线），所以第二个用户只能从会话表这一层进来。
-    要验的东西正好也在这一层：`require_auth` 交给 handler 的那个作用域。
+    P3-A 时这里直接往进程内的 `auth._SESSIONS` 里塞一行；P3-B 把会话搬进了
+    `sessions` 表（存哈希不存 token），所以改走 `auth.create_session()` —— 同一
+    个入口，两条登录路径（口令 / Google）用的也是它。要验的东西没变：
+    `require_auth` 交给 handler 的那个作用域。
     """
-    token = "test-session-" + user_id
-    auth._SESSIONS[token] = (user_id, time.time() + 3600)
+    token = auth.create_session(user_id)
     try:
         yield {"Cookie": f"{auth.COOKIE_NAME}={token}"}
     finally:
-        auth._SESSIONS.pop(token, None)
+        auth.logout(token)
 
 
 def test_patching_someone_elses_day_never_reveals_it():
@@ -346,7 +346,7 @@ def test_migration_moves_every_row_to_the_owner_byte_for_byte():
 
 
 def test_migration_bumps_schema_version_but_not_store_version():
-    """`PRAGMA user_version`（schema）升到 2；`meta.version`（store dict）不动。
+    """`PRAGMA user_version`（schema）升到最新；`meta.version`（store dict）不动。
 
     两个版本号是两码事：一个说「表长什么样」，一个说 `app/migrations.py` 的
     `STORE_VERSION` 把 dict 迁到了第几版。这一期只动前者。
@@ -360,7 +360,8 @@ def test_migration_bumps_schema_version_but_not_store_version():
 
         conn = db.connect(path)
         try:
-            assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+            # P3-A 时这里是 2；P3-B 的 v3 迁移接着跑，所以连一次就直接到最新。
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
             assert conn.execute(
                 "SELECT value FROM meta WHERE key='version'").fetchone()[0] \
                 == store_version_before

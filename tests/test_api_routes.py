@@ -53,6 +53,10 @@ SPEC_TABLE: dict[tuple[str, str], str] = {
     ("GET", "/index.html"): FREE,                       # 2  否  无锁   asgi
     ("GET", "/{rel:path}"): FREE,                       # 4  否  无锁   asgi（必须最后注册）
     ("GET", "/api/auth/status"): FREE,                  # 5  否  无锁   api/auth
+    # P3-B 新增的两条 Google 登录路由。**路径逐字符不许改**——已经登记在 Google
+    # 控制台里。两条都不鉴权（正是给没登录的人走的）、都无锁（不碰 store dict）。
+    ("GET", "/api/auth/oauth/google"): FREE,            # +1 否  无锁   api/auth
+    ("GET", "/api/auth/callback/google"): FREE,         # +2 否  无锁   api/auth
     ("GET", "/api/state"): FULL,                        # 6  是  全程锁 api/state
     ("GET", "/api/schedule"): FULL,                     # 7  是  全程锁 api/state
     ("GET", "/api/review/weeks"): FULL,                 # 8  是  全程锁 api/state
@@ -177,7 +181,8 @@ def test_every_route_in_the_spec_table_is_registered():
     mounts = [r for r in asgi_app.routes if isinstance(r, Mount) and r.path == "/static"]
     assert len(mounts) == 1, [getattr(r, "path", None) for r in asgi_app.routes]
 
-    assert len(SPEC_TABLE) + len(mounts) == 17
+    # 17 = P3-0 之后剩下的那张表；+2 = P3-B 的两条 Google 登录路由。
+    assert len(SPEC_TABLE) + len(mounts) == 19
 
 
 def test_routers_are_registered_before_the_bare_path_fallback():
@@ -603,7 +608,10 @@ def test_login_unlocks_the_guarded_routes_and_logout_locks_them_again():
         # 未登录也必须问得到「要不要登录」
         status, body = srv.request("GET", "/api/auth/status")
         assert status == 200, body
-        assert body == {"authRequired": True, "authenticated": False}, body
+        # P3-B 起多一个 `providers`：没配 Google 时是**空列表**，登录页据此不渲染
+        # 那个按钮。前端照着这份清单渲染，不许把按钮写死。
+        assert body == {"authRequired": True, "authenticated": False,
+                        "providers": []}, body
 
         status, body = srv.request("POST", "/api/auth/login", {"password": "nope"})
         assert status == 401 and body == {"error": "密码错误"}, (status, body)

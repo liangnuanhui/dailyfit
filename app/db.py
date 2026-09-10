@@ -25,6 +25,21 @@ day 的每个字段。所以是「实体一行 + JSON payload」而不是把 ext
 
 `PRAGMA user_version` 是 **schema 版本**（这里的 `SCHEMA_VERSION`），和
 `STORE_VERSION` 不是一回事，别混。
+
+===========================================================================
+# P3-B：登录用的三样东西
+
+`users.email`（认亲键，唯一）、`identities`（provider 的身份 → 本站账号）、
+`sessions`（会话，存**哈希**不存 token）。三样都由 `migrate_schema_v3` 建，
+判据同样**看结构不看版本号**。
+
+`identities` 的主键是 `(provider, provider_user_id)` —— 认亲**先认 provider 的
+sub**，认不出来才轮到邮箱。sub 不变而邮箱会变，反过来做会在用户改了 Google
+邮箱的那天把他变成陌生人。
+
+**`users.email` 里只许存已验证过的邮箱**（`app/oauth.py` 的 `resolve_identity`
+是唯一的写入口）。存一个未验证的进来，下一次真正的邮箱主人用已验证身份登录时
+就会认到这一行——账号接管晚一步发生，仅此而已。
 """
 from __future__ import annotations
 
@@ -37,9 +52,12 @@ from pathlib import Path
 # SQLite 的 `PRAGMA user_version`：**表结构**的版本。
 #   1 = P2a 的单用户 schema（五张表主键是裸 key）
 #   2 = P3-A 的多用户 schema（复合主键 + users 表）
-SCHEMA_VERSION = 2
+#   3 = P3-B 的登录 schema（users.email + identities + sessions）
+SCHEMA_VERSION = 3
 
-# 用户表。认证字段（邮箱、口令散列、OAuth 身份）留给 P3-B/P3-C，这一期不需要。
+# 用户表。**`email` 不写在这里**，由 `migrate_schema_v3` 的 `ALTER TABLE` 补上——
+# 一个列只能有一个出处，两处写就会有一天对不上。新库照样走一遍那段迁移（列不在
+# → 判据为真 → 加上），所以那条路径每天都在被走，不是只在升级时才第一次运行。
 _USERS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     id           TEXT PRIMARY KEY,
@@ -92,11 +110,13 @@ def connect(path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.executescript(_USERS_SCHEMA)
     migrate_schema(conn)                  # 旧库：单用户 → 多用户（一个事务，幂等）
+    migrate_schema_v3(conn)               # P3-B：email / identities / sessions
     conn.executescript(_SCHEMA)           # 新库：直接建成多用户形状
     (version,) = conn.execute("PRAGMA user_version").fetchone()
     if version < SCHEMA_VERSION:
         conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
     ensure_owner(conn)
+    claim_owner_email(conn)               # 一次性认领，没设环境变量就是 no-op
     return conn
 
 
@@ -254,6 +274,275 @@ def migrate_schema(conn: sqlite3.Connection) -> str | None:
         if conn.in_transaction:
             conn.execute("ROLLBACK")
         raise
+
+
+# ---------------------------------------------------------------------------
+# P3-B schema 迁移：加 users.email / identities / sessions
+# ---------------------------------------------------------------------------
+
+# 认亲键。`WHERE email IS NOT NULL` 是**部分索引**：没有邮箱的账号（今天线上的
+# owner 就是）可以有任意多个，有邮箱的账号则全局唯一。少了这个 WHERE，第二个
+# 没有邮箱的用户会直接撞唯一约束建不出来。
+EMAIL_INDEX = "users_email_unique"
+
+_IDENTITIES_SCHEMA = """
+CREATE TABLE IF NOT EXISTS identities (
+    provider         TEXT NOT NULL,
+    provider_user_id TEXT NOT NULL,
+    user_id          TEXT NOT NULL,
+    email            TEXT,
+    created_at       TEXT NOT NULL,
+    PRIMARY KEY (provider, provider_user_id)
+);
+"""
+
+# 会话表。`token_hash` 存的是 token 的 sha256 十六进制串，**token 本身不落库**——
+# 库泄露（备份、快照、一次 `.dump`）不该顺带等于所有人的会话被接管。
+# `expires_at` 是 epoch 秒（float），和 `time.time()` 同一把尺子。
+_SESSIONS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at REAL NOT NULL
+);
+"""
+
+
+def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+        (table,)).fetchone() is not None
+
+
+def _index_exists(conn: sqlite3.Connection, name: str) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?",
+        (name,)).fetchone() is not None
+
+
+def needs_schema_v3(conn: sqlite3.Connection) -> bool:
+    """P3-B 的四样结构缺了任何一样就要迁移。
+
+    判据和 P3-A 一样是**结构**，不是 `PRAGMA user_version`：一个在 `ALTER TABLE`
+    和 `CREATE TABLE identities` 之间断电的库，版本号会谎报「已经是 3 了」，而
+    `identities` 根本不存在——下一次登录就炸在 SQL 上，而且是登录时才炸。
+    看结构则会把它补完。
+    """
+    if "email" not in _table_columns(conn, "users"):
+        return True
+    if not _index_exists(conn, EMAIL_INDEX):
+        return True
+    return not (_table_exists(conn, "identities") and _table_exists(conn, "sessions"))
+
+
+def migrate_schema_v3(conn: sqlite3.Connection) -> bool:
+    """多用户 schema → 带登录的 schema。迁过了返回 False。
+
+    ## 事务边界
+
+    整段（**含 `PRAGMA user_version`**）跑在**一个** `BEGIN IMMEDIATE` 里：
+
+        BEGIN IMMEDIATE
+          ALTER TABLE users ADD COLUMN email TEXT
+          CREATE UNIQUE INDEX users_email_unique ON users(email) WHERE email IS NOT NULL
+          CREATE TABLE identities / CREATE TABLE sessions
+          PRAGMA user_version = 3
+        COMMIT
+
+    SQLite 的 DDL 是事务性的，`user_version` 写的是库头也照样跟着回滚，所以中途
+    抛异常 = 整个库停在迁移前的状态，不会留下「列加了、表没建」的半套。
+    `BEGIN IMMEDIATE` 一上来就拿写锁，「读结构 → 判断 → 改结构」中间没有缝。
+
+    ## 幂等
+
+    重入判据是 `needs_schema_v3()`（看结构）。每一步自己也是幂等的
+    （`IF NOT EXISTS` / 先查列再 ALTER），所以**半迁移的库**重跑会被补完，
+    而不是在「列已存在」上炸掉。
+
+    这段**不搬任何一行数据**：只加列、加表、加索引。已有的五张数据表一个字节
+    都不碰。
+    """
+    if not needs_schema_v3(conn):
+        return False
+
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        # ⚠️ 全程用 `execute`，**一次 `executescript` 都不许有**：sqlite3 的
+        # `executescript()` 会在跑脚本前先 COMMIT 掉当前事务（stdlib 的行为，不是
+        # bug）。在这里用它，上面那句 `BEGIN IMMEDIATE` 当场就没了，整段迁移退化
+        # 成一串各自提交的 DDL —— 失败时留下半套库，而「整体回滚」那条测试仍然
+        # 可能是绿的（它只在某一步失败时才看得出来）。
+        conn.execute(_USERS_SCHEMA)         # 理论上已经在了；别让迁移依赖调用顺序
+        if "email" not in _table_columns(conn, "users"):
+            conn.execute("ALTER TABLE users ADD COLUMN email TEXT")
+        conn.execute(
+            f"CREATE UNIQUE INDEX IF NOT EXISTS {EMAIL_INDEX} "
+            f"ON users(email) WHERE email IS NOT NULL")
+        conn.execute(_IDENTITIES_SCHEMA)
+        conn.execute(_SESSIONS_SCHEMA)
+        conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+        conn.execute("COMMIT")
+        return True
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+
+
+# ---------------------------------------------------------------------------
+# 邮箱：认亲键
+# ---------------------------------------------------------------------------
+
+
+def normalize_email(value: str | None) -> str | None:
+    """规范化认亲键：去空白 + 转小写。空的返回 None。
+
+    `Alice@Example.com` 和 `alice@example.com` 在 Google 那边是同一个人，在
+    `users.email` 的唯一索引这边必须也是同一行——否则同一个人第二次登录会被当成
+    陌生人，看不见自己的记录。**存进去和查出来必须走同一个函数**。
+    """
+    if not value or not isinstance(value, str):
+        return None
+    cleaned = value.strip().lower()
+    return cleaned or None
+
+
+def user_by_email(conn: sqlite3.Connection, email: str | None) -> str | None:
+    """按邮箱找账号。**调用方必须先确认这个邮箱是已验证的**——见
+    `app/oauth.py:resolve_identity`。"""
+    key = normalize_email(email)
+    if key is None:
+        return None
+    row = conn.execute("SELECT id FROM users WHERE email=?", (key,)).fetchone()
+    return row[0] if row else None
+
+
+def set_user_email(conn: sqlite3.Connection, user_id: str, email: str | None) -> None:
+    """给账号盖上邮箱。调用方负责事务。"""
+    conn.execute("UPDATE users SET email=? WHERE id=?",
+                 (normalize_email(email), user_id))
+
+
+def user_email(conn: sqlite3.Connection, user_id: str) -> str | None:
+    row = conn.execute("SELECT email FROM users WHERE id=?", (user_id,)).fetchone()
+    return row[0] if row else None
+
+
+OWNER_EMAIL_ENV = "FORGEBOARD_OWNER_EMAIL"
+
+
+def claim_owner_email(conn: sqlite3.Connection) -> str | None:
+    """一次性认领：把 `FORGEBOARD_OWNER_EMAIL` 盖到 owner 那一行的空 `email` 上。
+
+    返回真的盖上去的那个邮箱，什么都没做时返回 None。
+
+    **为什么需要它**：线上那个 owner 账号没有邮箱，而它挂着用户全部的训练记录。
+    不认领的话，他用 Google 登录时会走「按已验证邮箱找账号 → 找不到 → 建新账号」，
+    得到一个空日历，自己的 81 个视频 / 48 天记录反而看不见了。盖上之后他走的是
+    **普通的那条认亲路径**，找到的正是那一行——登录代码里**没有任何特例分支**。
+
+    三条硬规矩：
+
+    1. **没设环境变量 → 什么都不做**（本地开发的常态）；
+    2. **owner 那行已经有邮箱 → 绝不覆盖**（否则一次误设的环境变量就能把
+       owner 的认亲键改掉，那等于把账号交给别人）；
+    3. 这个邮箱已经属于**另一个**账号 → 什么都不做（不然撞唯一索引，一次启动
+       就变成一次崩溃）。
+
+    放在 `connect()` 里而不是塞进迁移函数：迁移是幂等的、只跑一次，而这个变量
+    很可能是**迁移之后**才被设上去的（先发版、再去改 `.env`）——写在迁移里的话
+    那种顺序下它永远不会生效，而且不报错。用完可以把变量删掉。
+    """
+    import os
+
+    wanted = normalize_email(os.environ.get(OWNER_EMAIL_ENV))
+    if wanted is None:
+        return None
+    uid = owner_id(conn)
+    if not uid or not user_exists(conn, uid):
+        return None
+    if normalize_email(user_email(conn, uid)) is not None:
+        return None                       # 已经有邮箱：不覆盖
+    holder = user_by_email(conn, wanted)
+    if holder is not None and holder != uid:
+        return None                       # 别人的认亲键：不抢
+    with conn:
+        set_user_email(conn, uid, wanted)
+    return wanted
+
+
+# ---------------------------------------------------------------------------
+# identities：provider 的身份 → 本站账号
+# ---------------------------------------------------------------------------
+
+
+def identity_user(conn: sqlite3.Connection, provider: str,
+                  provider_user_id: str) -> str | None:
+    """这个 `(provider, sub)` 已经绑过哪个账号？没绑过就是 None。"""
+    row = conn.execute(
+        "SELECT user_id FROM identities WHERE provider=? AND provider_user_id=?",
+        (provider, provider_user_id)).fetchone()
+    return row[0] if row else None
+
+
+def link_identity(conn: sqlite3.Connection, provider: str, provider_user_id: str,
+                  user_id: str, email: str | None) -> None:
+    """把 `(provider, sub)` 绑到账号上。已绑过就只刷新 `email`（provider 那边
+    改了邮箱时留个痕迹）。**`identities.email` 只是审计用的记录，不是认亲键**
+    ——认亲键是 `users.email`，那一列只收已验证的邮箱。调用方负责事务。"""
+    row = conn.execute(
+        "SELECT user_id FROM identities WHERE provider=? AND provider_user_id=?",
+        (provider, provider_user_id)).fetchone()
+    if row:
+        conn.execute(
+            "UPDATE identities SET email=? WHERE provider=? AND provider_user_id=?",
+            (email, provider, provider_user_id))
+        return
+    conn.execute(
+        "INSERT INTO identities(provider, provider_user_id, user_id, email, created_at) "
+        "VALUES(?,?,?,?,?)",
+        (provider, provider_user_id, user_id, email,
+         datetime.now().isoformat(timespec="seconds")))
+
+
+# ---------------------------------------------------------------------------
+# sessions：会话表（存哈希，不存 token）
+# ---------------------------------------------------------------------------
+
+
+def create_session(conn: sqlite3.Connection, token_hash: str, user_id: str,
+                   expires_at: float) -> None:
+    """写一行会话。调用方负责事务，并且只传 **token 的哈希**。"""
+    conn.execute(
+        "INSERT OR REPLACE INTO sessions(token_hash, user_id, created_at, expires_at) "
+        "VALUES(?,?,?,?)",
+        (token_hash, user_id, datetime.now().isoformat(timespec="seconds"),
+         float(expires_at)))
+
+
+def session_row(conn: sqlite3.Connection, token_hash: str) -> tuple[str, float] | None:
+    """(user_id, expires_at)，没有这行就是 None。过期与否由调用方判。"""
+    row = conn.execute(
+        "SELECT user_id, expires_at FROM sessions WHERE token_hash=?",
+        (token_hash,)).fetchone()
+    return (row[0], float(row[1])) if row else None
+
+
+def touch_session(conn: sqlite3.Connection, token_hash: str,
+                  expires_at: float) -> None:
+    conn.execute("UPDATE sessions SET expires_at=? WHERE token_hash=?",
+                 (float(expires_at), token_hash))
+
+
+def delete_session(conn: sqlite3.Connection, token_hash: str) -> None:
+    conn.execute("DELETE FROM sessions WHERE token_hash=?", (token_hash,))
+
+
+def purge_sessions(conn: sqlite3.Connection, now: float) -> int:
+    """删掉所有过期行，返回删了几行。**不起后台线程**——登录时顺手调一次就够。"""
+    cur = conn.execute("DELETE FROM sessions WHERE expires_at < ?", (float(now),))
+    return cur.rowcount or 0
 
 
 # ---------------------------------------------------------------------------

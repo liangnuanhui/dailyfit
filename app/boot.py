@@ -106,3 +106,57 @@ def guard_store_freshness() -> None:
     except Exception as e:
         print(f"[guard] 指纹认领失败，陈旧数据库防呆暂未武装："
               f"{type(e).__name__}: {e}", file=sys.stderr)
+
+
+def guard_oauth_config() -> None:
+    """启动自检：配了 Google 登录，就必须显式给出 `GOOGLE_OAUTH_REDIRECT_URI`。
+
+    这条守的是一个**不会报错的**故障。`app/oauth.py` 里曾经有一个
+    `DEFAULT_REDIRECT_URI = "http://localhost:8765/..."`：本地对，线上错，而且
+    错得毫无声响——线上 `.env` 漏了这个变量，我们就把一条 localhost 发给 Google；
+    用户在控制台里两条 URI 都登记过，Google 于是照单全收，然后把他的浏览器重定向
+    到 `localhost:8765`。手机上打不开，电脑上撞进本地开发服。没有 4xx、没有异常、
+    日志干净，只有用户说「点了登录没反应」。
+
+    所以拦在**启动**这一刻：配置错误应该在部署时暴露，而不是等某个真实用户点了
+    登录按钮才暴露。和陈旧库自检同一个体例——打中文处置说明到 stderr、
+    `sys.exit(1)`，不留 traceback（这是给人看的运维信息，不是崩溃）。
+
+    **没配 Google 的实例一个字都不检查**，直接返回：这不是「配置错误」，是这条
+    登录路径不存在，和 `YOUTUBE_API_KEY` 没配就走 yt-dlp 是同一个套路。
+    """
+    # 局部 import：`app.oauth` 会把 `app.db` 拖进来，而这个模块是在
+    # `guard_store_freshness()` 之前就被 import 的。这一层与 store 无关的检查
+    # 不值得改变谁在什么时候被 import。
+    from app import oauth
+
+    if not oauth.google_configured():
+        return
+    if oauth.redirect_uri_configured():
+        return
+
+    print(
+        f"\nForgeBoard 拒绝启动\n\n"
+        f"配了 Google 登录（{oauth.CLIENT_ID_ENV} 和 {oauth.CLIENT_SECRET_ENV} 都在），\n"
+        f"却没有 {oauth.REDIRECT_URI_ENV}。\n\n"
+        f"这个变量**没有缺省值，也不该有**。缺省成 http://localhost:8765/... 在本地是对的，\n"
+        f"在线上却是一个不报错的故障：Google 会照单全收（那条 localhost 多半也登记在\n"
+        f"控制台里），然后把用户的浏览器重定向到 localhost:8765——手机上打不开，\n"
+        f"电脑上撞进本地开发服。没有 4xx、没有异常、日志干净，只有用户说\n"
+        f"「点了登录没反应」。所以这里宁可拦住启动。\n\n"
+        f"改法——在 .env（VPS 上是 /opt/forgeboard/.env）里加一行，然后重启：\n\n"
+        f"    {oauth.REDIRECT_URI_ENV}=https://<你的域名>/api/auth/callback/google\n\n"
+        f"      cd /opt/forgeboard\n"
+        f"      echo '{oauth.REDIRECT_URI_ENV}=https://<你的域名>/api/auth/callback/google' >> .env\n"
+        f"      docker compose up -d --force-recreate\n\n"
+        f"值的形状是死的：`https://` + 你的域名 + 逐字符的 `/api/auth/callback/google`，\n"
+        f"结尾**没有**斜杠。本地开发写\n"
+        f"    {oauth.REDIRECT_URI_ENV}=http://localhost:8765/api/auth/callback/google\n\n"
+        f"⚠️ 它必须和 Google Cloud Console →「API 和服务」→「凭据」→ 你那个 OAuth 客户端\n"
+        f"   →「已获授权的重定向 URI」里登记的那条**逐字符相同**：协议、域名大小写、\n"
+        f"   端口、结尾斜杠，差一个字符 Google 就拒绝（redirect_uri_mismatch）。\n\n"
+        f"不想要 Google 登录，就把 {oauth.CLIENT_ID_ENV} 和 {oauth.CLIENT_SECRET_ENV}\n"
+        f"一起删掉——没配 Google 的实例根本不检查这个变量。\n",
+        file=sys.stderr,
+    )
+    sys.exit(1)

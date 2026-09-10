@@ -228,6 +228,35 @@
     $("#app").style.visibility = show ? "hidden" : "visible";
   }
 
+  /**
+   * 第三方登录按钮，**照服务端下发的 providers 渲染**。
+   *
+   * 不在前端写死「Google」：服务端没配 `GOOGLE_OAUTH_CLIENT_ID` /
+   * `GOOGLE_OAUTH_CLIENT_SECRET` 时 providers 是空数组，那条路由也是 404 ——
+   * 写死的按钮会把用户送进一个必然 404 的页面，还看起来像功能坏了。
+   * href 用普通链接（整页跳转），OAuth 授权跳转不能走 fetch。
+   */
+  function renderLoginProviders(providers) {
+    const box = $("#login-providers");
+    if (!box) return;
+    const list = Array.isArray(providers) ? providers : [];
+    if (!list.length) {
+      box.innerHTML = "";
+      box.classList.remove("show");
+      return;
+    }
+    box.innerHTML =
+      list
+        .map(
+          (p) =>
+            `<a class="btn ghost login-provider" href="${escapeHtml(p.href || "#")}">${escapeHtml(
+              p.label || p.id || "第三方登录",
+            )}</a>`,
+        )
+        .join("") + `<div class="login-or">或用密码</div>`;
+    box.classList.add("show");
+  }
+
   /** Badge: branch@shortSha from build-info.json (written at CD / docker build) */
   async function loadBuildBadge() {
     const el = $("#deploy-marker");
@@ -250,6 +279,7 @@
     loadBuildBadge();
     try {
       state.auth = await api("/api/auth/status");
+      renderLoginProviders(state.auth.providers);
       if (state.auth.authRequired && !state.auth.authenticated) {
         showLogin(true);
         return;
