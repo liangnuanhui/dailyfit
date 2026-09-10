@@ -122,13 +122,39 @@ export GOOGLE_OAUTH_CLIENT_SECRET='xxxxx'          # 只在服务端出现，绝
 export GOOGLE_OAUTH_REDIRECT_URI='https://你的域名/api/auth/callback/google'
 ```
 
-`GOOGLE_OAUTH_REDIRECT_URI` 必须和 Google 控制台里登记的那条**逐字符相同**
-（不设时缺省是 `http://localhost:8765/api/auth/callback/google`，只够本地开发用）。
-口令登录**照常保留**，两条路径共用同一套会话。
+`GOOGLE_OAUTH_REDIRECT_URI` 必须和 Google 控制台里登记的那条**逐字符相同**。
+它**没有缺省值**：配了 client id/secret 却漏了它，服务会**拒绝启动**并打出改法
+（一个「本地对、线上静默错」的默认值比起不来危险得多，见 `app/oauth.py`）。
+口令登录**照常保留**，所有路径共用同一套会话。
 
-登录后按 **`email_verified` 为真的邮箱**认亲：邮箱对得上就落到已有账号，
-对不上（或邮箱没验证）就是一个全新的空账号。**未验证的邮箱永远不合并**
-——那条路径是 OAuth 最经典的账号接管方式，见 `app/oauth.py` 的模块注释。
+### GitHub 登录（可选）
+
+体例与 Google 完全一致：三个变量都配上才会出现「使用 GitHub 登录」按钮，
+缺 client id/secret 则按钮不渲染、两条路由 404；缺回调地址则**拒绝启动**。
+
+```bash
+export GITHUB_OAUTH_CLIENT_ID='Iv1.xxxxxxxx'
+export GITHUB_OAUTH_CLIENT_SECRET='xxxxx'          # 只在服务端出现，绝不进前端
+export GITHUB_OAUTH_REDIRECT_URI='https://你的域名/api/auth/callback/github'
+```
+
+在 GitHub → Settings → Developer settings → OAuth Apps 建 App，
+Authorization callback URL 填上面那条。申请的范围是 `read:user user:email`。
+
+**GitHub 的邮箱单独取，而且只认已验证的那个**：`/user` 那个 `email` 字段没有
+验证状态（用户随手填的一行字），所以它**永远不参与认亲**；真正用的是
+`/user/emails` 里 `verified: true` 的地址（优先 `primary`）。一个已验证的都
+没有，就当这个人没有邮箱，建独立新账号。见 `app/oauth_github.py` 的模块注释。
+
+### 两个 provider 落到同一个账号
+
+登录后按 **已验证的邮箱**认亲：邮箱对得上就落到已有账号，对不上（或邮箱没验证）
+就是一个全新的空账号。**未验证的邮箱永远不合并**——那条路径是 OAuth 最经典的
+账号接管方式，见 `app/oauth.py` 的模块注释。
+
+所以同一个人用 Google 和 GitHub 登录（两边都是同一个**已验证**邮箱）会落到
+**同一个账号**：`users` 一行、`identities` 两行。绑定键是 provider 那边的稳定
+标识（Google 的 `sub` / GitHub 的**数字 `id`**，不是用户名），改名不丢账号。
 
 ```bash
 export FORGEBOARD_OWNER_EMAIL='you@example.com'    # 一次性：认领 owner 账号

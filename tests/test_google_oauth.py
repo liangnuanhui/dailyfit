@@ -65,10 +65,15 @@ def _env(**values: str | None):
 
 
 def _google_env(**extra: str | None):
+    """只配 Google。**GitHub 那两个显式清空**（P3-C 起）：本文件里
+    `providers` 那几条断言比的是**整张清单**，开发机上恰好 export 了
+    `GITHUB_OAUTH_*` 的话，清单里就会多出一项，结论由跑测试的机器决定。"""
     return _env(
         GOOGLE_OAUTH_CLIENT_ID=FAKE_CLIENT_ID,
         GOOGLE_OAUTH_CLIENT_SECRET=FAKE_CLIENT_SECRET,
         GOOGLE_OAUTH_REDIRECT_URI=FAKE_REDIRECT,
+        GITHUB_OAUTH_CLIENT_ID=None,
+        GITHUB_OAUTH_CLIENT_SECRET=None,
         **extra,
     )
 
@@ -542,7 +547,9 @@ def test_a_forged_id_token_from_another_client_is_refused():
 
 def test_without_the_google_env_vars_the_routes_are_404_and_no_provider_is_offered():
     """和 `YOUTUBE_API_KEY` 一个套路：没配就当没有，不是「配置错误」。"""
-    with _sandbox(), _env(GOOGLE_OAUTH_CLIENT_ID=None, GOOGLE_OAUTH_CLIENT_SECRET=None), \
+    with _sandbox(), _env(GOOGLE_OAUTH_CLIENT_ID=None, GOOGLE_OAUTH_CLIENT_SECRET=None,
+                          GITHUB_OAUTH_CLIENT_ID=None,
+                          GITHUB_OAUTH_CLIENT_SECRET=None), \
             Boot(password="hunter2", seed=seed_two_videos) as srv:
         for path in ("/api/auth/oauth/google", "/api/auth/callback/google?code=x&state=y"):
             status, body = srv.request("GET", path)
@@ -601,8 +608,10 @@ def test_configuring_google_alone_still_puts_up_the_wall():
         assert auth.login("anything") is None
 
     with _sandbox(), _env(FORGEBOARD_PASSWORD=None, GOOGLE_OAUTH_CLIENT_ID=None,
-                          GOOGLE_OAUTH_CLIENT_SECRET=None):
-        # 两个都没配 = 开放模式，和今天逐字一致
+                          GOOGLE_OAUTH_CLIENT_SECRET=None,
+                          GITHUB_OAUTH_CLIENT_ID=None,
+                          GITHUB_OAUTH_CLIENT_SECRET=None):
+        # 口令和第三方登录都没配 = 开放模式，和今天逐字一致
         assert auth.auth_required() is False
         assert auth.session_user(None) == models.owner_user_id()
 
