@@ -20,7 +20,7 @@ def test_import_migrates_and_counts():
         assert stats["version"] == 3 and stats["videos"] == 1
         conn = db.connect(tmpdir / "fb.db")
         try:
-            out = db.load_dump(conn)
+            out = db.load_dump(conn, db.ensure_owner(conn))
         finally:
             conn.close()
         assert "yt:a1" in out["library"]["videos"]
@@ -62,7 +62,7 @@ def test_import_refreshes_json_mirror_next_to_db():
         assert mirror.exists(), "导入后 DB 旁边应当出现 store.json 镜像"
         conn = db.connect(db_path)
         try:
-            dumped = db.load_dump(conn)
+            dumped = db.load_dump(conn, db.ensure_owner(conn))
         finally:
             conn.close()
         text = mirror.read_text(encoding="utf-8")

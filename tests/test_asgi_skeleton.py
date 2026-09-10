@@ -391,7 +391,7 @@ def test_boot_freshness_names_stay_monkeypatchable():
     补丁就没人读了——**测试照样绿，守的东西没了**。这条断言让那件事变成红的。
     """
     with _sandbox():
-        models.save_store(_diff_store())
+        models.save_store(_diff_store(), models.owner_user_id())
 
         def _locked() -> None:
             raise sqlite3.OperationalError("database is locked")
@@ -433,8 +433,12 @@ def test_payloads_save_store_stays_monkeypatchable():
     }
     saved: list[dict] = []
 
-    with _sandbox(), _patched(payloads, "save_store", lambda s: saved.append(s)):
-        payload = payloads.state_payload(store)
+    with _sandbox(), _patched(payloads, "save_store",
+                              lambda s, uid: saved.append((s, uid))):
+        payload = payloads.state_payload(store, "user-under-test")
+
+    assert saved[0][1] == "user-under-test", "那次写必须落回同一个人的作用域"
+    saved = [s for s, _uid in saved]
 
     assert len(saved) == 1, "state_payload 应该写一次（hydrate 补了东西）"
     assert saved[0] is store

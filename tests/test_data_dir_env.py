@@ -89,8 +89,8 @@ def test_monkeypatching_the_paths_still_reaches_every_reader():
             assert models._mirror_path(None) == scratch / "store.json"
 
             # 真跑一轮 IO：全部落在临时目录，仓库的 data/ 一个字节都不该被碰
-            store = models.load_store()
-            models.save_store(store)
+            store = models.load_store(models.owner_user_id())
+            models.save_store(store, models.owner_user_id())
             assert (scratch / "forgeboard.db").exists()
             assert (scratch / "store.json").exists()
     finally:
@@ -111,7 +111,7 @@ def test_a_data_dir_with_nothing_in_it_yields_an_empty_store():
             models.STORE_PATH = scratch / "store.json"
             assert not any(scratch.iterdir())
 
-            store = models.load_store()
+            store = models.load_store(models.owner_user_id())
             assert store["days"] == {}
             assert store["library"] == {"videos": {}, "playlists": {}}
             assert sorted(store["tracks"]) == ["A", "B"]

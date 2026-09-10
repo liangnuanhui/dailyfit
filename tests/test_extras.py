@@ -273,7 +273,7 @@ def test_state_payload_does_not_network_repair_extras():
         patch("app.providers.youtube.parse_url", no_parse),
         patch("app.providers.youtube.oembed_lookup", no_oembed),
     ):
-        payload = state_payload(store)
+        payload = state_payload(store, "user-under-test")
     assert net == []
     extra = payload["schedule"][0]["extras"][0]
     assert extra["url"]

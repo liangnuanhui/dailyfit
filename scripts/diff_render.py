@@ -80,13 +80,15 @@ def main(argv: list[str] | None = None) -> int:
 
     db_path = Path(args.db)
     conn = db.connect(db_path)
-    dump = db.load_dump(conn)
+    # 渲染的是 owner 的 store：这个脚本比对的就是「线上那个人看到的日历」。
+    owner = db.ensure_owner(conn)
+    dump = db.load_dump(conn, owner)
     conn.close()
     if dump is None:
         print(f"ERROR {db_path} 是空库（无数据），请先用导入脚本建库", file=sys.stderr)
         sys.exit(1)
 
-    new_lines = render_lines(models.load_store(db_path))
+    new_lines = render_lines(models.load_store(owner, db_path))
     if len(old_lines) == len(new_lines) and old_lines == new_lines:
         print(f"OK 完全一致（{len(old_lines)} 行）")
         return 0

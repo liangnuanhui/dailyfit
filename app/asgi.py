@@ -39,6 +39,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.deps import unlocked
 from app.days_ops import DuplicateExtra
+from app.models import UnknownUserError
 from app.providers import ParseError
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -98,6 +99,20 @@ app.add_middleware(NoStoreAPI)
 # ---------------------------------------------------------------------------
 # 异常处理器（spec §8）
 # ---------------------------------------------------------------------------
+
+
+@app.exception_handler(UnknownUserError)
+async def _unknown_user(request: Request, exc: UnknownUserError) -> Response:
+    """作用域指向一个库里没有的用户 → **404，不是 403**。
+
+    403 会告诉对方「这东西确实存在，只是不归你」——那本身就是一次泄露。404 让
+    「不归我」和「压根没有」从外面看完全一样。文案也和别处的 404 逐字相同
+    （`app/server.py:287`、`:621` 的 `not found`），不透露多一个字。
+
+    `UnknownUserError` 是 `LookupError` 的子类，不是 `ValueError`，所以不会被
+    下面那条 400 抢走。
+    """
+    return json_error(404, {"error": "not found"})
 
 
 @app.exception_handler(ParseError)

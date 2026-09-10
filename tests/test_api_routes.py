@@ -239,10 +239,10 @@ def test_a_full_lock_route_still_holds_the_lock_end_to_end():
         seen: list[bool] = []
         real_save = models.save_store
 
-        def watching_save(store, path=None):
+        def watching_save(store, user_id, path=None):
             if not seen:
                 seen.append(_lock_is_free(timeout=0.3))
-            return real_save(store, path)
+            return real_save(store, user_id, path)
 
         with patched(days_routes, "save_store", watching_save):
             status, payload = srv.request("PATCH", "/api/days/2026-08-01", {"note": "hi"})
@@ -287,10 +287,10 @@ def test_enrich_keeps_an_edit_made_during_the_wait():
     with Boot() as srv:
         def slow_enrich(videos, limit=None):
             # stand in for another request arriving while we are on the network
-            s = models.load_store()
+            s = models.load_store(models.owner_user_id())
             s["library"]["videos"]["yt:a1"]["title"] = "改过的标题"
             s["days"]["2026-08-01"] = {"date": "2026-08-01", "note": "并发写"}
-            models.save_store(s)
+            models.save_store(s, models.owner_user_id())
             return [{**v, "durationSec": 300} for v in videos]
 
         with patched(library_routes, "enrich_durations", slow_enrich):
@@ -307,9 +307,9 @@ def test_enrich_keeps_an_edit_made_during_the_wait():
 def test_enrich_does_not_resurrect_a_video_deleted_during_the_wait():
     with Boot() as srv:
         def slow_enrich(videos, limit=None):
-            s = models.load_store()
+            s = models.load_store(models.owner_user_id())
             del s["library"]["videos"]["yt:a2"]
-            models.save_store(s)
+            models.save_store(s, models.owner_user_id())
             return [{**v, "durationSec": 300} for v in videos]
 
         with patched(library_routes, "enrich_durations", slow_enrich):
@@ -326,9 +326,9 @@ def test_import_keeps_an_edit_made_during_the_wait():
     快照写回去。合成一个函数就会红在这里。"""
     with Boot() as srv:
         def slow_enrich(videos, limit=None):
-            s = models.load_store()
+            s = models.load_store(models.owner_user_id())
             s["days"]["2026-08-01"] = {"date": "2026-08-01", "note": "并发写"}
-            models.save_store(s)
+            models.save_store(s, models.owner_user_id())
             return [dict(v) for v in videos]
 
         body = {
@@ -381,7 +381,7 @@ def test_patching_only_the_note_leaves_the_rest_of_the_day_alone():
             "completedAt": None,
             "note": "旧备注",
         }
-        models.save_store(store)
+        models.save_store(store, models.owner_user_id())
 
         status, payload = srv.request("PATCH", "/api/days/2026-08-01", {"note": "新备注"})
         assert status == 200, payload

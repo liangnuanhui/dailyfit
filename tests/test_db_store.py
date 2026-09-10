@@ -12,9 +12,14 @@ def test_connect_creates_schema_idempotently():
         try:
             names = {r[0] for r in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'")}
-            assert {"meta", "settings", "videos", "playlists", "tracks", "days"} <= names
+            assert {"meta", "users", "settings", "videos", "playlists",
+                    "tracks", "days"} <= names
             assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
-            assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
+            # 五张数据表的主键都是复合键 (user_id, 原主键)
+            for table, key_col, _val in db.SCOPED_TABLES:
+                pk = [r[1] for r in conn.execute(f"PRAGMA table_info({table})") if r[5]]
+                assert pk == ["user_id", key_col], (table, pk)
         finally:
             conn.close()
         conn2 = db.connect(path)  # 第二次连接不报错、不重建
@@ -31,9 +36,10 @@ def _roundtrip(store):
     with tempfile.TemporaryDirectory() as tmp:
         conn = db.connect(Path(tmp) / "fb.db")
         try:
+            owner = db.ensure_owner(conn)
             with conn:
-                db.dump_store(conn, store)
-            return db.load_dump(conn)
+                db.dump_store(conn, store, owner)
+            return db.load_dump(conn, owner)
         finally:
             conn.close()
 
@@ -70,7 +76,7 @@ def test_empty_db_loads_as_none():
     with tempfile.TemporaryDirectory() as tmp:
         conn = db.connect(Path(tmp) / "fb.db")
         try:
-            assert db.load_dump(conn) is None
+            assert db.load_dump(conn, db.ensure_owner(conn)) is None
         finally:
             conn.close()
 
@@ -80,13 +86,14 @@ def test_dump_replaces_previous_content():
     with tempfile.TemporaryDirectory() as tmp:
         conn = db.connect(Path(tmp) / "fb.db")
         try:
+            owner = db.ensure_owner(conn)
             with conn:
-                db.dump_store(conn, store)
+                db.dump_store(conn, store, owner)
             smaller = _store()
             del smaller["library"]["videos"]["bili:BV1x"]
             with conn:
-                db.dump_store(conn, smaller)
-            assert db.load_dump(conn) == smaller
+                db.dump_store(conn, smaller, owner)
+            assert db.load_dump(conn, owner) == smaller
         finally:
             conn.close()
 
@@ -103,7 +110,7 @@ def test_connect_sets_user_version_on_fresh_db():
     with tempfile.TemporaryDirectory() as tmp:
         conn = db.connect(Path(tmp) / "fb.db")
         try:
-            assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
         finally:
             conn.close()
 

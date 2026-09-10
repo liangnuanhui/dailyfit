@@ -7,14 +7,14 @@
 --------------------------------------------------------------------------
 `from app.models import save_store` 这行是**约束，不是风格**：
 
-`state_payload` 里 `if hydrate_store_extras(store): save_store(store)` 这次写是
+`state_payload` 里 `if hydrate_store_extras(store): save_store(store, user_id)` 这次写是
 **真的会发生的**，而 `tests/test_extras.py` 的
 `test_state_payload_does_not_network_repair_extras` 靠
 `patch("app.payloads.save_store")` 挡着它——它 patch 的就是**本模块的模块级
 属性**，所以 `save_store` 必须在这里被 `from ... import` 绑成模块级名字，
 函数体里直接用裸名字调用。
 
-**反例，不许这么写**：`from app import models` 之后写 `models.save_store(store)`。
+**反例，不许这么写**：`from app import models` 之后写 `models.save_store(store, user_id)`。
 那样 patch 就没人读了，真的 `save_store` 会跑起来，**测试照样绿**却往真实训练
 记录里写。（`d5b2ab8` 已经给那条测试补了路径重定向兜底，所以即便补丁失效也不会
 写坏真实数据——但那是安全带，不是许可。）同理 §13.2、`app/boot.py` 的模块注释。
@@ -37,9 +37,11 @@ from app.schedule import (
 )
 
 
-def state_payload(store: dict[str, Any]) -> dict[str, Any]:
+def state_payload(store: dict[str, Any], user_id: str) -> dict[str, Any]:
+    """`user_id` 是**必需参数**：里面那次 `save_store` 必须落回**同一个人**的
+    作用域。给它默认值 = 修好的 extras 静默写进别人的库（见 `app/models.py`）。"""
     if hydrate_store_extras(store):
-        save_store(store)
+        save_store(store, user_id)
     schedule = build_schedule(store)
     today = date.today().isoformat()
     today_row = find_day(schedule, today)

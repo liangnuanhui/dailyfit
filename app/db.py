@@ -10,60 +10,289 @@ day 的每个字段。所以是「实体一行 + JSON payload」而不是把 ext
 `dump_store` 不管理自己的事务——调用方负责用 `with conn:` 包起来（这样上层
 才能把多个写操作合并成一个原子提交）；`load_dump` 反过来自己开只读事务，因为
 它的六个 SELECT 必须来自同一个快照，谁也不能替它保证这一点。
+
+===========================================================================
+# P3-A：五张数据表按 `user_id` 作用域
+
+`settings / videos / playlists / tracks / days` 的主键是**复合键**
+`(user_id, 原主键)`：两个用户可以各自有 `2026-09-01` 这一天，也可以各自收藏同一个
+`yt:abc`。`dump_store` / `load_dump` 都**必须**收一个 `user_id`，而且是**必需参数
+不是可选**——可选参数意味着漏传时静默读到别人的数据，那是这一层最危险的失败模式。
+
+`meta` 表**不加** `user_id`：它存的是库级元数据（镜像指纹、owner 是谁），是整个库
+的属性，不是某个用户的。`meta.version` 也留在这里：那是 store **dict 的形状版本**
+（`app/migrations.py` 的 `STORE_VERSION`），由代码决定，全库所有用户共用一份。
+
+`PRAGMA user_version` 是 **schema 版本**（这里的 `SCHEMA_VERSION`），和
+`STORE_VERSION` 不是一回事，别混。
 """
 from __future__ import annotations
 
 import json
 import sqlite3
+import uuid
+from datetime import datetime
 from pathlib import Path
+
+# SQLite 的 `PRAGMA user_version`：**表结构**的版本。
+#   1 = P2a 的单用户 schema（五张表主键是裸 key）
+#   2 = P3-A 的多用户 schema（复合主键 + users 表）
+SCHEMA_VERSION = 2
+
+# 用户表。认证字段（邮箱、口令散列、OAuth 身份）留给 P3-B/P3-C，这一期不需要。
+_USERS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id           TEXT PRIMARY KEY,
+    display_name TEXT,
+    created_at   TEXT
+);
+"""
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta      (key  TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS settings  (key  TEXT PRIMARY KEY, pos INTEGER NOT NULL, value   TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS videos    (id   TEXT PRIMARY KEY, pos INTEGER NOT NULL, payload TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS playlists (id   TEXT PRIMARY KEY, pos INTEGER NOT NULL, payload TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS tracks    (id   TEXT PRIMARY KEY, pos INTEGER NOT NULL, payload TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS days      (date TEXT PRIMARY KEY, pos INTEGER NOT NULL, payload TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS settings  (user_id TEXT NOT NULL, key  TEXT NOT NULL, pos INTEGER NOT NULL, value   TEXT NOT NULL, PRIMARY KEY (user_id, key));
+CREATE TABLE IF NOT EXISTS videos    (user_id TEXT NOT NULL, id   TEXT NOT NULL, pos INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (user_id, id));
+CREATE TABLE IF NOT EXISTS playlists (user_id TEXT NOT NULL, id   TEXT NOT NULL, pos INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (user_id, id));
+CREATE TABLE IF NOT EXISTS tracks    (user_id TEXT NOT NULL, id   TEXT NOT NULL, pos INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (user_id, id));
+CREATE TABLE IF NOT EXISTS days      (user_id TEXT NOT NULL, date TEXT NOT NULL, pos INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (user_id, date));
 """
+
+# (表名, 主键列名, 值列名)。迁移、清空、读回都按这张表走，改 schema 只改这一处。
+SCOPED_TABLES: tuple[tuple[str, str, str], ...] = (
+    ("settings",  "key",  "value"),
+    ("videos",    "id",   "payload"),
+    ("playlists", "id",   "payload"),
+    ("tracks",    "id",   "payload"),
+    ("days",      "date", "payload"),
+)
+
+OWNER_META_KEY = "owner_user_id"
+OWNER_DISPLAY_NAME = "owner"
+
+
+class UnknownUserError(LookupError):
+    """作用域指向一个库里不存在的用户。
+
+    调用方（`app/asgi.py`）把它变成 **404** 而不是 403：403 等于告诉对方
+    「这东西存在，只是不归你」，本身就是一次泄露。
+    """
 
 
 def connect(path: Path) -> sqlite3.Connection:
-    """打开（必要时创建）SQLite 数据库，建好父目录与 schema，幂等。"""
+    """打开（必要时创建）SQLite 数据库，建好父目录、schema、owner 用户，幂等。
+
+    顺序有讲究：**先迁移旧 schema，再 `executescript(_SCHEMA)`**。
+    `CREATE TABLE IF NOT EXISTS` 对一张已经存在的旧表是彻底的 no-op，它既不会
+    报错也不会改主键——先跑它，旧库就会永远停在单用户 schema 上，而且一声不吭。
+    """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path, timeout=10)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
-    conn.executescript(_SCHEMA)
+    conn.executescript(_USERS_SCHEMA)
+    migrate_schema(conn)                  # 旧库：单用户 → 多用户（一个事务，幂等）
+    conn.executescript(_SCHEMA)           # 新库：直接建成多用户形状
     (version,) = conn.execute("PRAGMA user_version").fetchone()
-    if version == 0:
-        conn.execute("PRAGMA user_version=1")
+    if version < SCHEMA_VERSION:
+        conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+    ensure_owner(conn)
     return conn
 
 
-def dump_store(conn: sqlite3.Connection, store: dict) -> None:
-    """把 store dict 整体写入六张表：先清空再插入。调用方负责事务。
+# ---------------------------------------------------------------------------
+# users / owner
+# ---------------------------------------------------------------------------
 
-    注意 meta 也在清空之列：``mirror_sha`` 这类附加行要在本函数**之后**补写
-    （见 ``write_mirror_sha``）。
+
+def new_user_id() -> str:
+    return uuid.uuid4().hex
+
+
+def create_user(conn: sqlite3.Connection, user_id: str,
+                display_name: str | None = None) -> str:
+    """建一个用户，已存在就什么都不做。调用方负责事务（或用 autocommit）。"""
+    conn.execute(
+        "INSERT OR IGNORE INTO users(id, display_name, created_at) VALUES(?,?,?)",
+        (user_id, display_name, datetime.now().isoformat(timespec="seconds")),
+    )
+    return user_id
+
+
+def user_exists(conn: sqlite3.Connection, user_id: str) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM users WHERE id=?", (user_id,)).fetchone() is not None
+
+
+def require_user(conn: sqlite3.Connection, user_id: str) -> str:
+    """作用域检查：不是库里的用户就抛 `UnknownUserError`（→ 404）。
+
+    `user_id` 为空/None 也在此拦下：一个空作用域不是「全部」，是**错误**。
     """
-    for table in ("meta", "settings", "videos", "playlists", "tracks", "days"):
-        conn.execute(f"DELETE FROM {table}")
-    conn.execute("INSERT INTO meta(key, value) VALUES('version', ?)",
+    if not user_id or not isinstance(user_id, str):
+        raise UnknownUserError("缺少 user_id：store 的读写必须指明作用域")
+    if not user_exists(conn, user_id):
+        raise UnknownUserError(user_id)
+    return user_id
+
+
+def owner_id(conn: sqlite3.Connection) -> str | None:
+    """库的首个账号（`meta.owner_user_id`），还没有就是 None。"""
+    row = conn.execute(
+        "SELECT value FROM meta WHERE key=?", (OWNER_META_KEY,)).fetchone()
+    return row[0] if row else None
+
+
+def ensure_owner(conn: sqlite3.Connection) -> str:
+    """返回 owner 的 id，没有就建一个。幂等。
+
+    这一期只有一个登录方式（环境变量口令），登录成功 = 认成 owner；没配口令
+    （本地开发常态）也认成 owner。所以每个库都必须有一个 owner，越早建越好。
+    """
+    existing = owner_id(conn)
+    if existing and user_exists(conn, existing):
+        return existing
+    with conn:
+        uid = existing or new_user_id()
+        create_user(conn, uid, OWNER_DISPLAY_NAME)
+        conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES(?,?)",
+                     (OWNER_META_KEY, uid))
+    return uid
+
+
+# ---------------------------------------------------------------------------
+# schema 迁移：单用户 → 多用户
+# ---------------------------------------------------------------------------
+
+
+def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def needs_schema_migration(conn: sqlite3.Connection) -> bool:
+    """还有哪张已存在的数据表没有 `user_id`？有就要迁移。
+
+    判据是**表结构**而不是 `PRAGMA user_version`：版本号是个便签，结构才是事实。
+    一个被改坏 / 迁移到一半的库，靠版本号会被判成「已经迁过了」，然后在第一次
+    写入时炸在 SQL 上；靠结构则会把它修好。
+    """
+    for table, _key, _val in SCOPED_TABLES:
+        cols = _table_columns(conn, table)
+        if cols and "user_id" not in cols:
+            return True
+    return False
+
+
+def _move_table(conn: sqlite3.Connection, table: str, key_col: str,
+                value_col: str, user_id: str) -> None:
+    """一张表：建新表 → 搬数据 → 换名。**SQLite 改不了主键，只能这么来。**
+
+    `pos` 与 `payload` 原样搬，一个字节都不碰——搬完的 payload 必须逐字节等于
+    搬之前的那一串，日历才会渲染出一模一样的东西。
+    """
+    tmp = f"{table}__p3a_new"
+    conn.execute(f"DROP TABLE IF EXISTS {tmp}")     # 崩在半路留下的残骸
+    conn.execute(
+        f"CREATE TABLE {tmp} ("
+        f"user_id TEXT NOT NULL, {key_col} TEXT NOT NULL, pos INTEGER NOT NULL, "
+        f"{value_col} TEXT NOT NULL, PRIMARY KEY (user_id, {key_col}))"
+    )
+    conn.execute(
+        f"INSERT INTO {tmp}(user_id, {key_col}, pos, {value_col}) "
+        f"SELECT ?, {key_col}, pos, {value_col} FROM {table}",
+        (user_id,),
+    )
+    conn.execute(f"DROP TABLE {table}")
+    conn.execute(f"ALTER TABLE {tmp} RENAME TO {table}")
+
+
+def migrate_schema(conn: sqlite3.Connection) -> str | None:
+    """单用户 schema → 多用户 schema。返回 owner 的 id，无需迁移时返回 None。
+
+    ## 事务边界
+
+    整段（**含 `PRAGMA user_version`**）跑在**一个** `BEGIN IMMEDIATE` 里：
+
+        BEGIN IMMEDIATE
+          建 users 行 + 写 meta.owner_user_id
+          settings / videos / playlists / tracks / days：逐表 建新表→搬→DROP→RENAME
+          PRAGMA user_version = 2
+        COMMIT
+
+    SQLite 的 DDL 是事务性的，`user_version` 写的是库头也一样跟着回滚，所以
+    中途抛异常 = 整个库停在迁移前的状态，一行都不会半搬。`BEGIN IMMEDIATE`
+    是为了一上来就拿写锁：DEFERRED 会让「读结构 → 判断 → 改结构」中间有缝。
+
+    ## 幂等
+
+    重入的判据是 `needs_schema_migration()`（看结构，不看版本号）。跑第二遍时
+    五张表都已经有 `user_id` 了，函数直接返回 None，不会重复搬。
+    """
+    if not needs_schema_migration(conn):
+        return None
+
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        # meta 可能还不存在（理论上不会，但别让迁移依赖别处的执行顺序）。
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        uid = owner_id(conn) or new_user_id()
+        create_user(conn, uid, OWNER_DISPLAY_NAME)
+        conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES(?,?)",
+                     (OWNER_META_KEY, uid))
+        for table, key_col, value_col in SCOPED_TABLES:
+            cols = _table_columns(conn, table)
+            if not cols:
+                continue                    # 表还不存在：_SCHEMA 会按新形状建
+            if "user_id" in cols:
+                continue                    # 已经是新形状
+            _move_table(conn, table, key_col, value_col, uid)
+        conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+        conn.execute("COMMIT")
+        return uid
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+
+
+# ---------------------------------------------------------------------------
+# store dict ⇄ 表
+# ---------------------------------------------------------------------------
+
+
+def dump_store(conn: sqlite3.Connection, store: dict, user_id: str) -> None:
+    """把 store dict 整体写入五张数据表：先清空**这个用户的**行，再插入。
+
+    调用方负责事务。`user_id` 是**必需参数**——漏传时静默写进别人的作用域是这一
+    层最危险的失败模式，所以宁可 `TypeError`。
+
+    `meta` **不再被清空**（它现在还存着 `owner_user_id`，清掉就把库的 owner 弄丢
+    了）：`version` 用 `INSERT OR REPLACE` 覆盖，镜像指纹由 `write_mirror_sha`
+    自己覆盖。原来「必须在 `dump_store` 之前读指纹」的时序要求随之作废，但
+    `save_store` / `import_store_to_sqlite` 仍然照旧在 dump 之后写指纹，语义不变。
+    """
+    require_user(conn, user_id)
+    for table, _key, _val in SCOPED_TABLES:
+        conn.execute(f"DELETE FROM {table} WHERE user_id=?", (user_id,))
+    conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('version', ?)",
                  (str(store.get("version", 1)),))
     for pos, (k, v) in enumerate((store.get("settings") or {}).items()):
-        conn.execute("INSERT INTO settings(key, pos, value) VALUES(?,?,?)",
-                     (k, pos, json.dumps(v, ensure_ascii=False)))
+        conn.execute(
+            "INSERT INTO settings(user_id, key, pos, value) VALUES(?,?,?,?)",
+            (user_id, k, pos, json.dumps(v, ensure_ascii=False)))
     lib = store.get("library") or {}
     for table, entries in (("videos", lib.get("videos") or {}),
                            ("playlists", lib.get("playlists") or {}),
                            ("tracks", store.get("tracks") or {})):
         for pos, (key, v) in enumerate(entries.items()):
-            conn.execute(f"INSERT INTO {table}(id, pos, payload) VALUES(?,?,?)",
-                         (key, pos, json.dumps(v, ensure_ascii=False)))
+            conn.execute(
+                f"INSERT INTO {table}(user_id, id, pos, payload) VALUES(?,?,?,?)",
+                (user_id, key, pos, json.dumps(v, ensure_ascii=False)))
     for pos, (day, v) in enumerate((store.get("days") or {}).items()):
-        conn.execute("INSERT INTO days(date, pos, payload) VALUES(?,?,?)",
-                     (day, pos, json.dumps(v, ensure_ascii=False)))
+        conn.execute(
+            "INSERT INTO days(user_id, date, pos, payload) VALUES(?,?,?,?)",
+            (user_id, day, pos, json.dumps(v, ensure_ascii=False)))
 
 
 def read_mirror_sha(conn: sqlite3.Connection) -> tuple[str | None, str | None]:
@@ -77,7 +306,8 @@ def read_mirror_sha(conn: sqlite3.Connection) -> tuple[str | None, str | None]:
     对不上库里的指纹，就说明有人绕过新代码写过它（见
     ``models.check_mirror_freshness``）。
 
-    **必须在 ``dump_store`` 之前调用**：``dump_store`` 第一件事就是清空 meta。
+    镜像是**遗留的单用户产物**，镜的是 owner 的 store（见 ``models._is_owner``），
+    所以这两个指纹和 owner 一样是**库级**的，留在 meta 里不带 user_id。
     """
     rows = dict(conn.execute(
         "SELECT key, value FROM meta WHERE key IN ('mirror_sha', 'mirror_sha_prev')"))
@@ -89,8 +319,8 @@ def write_mirror_sha(conn: sqlite3.Connection, sha: str, prev: str | None) -> No
 
     ``prev`` 传的是**落库这一刻磁盘上镜像的 sha**（文件不在就传 None）。
 
-    **必须在 ``dump_store`` 之后调用**，否则刚写的立刻被 DELETE 掉；而且两步
-    必须在同一个事务里，中途崩溃不能留下半套指纹。
+    **必须在 ``dump_store`` 之后调用**（两步同一个事务，中途崩溃不能留下半套
+    指纹）。
     """
     conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('mirror_sha', ?)",
                  (sha,))
@@ -102,31 +332,51 @@ def write_mirror_sha(conn: sqlite3.Connection, sha: str, prev: str | None) -> No
             (prev,))
 
 
-def load_dump(conn: sqlite3.Connection) -> dict | None:
-    """把六张表拼回 store dict；空库（无 meta.version）返回 None。
+def has_rows(conn: sqlite3.Connection, user_id: str) -> bool:
+    """这个用户在五张表里有没有任何一行。
 
-    六个 SELECT 必须落在同一个快照上，所以这里自己开一个只读事务：传统隔离
+    「这个用户还没有 store」的判据。不能用 `meta.version`：那是**库级**的
+    dict 形状版本，第二个用户进来时它早就写好了，拿它判会让新用户直接读到一个
+    空壳而不是被种子化。
+    """
+    for table, _key, _val in SCOPED_TABLES:
+        if conn.execute(f"SELECT 1 FROM {table} WHERE user_id=? LIMIT 1",
+                        (user_id,)).fetchone():
+            return True
+    return False
+
+
+def load_dump(conn: sqlite3.Connection, user_id: str) -> dict | None:
+    """把某个用户的五张表拼回 store dict；这个用户还没有数据就返回 None。
+
+    五个 SELECT 必须落在同一个快照上，所以这里自己开一个只读事务：传统隔离
     模式下 SELECT 走 autocommit（不触发隐式 BEGIN），写者只要在两个 SELECT
     之间提交，拼出来的就是 settings 来自旧快照、days 来自新快照的撕裂 store。
     调用方已经在事务里时（比如把读包进自己的写事务）不重复开、也不替它收尾。
     只读事务 COMMIT 即释放快照，与 ROLLBACK 等价。
+
+    `user_id` 是**必需参数**，而且必须是库里真有的用户（否则 `UnknownUserError`
+    → 404）。可选参数会让漏传变成「静默读到别人的数据」。
     """
+    require_user(conn, user_id)
     own_tx = not conn.in_transaction
     if own_tx:
         conn.execute("BEGIN")
     try:
         row = conn.execute("SELECT value FROM meta WHERE key='version'").fetchone()
-        if row is None:
+        if row is None or not has_rows(conn, user_id):
             return None
 
         def table(name, key_col):
             return {k: json.loads(payload) for k, payload in conn.execute(
-                f"SELECT {key_col}, payload FROM {name} ORDER BY pos")}
+                f"SELECT {key_col}, payload FROM {name} WHERE user_id=? ORDER BY pos",
+                (user_id,))}
 
         return {
             "version": int(row[0]),
             "settings": {k: json.loads(v) for k, v in conn.execute(
-                "SELECT key, value FROM settings ORDER BY pos")},
+                "SELECT key, value FROM settings WHERE user_id=? ORDER BY pos",
+                (user_id,))},
             "library": {"videos": table("videos", "id"),
                         "playlists": table("playlists", "id")},
             "tracks": table("tracks", "id"),

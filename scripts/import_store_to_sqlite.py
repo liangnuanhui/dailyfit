@@ -57,12 +57,15 @@ def import_json(json_path: Path, db_path: Path, force: bool = False) -> dict:
 
     conn = db.connect(db_path)
     try:
-        if not force and db.load_dump(conn) is not None:
+        # 恢复出来的库是给 owner 用的：这个脚本的两个场景（本地验收对比、从备份
+        # 恢复）都只涉及首个账号，而镜像本来也只镜 owner（见 models._is_owner）。
+        owner = db.ensure_owner(conn)
+        if not force and db.load_dump(conn, owner) is not None:
             raise SystemExit(
                 f"{db_path} 已有数据，未指定 --force 拒绝覆盖"
             )
         with conn:
-            db.dump_store(conn, store)
+            db.dump_store(conn, store, owner)
             db.write_mirror_sha(conn, sha, on_disk)
     finally:
         conn.close()

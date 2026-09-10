@@ -95,11 +95,13 @@ def main() -> None:
 
     # 自检过了才轮到它们：`app.models` 一 import 就有可能被人顺手调到 load_store。
     from app import auth
-    from app.models import load_store
+    from app.models import load_store, owner_user_id
 
     # 老 `main()` 在 bind 之前跑过一次（`app/server.py:723`）：迁移在这里发生，
     # 迁移炸了要在**没人连得上**的时候炸，而不是在第一个请求里炸。原样保留。
-    load_store()
+    # P3-A：schema 迁移（单用户 → 多用户）也在这里发生——`owner_user_id()` 里
+    # 那次 `db.connect()` 就是它的触发点，同样在 bind 之前。
+    load_store(owner_user_id())
 
     reload = reload_enabled()
     auth_note = "密码已启用" if auth.password_configured() else "密码未设置（开放模式）"
