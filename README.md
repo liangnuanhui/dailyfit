@@ -1,7 +1,7 @@
 # ForgeBoard · 本地健身训练看板
 
 综合 **训练记录 / 计划 / 回顾** 的本地 Web App。数据存 SQLite `data/forgeboard.db`
-（`data/store.json` 降级为每次写后刷新的 JSON 镜像），可导出 `workout.md`。
+（`data/store.json` 降级为每次写后刷新的 JSON 镜像）。
 
 线上：<https://workout.251125.xyz/>（VPS + Docker + Caddy；推 `main` 自动 CD）。
 
@@ -63,8 +63,7 @@ python3 -m app
 | 计划日历 | **多月翻页**；点「交换」再点两天，或拖拽交换。交换改的是队列顺序，不往日期上钉视频 |
 | 回顾 | 本周 / 本月 / 自选日期合计时长（默认分钟，可切小时）；近 5 周双轴折线（左次数、右时长）；近 12 周柱状图 |
 | 账号 | 可选 `FORGEBOARD_PASSWORD` 登录墙 |
-| 云同步 | 可选 GitHub Contents API 推送/拉取 `store.json`；本地 JSON 备份上传 |
-| 导出 | 写入项目根目录 `workout.md` |
+| 本地备份 | 下载完整 `store.json` |
 
 网站六个页面对应：
 
@@ -72,10 +71,10 @@ python3 -m app
 | --- | --- |
 | **今日** | 当天主课（系列 + Day、时长、关键词）、打开视频、标记完成；加练列表；Track 进度；接下来几天 |
 | **计划** | 多月日历，点一天打开抽屉。休息/顺延、跳过今日课、改主课（默认真自定义、不推进 Track）、加练、删加练。点「交换」再点两天确认换课，桌面也可拖拽 |
-| **记录** | 到今天为止的完成 / 休息 / 计划流水（新→旧），可导出 Markdown |
+| **记录** | 到今天为止的完成 / 休息 / 计划流水（新→旧） |
 | **回顾** | 本周、本月、自选时段的训练时长（默认 min，可切 h）；近 5 周折线（左轴次数、右轴时长）；近 12 周次数+时长柱；关键词热度；节奏快照（休息 / 加练 / 改课） |
 | **片库** | 粘贴 Playlist 或单集 URL，勾选后入库或接到 Track A / B；可一键补全片库时长 |
-| **账号 / 同步** | 登录状态下改不了密码（密码在服务器 `.env`）；可选推送到 / 从 GitHub 拉回 `store.json`；下载或上传本地 JSON 备份；退出登录 |
+| **账号** | 登录状态下改不了密码（密码在服务器 `.env`）；下载本地 JSON 备份；退出登录 |
 
 抽屉里同一条 YouTube 不能重复加练。解析中按钮会锁住，成功后页面自动刷新，不用手动 F5。
 
@@ -108,10 +107,6 @@ export FORGEBOARD_PASSWORD='your-secret'   # 启用登录
 export FORGEBOARD_HOST=0.0.0.0
 export FORGEBOARD_PORT=8765
 export FORGEBOARD_RELOAD=1                 # 热更新（默认 1；0 关闭）
-export GITHUB_TOKEN=ghp_xxx                # 云同步
-export GITHUB_REPO=liangnuanhui/dailyfit
-export GITHUB_STORE_PATH=data/store.json
-export GITHUB_BRANCH=main
 export MODELSCOPE_TOKEN=ms-xxxxxxxx        # 可选：标题抽关键词；不设则用规则
 export MODELSCOPE_MODEL=deepseek-ai/DeepSeek-V4-Flash-0731
 ```

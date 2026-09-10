@@ -96,7 +96,6 @@ def main() -> None:
     # 自检过了才轮到它们：`app.models` 一 import 就有可能被人顺手调到 load_store。
     from app import auth
     from app.models import load_store
-    from app.sync_github import status as sync_status
 
     # 老 `main()` 在 bind 之前跑过一次（`app/server.py:723`）：迁移在这里发生，
     # 迁移炸了要在**没人连得上**的时候炸，而不是在第一个请求里炸。原样保留。
@@ -104,10 +103,8 @@ def main() -> None:
 
     reload = reload_enabled()
     auth_note = "密码已启用" if auth.password_configured() else "密码未设置（开放模式）"
-    sync_note = "GitHub 同步已配置" if sync_status()["configured"] else "GitHub 同步未配置"
     print(f"ForgeBoard running at http://{HOST}:{PORT}")
     print(f"  auth: {auth_note}")
-    print(f"  sync: {sync_note}")
     print(f"  reload: {'热更新 ON（uvicorn watchfiles）' if reload else '热更新 OFF'}")
 
     uvicorn.run(

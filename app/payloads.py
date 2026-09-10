@@ -35,7 +35,6 @@ from app.schedule import (
     review_weeks,
     track_progress,
 )
-from app.sync_github import status as sync_status
 
 
 def state_payload(store: dict[str, Any]) -> dict[str, Any]:
@@ -54,5 +53,4 @@ def state_payload(store: dict[str, Any]) -> dict[str, Any]:
         "reviewWeeks": review_weeks(store, 12, schedule),
         "reviewMonths": review_months(store, 12, schedule),
         "auth": auth.auth_status(None),  # filled by handler with real token
-        "sync": sync_status(),
     }

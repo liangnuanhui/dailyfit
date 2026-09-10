@@ -34,7 +34,6 @@ from app.api.schemas import DayPatch, SwapIn
 from app.asgi import app as asgi_app
 from app.days_ops import DuplicateExtra
 from app.providers import ParseError
-from app.sync_github import SyncError
 
 from tests.test_diff_render import _store as _diff_store
 from tests.test_schedule import base_store
@@ -66,10 +65,6 @@ def _probe_router() -> APIRouter:
     @router.get("/parse-error")
     def parse_error():
         raise ParseError("解析失败了")
-
-    @router.get("/sync-error")
-    def sync_error():
-        raise SyncError("同步失败了")
 
     @router.get("/value-error")
     def value_error():
@@ -206,7 +201,7 @@ def _password(value: str):
 
 
 def test_domain_errors_keep_their_status_and_error_key():
-    """ParseError / SyncError / ValueError → 400，DuplicateExtra → 409。
+    """ParseError / ValueError → 400，DuplicateExtra → 409。
 
     全都是 `{"error": ...}`：前端对所有非 2xx 读的就是 `data.error`
     （`app/static/app.js:222`），换成 `detail` 等于给用户看一句英文。
@@ -214,7 +209,6 @@ def test_domain_errors_keep_their_status_and_error_key():
     with Boot() as srv:
         for path, want_status, want_text in (
             ("/api/_probe/parse-error", 400, "解析失败了"),
-            ("/api/_probe/sync-error", 400, "同步失败了"),
             ("/api/_probe/value-error", 400, "日期格式不对"),
             ("/api/_probe/duplicate", 409, "该视频已加练"),
         ):

@@ -31,7 +31,6 @@ from app import models
 from app.api import days as days_routes
 from app.api import deps
 from app.api import library as library_routes
-from app.api import sync as sync_routes
 from app.asgi import app as asgi_app
 
 FULL = deps.FULL_LOCK
@@ -43,9 +42,11 @@ FREE = deps.UNLOCKED
 # spec §5 那张表，逐行抄成字面量。**改这里之前先改 spec。**
 # ---------------------------------------------------------------------------
 #
-# 22 行里第 3 行（`/static/<rel>`）是 `StaticFiles` 挂载，没有 endpoint 函数，
-# 所以它不在这个 dict 里，由 `test_every_route_in_the_spec_table_is_registered`
-# 单独断言。其余 21 行都在。
+# spec §5 原本 22 行。P3-0 删掉了 5 条（`GET /api/sync/status`、`POST /api/export/md`、
+# `POST /api/store/import`、`POST /api/sync/push`、`POST /api/sync/pull`），剩 17 行。
+# 17 行里 `/static/<rel>` 是 `StaticFiles` 挂载，没有 endpoint 函数，所以它不在这个
+# dict 里，由 `test_every_route_in_the_spec_table_is_registered` 单独断言。
+# 其余 16 行都在。原编号保留，缺号处即删掉的那几条。
 SPEC_TABLE: dict[tuple[str, str], str] = {
     # #   方法      路径                              鉴权  锁
     ("GET", "/"): FREE,                                 # 1  否  无锁   asgi
@@ -55,7 +56,6 @@ SPEC_TABLE: dict[tuple[str, str], str] = {
     ("GET", "/api/state"): FULL,                        # 6  是  全程锁 api/state
     ("GET", "/api/schedule"): FULL,                     # 7  是  全程锁 api/state
     ("GET", "/api/review/weeks"): FULL,                 # 8  是  全程锁 api/state
-    ("GET", "/api/sync/status"): FULL,                  # 9  是  全程锁 api/state
     ("GET", "/api/store/export"): FULL,                 # 10 是  全程锁 api/state
     ("POST", "/api/auth/login"): FREE,                  # 11 否  无锁   api/auth
     ("POST", "/api/auth/logout"): FREE,                 # 12 否  无锁   api/auth
@@ -64,12 +64,8 @@ SPEC_TABLE: dict[tuple[str, str], str] = {
     #    test_parse_still_needs_a_login_even_though_it_needs_no_lock。锁形态照 spec。
     ("POST", "/api/library/import"): SELF,              # 14 是  自管锁 api/library
     ("POST", "/api/library/enrich-durations"): SELF,    # 15 是  自管锁 api/library
-    ("POST", "/api/export/md"): FULL,                   # 16 是  全程锁 api/library
     ("POST", "/api/days/swap"): FULL,                   # 17 是  全程锁 api/days
     ("POST", "/api/days/complete"): FULL,               # 18 是  全程锁 api/days
-    ("POST", "/api/store/import"): FULL,                # 19 是  全程锁 api/sync
-    ("POST", "/api/sync/push"): SELF,                   # 20 是  自管锁 api/sync
-    ("POST", "/api/sync/pull"): FULL,                   # 21 是  全程锁 api/sync
     ("PATCH", "/api/days/{date_str}"): FULL,            # 22 是  全程锁 api/days
     #                     ↑ spec 里写作 `/api/days/<date>`
 }
@@ -171,7 +167,7 @@ def test_full_lock_routes_actually_wrap_the_handler():
 
 
 def test_every_route_in_the_spec_table_is_registered():
-    """spec §5 那张 22 行表：**多一条少一条都要红**。
+    """spec §5 那张表（原 22 行，P3-0 删掉 5 条后 17 行）：**多一条少一条都要红**。
 
     §6 点名的迁移风险就是「路由是一条条手抄的，容易漏掉某个 `if path ==` 分支」。
     """
@@ -181,7 +177,7 @@ def test_every_route_in_the_spec_table_is_registered():
     mounts = [r for r in asgi_app.routes if isinstance(r, Mount) and r.path == "/static"]
     assert len(mounts) == 1, [getattr(r, "path", None) for r in asgi_app.routes]
 
-    assert len(SPEC_TABLE) + len(mounts) == 22
+    assert len(SPEC_TABLE) + len(mounts) == 17
 
 
 def test_routers_are_registered_before_the_bare_path_fallback():
@@ -231,21 +227,6 @@ def test_enrich_durations_does_not_hold_the_lock_while_enriching():
             status, payload = srv.request("POST", "/api/library/enrich-durations", {})
         assert status == 200, payload
         assert seen == [True], "enrich-durations held the store lock across the enrich"
-
-
-def test_sync_push_does_not_hold_the_lock_while_uploading():
-    with Boot() as srv:
-        seen: list[bool] = []
-
-        def slow_push(store, message=None):
-            seen.append(_lock_is_free())
-            return {"ok": True, "commit": "deadbeef", "path": "p", "repo": "r"}
-
-        with patched(sync_routes, "push_store", slow_push):
-            status, payload = srv.request("POST", "/api/sync/push", {})
-        assert status == 200, payload
-        assert payload["commit"] == "deadbeef", payload
-        assert seen == [True], "sync/push held the store lock across the upload"
 
 
 def test_a_full_lock_route_still_holds_the_lock_end_to_end():
@@ -503,7 +484,7 @@ def test_read_routes_answer_with_the_shape_the_frontend_expects():
         status, body = srv.request("GET", "/api/state")
         assert status == 200 and body["today"], body.keys()
         for key in ("store", "schedule", "progress", "todayRow", "reviewWeeks",
-                    "reviewMonths", "auth", "sync"):
+                    "reviewMonths", "auth"):
             assert key in body, (key, sorted(body))
 
         status, body = srv.request("GET", "/api/schedule")
@@ -512,20 +493,81 @@ def test_read_routes_answer_with_the_shape_the_frontend_expects():
         status, body = srv.request("GET", "/api/review/weeks?n=3")
         assert status == 200 and len(body["weeks"]) == 3, body
 
-        status, body = srv.request("GET", "/api/sync/status")
-        assert status == 200 and "configured" in body, body
-
         status, body = srv.request("GET", "/api/store/export")
         assert status == 200 and "tracks" in body["store"], sorted(body)
 
-        # `export_markdown` 真的会写 `ROOT/workout.md`（`app/export_md.py:13`），
-        # 而 ROOT 是仓库根，不跟着 `models.DB_PATH` 进临时目录。所以这里换成替身：
-        # 要验的是路由接线（鉴权、锁、响应形状），不是 markdown 生成——那个
-        # `tests/test_diff_render.py` 自己有。
-        with patched(library_routes, "export_markdown", lambda store: "# 假的"):
-            status, body = srv.request("POST", "/api/export/md", {})
-        assert status == 200 and body["path"].endswith("workout.md"), body
-        assert body["content"] == "# 假的", body
+
+def test_store_export_carries_the_whole_store_not_just_the_right_shape():
+    """`GET /api/store/export` 是**唯一幸存的用户数据导出路径**——P3-0 删掉
+    `POST /api/store/import` 之后，跑过导出内容的
+    `test_store_export_then_import_round_trips` 也跟着没了，只剩上面那条
+    「`"tracks" in body["store"]`」的形状断言。
+
+    形状断言抓不到导出这一路最要命的三类错：**少导了一张表**、**导出的是空壳**、
+    **导出的是别人的数据**。这条把四张表（library / tracks / days / settings）的
+    关键内容逐项钉在种子上，所以三类错都会红。
+
+    P3 要把这条路由改成「按用户作用域」，改的时候这条测试就是那面照妖镜：
+    作用域写错、少 join 一张表、回退成默认空 store，都在这里现形。
+
+    不做 round-trip：import 已经删了，**不要为了测试把它加回来**。
+    """
+    with Boot() as srv:                      # seed_two_videos：library + tracks
+        # 种子的 days 是空的。先端到端写出一天来，四张表才都有真东西可比，
+        # 顺带证明导出读的是**当前**的库，不是启动时的快照。
+        status, payload = srv.request(
+            "PATCH",
+            "/api/days/2026-08-01",
+            {"note": "导出要带上这句", "addExtra": {"videoId": "yt:a1"}},
+        )
+        assert status == 200, payload
+
+        status, body = srv.request("GET", "/api/store/export")
+        assert status == 200, body
+        assert sorted(body) == ["store"], sorted(body)
+        exported = body["store"]
+
+        # 一张表都不许少（少导一张 → 这里红）
+        for table in ("settings", "library", "tracks", "days"):
+            assert table in exported, sorted(exported)
+            assert exported[table], f"{table} 导出成了空壳：{exported[table]!r}"
+
+        # library：种子那两条，逐字段
+        videos = exported["library"]["videos"]
+        assert sorted(videos) == ["yt:a1", "yt:a2"], sorted(videos)
+        assert videos["yt:a1"]["title"] == "A1", videos["yt:a1"]
+        assert videos["yt:a1"]["durationSec"] == 600, videos["yt:a1"]
+        assert videos["yt:a1"]["keywords"] == ["原始"], videos["yt:a1"]
+        # yt:a2 没被上面那次加练碰过，所以种子里的 url 逐字还在
+        # （yt:a1 的 url 会被 addExtra 归一成 watch?v= 写回库里，那是既有行为）
+        assert videos["yt:a2"]["url"] == "https://youtu.be/a2", videos["yt:a2"]
+        # enrich 的用例靠这个 None 有东西可填——导出不许顺手替它编一个数
+        assert videos["yt:a2"]["durationSec"] is None, videos["yt:a2"]
+
+        # tracks：两条赛道都在，队列原样
+        assert sorted(exported["tracks"]) == ["A", "B"], sorted(exported["tracks"])
+        assert exported["tracks"]["A"]["queue"] == ["yt:a1", "yt:a2"], exported["tracks"]["A"]
+        assert exported["tracks"]["A"]["name"] == "FORGE", exported["tracks"]["A"]
+        assert exported["tracks"]["B"]["queue"] == [], exported["tracks"]["B"]
+
+        # days：刚写进去的那天，备注和加练都要带出来
+        assert sorted(exported["days"]) == ["2026-08-01"], sorted(exported["days"])
+        day = exported["days"]["2026-08-01"]
+        assert day["note"] == "导出要带上这句", day
+        assert [(e.get("videoId") or e.get("id")) for e in day["extras"]] == ["yt:a1"], day
+        assert day["extras"][0]["title"] == "A1", day["extras"][0]
+
+        # settings + version：默认值也是用户数据，丢了同样是丢数据
+        assert exported["settings"]["startDate"] == "2026-07-24", exported["settings"]
+        assert exported["settings"]["trackOrder"] == ["B", "A"], exported["settings"]
+        assert exported["version"] == models.STORE_VERSION, exported["version"]
+
+        # 收口：导出的就是库里那一份，一字不差。上面漏钉的字段由这条兜住，
+        # 「导出的是别人的数据」也在这条上红。
+        assert exported == srv.store(), {
+            "只在导出里": sorted(set(exported) - set(srv.store())),
+            "只在库里": sorted(set(srv.store()) - set(exported)),
+        }
 
 
 def test_swap_and_complete_round_trip():
@@ -547,33 +589,6 @@ def test_swap_and_complete_round_trip():
 
         status, body = srv.request("POST", "/api/days/swap", {"dateA": "nope", "dateB": "x"})
         assert status == 400 and "error" in body, (status, body)
-
-
-def test_store_export_then_import_round_trips():
-    with Boot() as srv:
-        _, exported = srv.request("GET", "/api/store/export")
-        store = exported["store"]
-        store["days"]["2026-08-03"] = {"date": "2026-08-03", "note": "导进来的"}
-
-        status, payload = srv.request("POST", "/api/store/import", {"store": store})
-        assert status == 200, payload
-        assert srv.store()["days"]["2026-08-03"]["note"] == "导进来的"
-
-        # 没有 tracks 的不是 store，照旧 400
-        status, body = srv.request("POST", "/api/store/import", {"store": {"days": {}}})
-        assert status == 400 and "error" in body, (status, body)
-
-
-def test_sync_pull_saves_what_it_pulled():
-    with Boot() as srv:
-        remote = srv.store()
-        remote["days"]["2026-08-04"] = {"date": "2026-08-04", "note": "来自远端"}
-
-        with patched(sync_routes, "pull_store", lambda: remote):
-            status, payload = srv.request("POST", "/api/sync/pull", {})
-        assert status == 200, payload
-        assert payload["syncResult"] == {"ok": True, "action": "pull"}, payload
-        assert srv.store()["days"]["2026-08-04"]["note"] == "来自远端"
 
 
 def test_login_unlocks_the_guarded_routes_and_logout_locks_them_again():
@@ -635,8 +650,7 @@ def test_parse_still_needs_a_login_even_though_it_needs_no_lock():
         assert status == 401, (status, body)
         assert body == {"error": "未登录", "authRequired": True}, body
 
-        for path in ("/api/library/import", "/api/library/enrich-durations",
-                     "/api/export/md", "/api/sync/push"):
+        for path in ("/api/library/import", "/api/library/enrich-durations"):
             status, body = srv.request("POST", path, {})
             assert status == 401, (path, status, body)
             assert body["authRequired"] is True, (path, body)

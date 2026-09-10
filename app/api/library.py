@@ -1,13 +1,13 @@
-"""视频库四条 POST：`/api/parse`、`/api/library/{import,enrich-durations}`、`/api/export/md`。
+"""视频库三条 POST：`/api/parse`、`/api/library/{import,enrich-durations}`。
 
-spec §5 第 13-16 行，**四条路由三种锁形态**，一条都不许改：
+spec §5 第 13-16 行原本是四条（第 16 行 `/api/export/md` 已随 Markdown 导出一起
+删除，P3-0）：**剩下三条路由三种锁形态**，一条都不许改：
 
 | 路由 | 鉴权 | 锁 |
 | --- | --- | --- |
 | `POST /api/parse` | **是**（spec 说否，spec 错了，见下） | **无锁**（`@unlocked`） |
 | `POST /api/library/import` | 是 | **自管锁**（`@self_locked`，函数体里自己取） |
 | `POST /api/library/enrich-durations` | 是 | **自管锁** |
-| `POST /api/export/md` | 是 | 全程锁（`@store_guard`） |
 
 **⚠️ 给自管锁那两条打 `@store_guard`，就等于把 P2b-0.5 白做**：锁会重新罩住整个
 请求，一次导入又能冻住整站——而且测试全绿、页面正常、`/docs` 里一条不少，只有
@@ -52,10 +52,9 @@ from typing import Any
 from fastapi import APIRouter, Depends
 
 from app import auth
-from app.api.deps import require_auth, self_locked, store_guard, unlocked
-from app.api.schemas import EnrichIn, ExportMdIn, ImportIn, ParseIn
-from app.export_md import export_markdown
-from app.models import ROOT, load_store, save_store, store_lock
+from app.api.deps import require_auth, self_locked, unlocked
+from app.api.schemas import EnrichIn, ImportIn, ParseIn
+from app.models import load_store, save_store, store_lock
 from app.payloads import state_payload
 from app.providers import (
     enrich_durations,
@@ -67,7 +66,7 @@ from app.providers import (
     watch_url,
 )
 
-# 四条都要鉴权（`/api/parse` 也要——见上面那段警告），所以挂在 router 上。
+# 三条都要鉴权（`/api/parse` 也要——见上面那段警告），所以挂在 router 上。
 router = APIRouter(tags=["library"], dependencies=[Depends(require_auth)])
 
 
@@ -239,12 +238,3 @@ def enrich(body: EnrichIn | None = None, token: str | None = Depends(require_aut
         "withDuration": filled,
     }
     return payload
-
-
-@router.post("/api/export/md", dependencies=[Depends(require_auth)])
-@store_guard
-def export_md(body: ExportMdIn | None = None):
-    """`app/server.py:364-368`。全程锁，请求体一个字段都不读。"""
-    store = load_store()
-    text = export_markdown(store)
-    return {"path": str(ROOT / "workout.md"), "content": text}

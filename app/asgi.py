@@ -40,7 +40,6 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.api.deps import unlocked
 from app.days_ops import DuplicateExtra
 from app.providers import ParseError
-from app.sync_github import SyncError
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -103,11 +102,6 @@ app.add_middleware(NoStoreAPI)
 
 @app.exception_handler(ParseError)
 async def _parse_error(request: Request, exc: ParseError) -> Response:
-    return json_error(400, {"error": str(exc)})
-
-
-@app.exception_handler(SyncError)
-async def _sync_error(request: Request, exc: SyncError) -> Response:
     return json_error(400, {"error": str(exc)})
 
 
@@ -213,13 +207,12 @@ async def _unhandled(request: Request, exc: Exception) -> Response:
 # 一个叫 `api/state` 的文件，而不是进 router。spec §5 第 4 行、§15。
 
 from app.api import auth as auth_routes  # noqa: E402
-from app.api import days, library, state, sync  # noqa: E402
+from app.api import days, library, state  # noqa: E402
 
 app.include_router(auth_routes.router)
 app.include_router(state.router)
 app.include_router(days.router)
 app.include_router(library.router)
-app.include_router(sync.router)
 
 
 # ---------------------------------------------------------------------------

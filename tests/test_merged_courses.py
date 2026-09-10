@@ -3,7 +3,6 @@
 from datetime import date
 
 from app.days_ops import swap_days
-from app.export_md import export_markdown
 from app.migrations import consuming_slots
 from app.schedule import (
     build_schedule,
@@ -44,11 +43,6 @@ def full_sequence(store):
         if r["kind"] == "workout"
         for m in r["mains"]
     ]
-
-
-def labels(store, date_str):
-    row = find_day(build_schedule(store), date_str)
-    return [m["label"] for m in row["mains"]]
 
 
 def test_a_normal_day_holds_exactly_one_course():
@@ -225,15 +219,3 @@ def test_rest_and_custom_rows_carry_an_empty_or_single_mains_list():
     assert len(custom["mains"]) == 1
     assert custom["mains"][0]["trackId"] is None
     assert all("mains" in r for r in sched)
-
-
-def test_export_lists_both_courses_of_a_merged_day():
-    import tempfile
-    from pathlib import Path
-
-    store = base_store()
-    merge(store, "2026-07-24", 2)
-    both = labels(store, "2026-07-24")
-    with tempfile.TemporaryDirectory() as td:
-        text = export_markdown(store, Path(td) / "out.md")
-    assert " + ".join(both) in text
