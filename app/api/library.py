@@ -124,6 +124,41 @@ def _import(body: ImportIn, user_id: str, token: str | None) -> dict[str, Any]:
         return _import_write(videos, action, track_id, playlist, user_id, token)
 
 
+def ensure_track(
+    store: dict[str, Any], track_id: str, name: str | None = None
+) -> dict[str, Any]:
+    """取出 `track_id` 那条轨道，没有就建——**并且同时把它加进 `trackOrder`**。
+
+    这两件事**必须是一件事**，不能是两句话。不在 `settings.trackOrder` 里的轨道
+    是一条**幽灵轨道**：
+
+        tracks: ['A','B','C']   trackOrder: ['B','A']
+        排期里的课: ['a1','a2']          ← C 的 c1/c2 一条都没有
+
+    `build_schedule`（`app/schedule.py:383-384`）是 `for tid in order` 取游标和
+    队列的，`tracks` 里有而 `order` 里没有的轨道它**看都不看**。而
+    `track_progress` 遍历的是 `tracks`——于是轨道存在、队列有货、片库页面和进度条
+    都看得见它，**日历上却永远不出现，而且没有任何报错**。这是最难查的一类 bug：
+    没有异常、没有日志、只有「我导入的东西去哪了」。
+
+    所以「建轨道」这个动作在代码里只有这一个入口，而这个入口两件事一起做。
+    `tests/test_tracks_from_playlists.py` 从两头钉死它：一头验导入建的轨道必然在 order 里，
+    另一头验一条不在 order 里的轨道确实会被排期静默丢掉——证明这个不变量不是
+    可有可无的洁癖。
+
+    轨道**已经存在**时名字不动：用户后来可能改过名，重新导入同一个片单不该把它改回去。
+    """
+    track = store["tracks"].get(track_id)
+    if track is None:
+        track = {"id": track_id, "name": (name or "").strip() or track_id,
+                 "queue": [], "cursor": 0}
+        store["tracks"][track_id] = track
+    order = store.setdefault("settings", {}).setdefault("trackOrder", [])
+    if track_id not in order:
+        order.append(track_id)
+    return track
+
+
 def _import_write(
     videos: list[dict[str, Any]],
     action: str,
@@ -181,10 +216,7 @@ def _import_write(
         ids.append(vid)
 
     if action == "append_track" and track_id:
-        tr = store["tracks"].setdefault(
-            track_id,
-            {"id": track_id, "name": track_id, "queue": [], "cursor": 0},
-        )
+        tr = ensure_track(store, track_id, playlist.get("title"))
         existing = set(tr.get("queue") or [])
         for vid in ids:
             if vid not in existing:
@@ -192,7 +224,10 @@ def _import_write(
                 existing.add(vid)
 
     if action == "replace_track_remaining" and track_id:
-        tr = store["tracks"][track_id]
+        # 走同一个 `ensure_track`：这条分支以前是 `store["tracks"][track_id]`，
+        # 未知 id 直接 KeyError → 500。更要紧的是，就算它自己建轨道，也一样得
+        # 进 `trackOrder`，否则同样是一条幽灵。
+        tr = ensure_track(store, track_id, playlist.get("title"))
         tr["queue"] = ids
         tr["cursor"] = 0
 
