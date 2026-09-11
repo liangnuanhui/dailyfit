@@ -1,4 +1,19 @@
-"""P2b-1 第二段（上）：22 条路由抄进 `app/api/*.py` 之后的形状和行为。
+r"""P2b-1 第二段（上）：路由抄进 `app/api/*.py` 之后的形状和行为。
+
+**口径（数字每次加删路由都要跟着改，见下面 `SPEC_TABLE` 前的账）：**
+`app/api/*.py` 里的 `@router.` **17** 条（auth 7 / state 4 / days 3 / library 3），
+加 `app/asgi.py` 的三条兜底（`/`、`/index.html`、`/{rel:path}`）= 实际注册的
+**20** 条 `APIRoute`，也正是 `SPEC_TABLE` 的行数；再加 `/static`
+（`Mount`，不是 `APIRoute`）= **21**。写这个文件时是 22 条。
+
+**别用 `grep '@router\.' app/api/` 数这 17 条**——它数出来是 **19**。多出来的两行都在
+`app/api/deps.py`，都不是路由：`:114` 是 `store_guard` docstring 里的用法示例
+（`@router.get("/api/state")`），`:118` 是同一段正文里提到的 `@router.*`。
+以前 spec 和这个文件对不上的那笔 18/17 糊涂账，八成就是这么数出来的。
+要数就把行首钉死、并且绕开 `deps.py`：`grep -c '^@router\.' app/api/*.py`
+（auth 7 / state 4 / days 3 / library 3 = 17，`deps.py` 是 0）。
+真正的权威还是下面 `SPEC_TABLE` 和 `test_*` 里对真实注册路由的断言——
+这些数字只是给读的人一个分母。
 
 **这个文件需要 fastapi / uvicorn，所以整套测试要用 `.venv/bin/python -m tests.run` 跑。**
 
@@ -9,7 +24,7 @@
 三类断言，按重要性排：
 
 1. **对表**（spec §13.3，本段最重要的一条）：遍历真正注册的路由，用
-   `deps.lock_shape()` 读锁形态，和 spec §5 那张 22 行表逐行比。
+   `deps.lock_shape()` 读锁形态，和 spec §5 那张表（写时 22 行，今天 21 行）逐行比。
    `_store_guard` 是 P2b-0.5 那个锁形状的唯一自动化守卫，而 P2b-1 要删掉它——
    下面这张 `SPEC_TABLE` 就是它的替身，也是那张表的可执行版本。
 2. **锁真的按那个形态在跑**：自管锁那三条在慢调用期间**不持锁**，全程锁那条
@@ -42,11 +57,19 @@ FREE = deps.UNLOCKED
 # spec §5 那张表，逐行抄成字面量。**改这里之前先改 spec。**
 # ---------------------------------------------------------------------------
 #
-# spec §5 原本 22 行。P3-0 删掉了 5 条（`GET /api/sync/status`、`POST /api/export/md`、
-# `POST /api/store/import`、`POST /api/sync/push`、`POST /api/sync/pull`），剩 17 行。
-# 17 行里 `/static/<rel>` 是 `StaticFiles` 挂载，没有 endpoint 函数，所以它不在这个
+# 这张表的账，从 spec §5 那 22 行一路加减到今天（**改路由必须同步改这里**）：
+#
+#   spec §5 原本            22 行（`app/api/` 18 + `app/asgi.py` 3 + `/static` 1）
+#   P3-0 删掉 5 条          17 行（`GET /api/sync/status`、`POST /api/export/md`、
+#                                 `POST /api/store/import`、`POST /api/sync/push`、
+#                                 `POST /api/sync/pull`）
+#   P3-B Google 登录 +2     19 行
+#   P3-C GitHub 登录 +2     21 行  ← 今天
+#
+# 这 21 行里 `/static/<rel>` 是 `StaticFiles` 挂载，没有 endpoint 函数，所以它不在这个
 # dict 里，由 `test_every_route_in_the_spec_table_is_registered` 单独断言。
-# 其余 16 行都在。原编号保留，缺号处即删掉的那几条。
+# 其余 **20** 行都在，也就是 `SPEC_TABLE` 的长度、以及实际注册的 `APIRoute` 条数。
+# 原编号保留，缺号处即删掉的那几条；P3-B / P3-C 新增的四条用 `+n` 编号。
 SPEC_TABLE: dict[tuple[str, str], str] = {
     # #   方法      路径                              鉴权  锁
     ("GET", "/"): FREE,                                 # 1  否  无锁   asgi
@@ -143,7 +166,7 @@ def test_lock_shape_matches_the_spec_table():
 
     **它拦的是这一段最容易犯、而且测试全绿的错**：给自管锁那三条打
     `@store_guard`。那样锁会重新罩住整个请求，一次导入又能冻住整站——页面正常、
-    `/docs` 里 22 条一条不少，只有真去导一个大 playlist 才会发现（spec §5 的警告）。
+    `/docs` 里路由一条不少，只有真去导一个大 playlist 才会发现（spec §5 的警告）。
     """
     got = {key: deps.lock_shape(route.endpoint) for key, route in _registered().items()}
 
@@ -175,7 +198,8 @@ def test_full_lock_routes_actually_wrap_the_handler():
 
 
 def test_every_route_in_the_spec_table_is_registered():
-    """spec §5 那张表（原 22 行，P3-0 删掉 5 条后 17 行）：**多一条少一条都要红**。
+    """spec §5 那张表（原 22 行 → P3-0 删 5 条后 17 行 → P3-B/P3-C 各 +2 后 21 行，
+    其中 20 行在 `SPEC_TABLE` 里、`/static` 单独查）：**多一条少一条都要红**。
 
     §6 点名的迁移风险就是「路由是一条条手抄的，容易漏掉某个 `if path ==` 分支」。
     """
@@ -185,8 +209,9 @@ def test_every_route_in_the_spec_table_is_registered():
     mounts = [r for r in asgi_app.routes if isinstance(r, Mount) and r.path == "/static"]
     assert len(mounts) == 1, [getattr(r, "path", None) for r in asgi_app.routes]
 
-    # 17 = P3-0 之后剩下的那张表；+2 = P3-B 的两条 Google 登录路由；
-    # +2 = P3-C 的两条 GitHub 登录路由。
+    # 21 = SPEC_TABLE 的 20 行 + `/static` 这个 Mount，也就是上面那笔账的今天值
+    # （17 = P3-0 之后剩下的那张表；+2 = P3-B 的两条 Google 登录路由；
+    #  +2 = P3-C 的两条 GitHub 登录路由）。
     assert len(SPEC_TABLE) + len(mounts) == 21
 
 

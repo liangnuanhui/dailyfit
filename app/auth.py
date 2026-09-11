@@ -121,10 +121,14 @@ def create_session(user_id: str) -> str:
 def login(password: str) -> str | None:
     """口令登录。密码对 → 发会话（认成 owner）；不对 → None。
 
-    没配口令时：
-    * 若 Google 配了（`auth_required()` 为真）→ 口令登录**不存在**，回 None。
+    没配口令时，看的是 `auth_required()`——它问的是**并集**：口令**或任一**第三方
+    登录（P3-B 的 Google、P3-C 的 GitHub，以后还会有别的）配了就算配了。
+    * 若任一 provider 配了（`auth_required()` 为真）→ 口令登录**不存在**，回 None。
       发一个不落库的 token 只会让前端以为登上了，然后每个请求 401。
-    * 两个都没配 → 开放模式，照旧发一个 token（谁也不会去校验它）。
+    * 口令和所有 provider 都没配 → 开放模式，照旧发一个 token（谁也不会去校验它）。
+
+    **别把这段注释写成「若 Google 配了」**：那正是 `auth_required()` 自己的 docstring
+    警告过的坑，P3-C 加 GitHub 时这里就漏改了一次。
     """
     expected = get_password()
     if not expected:
