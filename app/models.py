@@ -24,7 +24,7 @@ import os
 import tempfile
 import threading
 from copy import deepcopy
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -105,21 +105,33 @@ def create_user(display_name: str | None = None,
 
 DEFAULT_STORE: dict[str, Any] = {
     "version": STORE_VERSION,
+    # ``startDate`` 这里**故意留空**：新 store 的开练日是它被建出来的那天，
+    # 只有 ``empty_store()`` 知道那是哪天。别给它填一个具体日期——模块级常量在
+    # import 时求值一次，填什么都只会是「某个人某一天」。
     "settings": {
-        "startDate": "2026-07-24",
-        "trackOrder": ["B", "A"],
+        "startDate": "",
+        "trackOrder": [],
     },
     "library": {"videos": {}, "playlists": {}},
-    "tracks": {
-        "A": {"id": "A", "name": "FORGE", "queue": [], "cursor": 0},
-        "B": {"id": "B", "name": "Level Up → HIIT Hard", "queue": [], "cursor": 0},
-    },
+    # 一条轨道都没有。**这里曾经预置 `FORGE` 和 `Level Up → HIIT Hard`**——
+    # 原主人的两个 YouTube 播放列表名，写死在代码里，于是每个新注册的用户拿到的
+    # 不是「空」，是**别人的空**。轨道现在由导入建（`app/api/library.py` 的
+    # `ensure_track`），名字来自用户自己导入的那个片单。
+    "tracks": {},
     "days": {},
 }
 
 
 def empty_store() -> dict[str, Any]:
-    return deepcopy(DEFAULT_STORE)
+    """一个全新的、**属于本人**的 store：没有轨道，开练日是今天。
+
+    ``startDate`` 在这里取当天而不是写进 ``DEFAULT_STORE``：模块级常量只在
+    import 时求值一次，进程跑过夜就会给第二天注册的人发前一天的日期，更别说
+    写死一个 2026-07-24 那样的「原主人开练那天」。
+    """
+    store = deepcopy(DEFAULT_STORE)
+    store["settings"]["startDate"] = date.today().isoformat()
+    return store
 
 
 def merge_defaults(data: dict[str, Any]) -> dict[str, Any]:

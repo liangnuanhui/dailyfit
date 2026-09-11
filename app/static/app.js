@@ -738,9 +738,11 @@
             extrasOnly ? "加练日" : isRest ? "休息" : row.completed ? "已完成" : "计划中"
           }</span>
           ${
-            // A 并课 day draws from both queues, so one Track pill would mislead.
+            // A 并课 day draws from both queues, so one pill would mislead.
+            // 显示的是**片单的名字**，不是轨道 id：id 现在是 `pl-…` 这种派生出来
+            // 的内部串，印在卡片上对用户没有任何意义。
             row.trackId && mains.length <= 1
-              ? `<span class="pill">Track ${escapeHtml(row.trackId)}</span>`
+              ? `<span class="pill">${escapeHtml(row.trackName || row.trackId)}</span>`
               : ""
           }
           ${
@@ -1095,15 +1097,17 @@
     const multi = mainCards.length > 1;
 
     const progHtml = Object.values(progress || {})
-      .map((p) => {
+      .map((p, i) => {
         const pct = Math.min(100, p.percent || 0);
-        const barClass = p.id === "A" ? "ember" : "";
+        // 按**顺序**取色，不再按 id 特判 A。轨道 id 现在是从片单派生的
+        // （`pl-…`），"A" 只是老账号的历史遗留，拿它当配色条件已经没有意义。
+        const barClass = i % 2 === 1 ? "ember" : "";
         const hist =
           p.historyCount > 0 ? ` · 含历史 ${p.historyCount}` : "";
         return `
         <div class="track">
           <div class="track-top">
-            <strong>${escapeHtml(p.id)} · ${escapeHtml(p.name)}</strong>
+            <strong>${escapeHtml(p.name || p.id)}</strong>
             <span>完成 ${p.completedCount} · 剩 ${p.remaining}${hist}</span>
           </div>
           <div class="bar ${barClass}"><i style="width:${pct}%"></i></div>
@@ -1147,7 +1151,7 @@
       <div class="topbar">
         <div>
           <h1>今日训练</h1>
-          <p>主课来自 Track；可休息、改视频、加练。计划页支持拖拽换天。</p>
+          <p>主课来自你导入的片单；可休息、改视频、加练。计划页支持拖拽换天。</p>
         </div>
         <div class="top-actions">
           <button class="btn ghost" type="button" data-open="${dateStr}">当天详情</button>
@@ -1188,7 +1192,7 @@
                   : isRest
                     ? "休息"
                     : row?.trackId
-                      ? `Track ${row.trackId}`
+                      ? escapeHtml(row.trackName || row.trackId)
                       : row?.kind === "custom" || row?.consumesTrack === false
                         ? "自定义"
                         : "—"
@@ -1278,7 +1282,7 @@
           </div>
           <div class="stack">
             <div class="card">
-              <div class="card-head"><h3>Tracks 进度</h3></div>
+              <div class="card-head"><h3>片单进度</h3></div>
               ${progHtml}
             </div>
             <div class="card">
@@ -1817,6 +1821,30 @@
     };
   }
 
+  // 轨道 id 从片单派生：**稳定**（同一个片单永远派生出同一个 id，于是「再导入
+  // 一次」是往同一条轨道追加，而不是凭空多出一条同名轨道）、**不会撞**（`pl-`
+  // 前缀，撞不上老账号那两条 "A" / "B"，也撞不上任何用户输入的文字 id）。
+  //
+  // 种子优先取 playlistId：标题可能被 up 主改，id 不会。哈希是为了收住非 ASCII
+  // 标题——中文标题 slug 之后会是空串，只留前缀的话两个不同片单会撞到一起。
+  function derivedTrackId(parsed) {
+    const seed = String(parsed?.playlistId || parsed?.title || parsed?.url || "");
+    let h = 5381;
+    for (const ch of seed) h = ((h * 33) ^ ch.codePointAt(0)) >>> 0;
+    const slug = seed
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 32);
+    return "pl-" + (slug ? slug + "-" : "") + h.toString(36);
+  }
+
+  // 「导入为新片单」把 id 写在按钮上；「接到这个片单」要现读下拉框选了哪条。
+  function trackIdOf(btn) {
+    const sel = btn.dataset.trackSelect && $("#" + btn.dataset.trackSelect);
+    return sel ? sel.value : btn.dataset.track;
+  }
+
   function renderLibrary() {
     const playlists = Object.values(state.data.store.library?.playlists || {});
     const plHtml = playlists
@@ -1833,6 +1861,23 @@
       .join("");
 
     const parsed = state.parseResult;
+    // 已有的轨道拿来当「接到现有的…」的选项。**一条都没有就整个不显示**——
+    // 新用户第一次导入时，界面上只有「仅入库」和「导入为新片单」两个选择。
+    const tracks = Object.values(state.data.store.tracks || {});
+    const intoExisting = tracks.length
+      ? `<span style="display:flex;gap:8px;align-items:center">
+           <select id="import-into-track" class="btn" style="padding:8px 10px">
+             ${tracks
+               .map(
+                 (t) =>
+                   `<option value="${escapeHtml(t.id)}">${escapeHtml(t.name || t.id)}</option>`
+               )
+               .join("")}
+           </select>
+           <button class="btn" type="button" data-import="append_track"
+                   data-track-select="import-into-track">接到这个片单</button>
+         </span>`
+      : "";
     let preview = `<p style="color:var(--faint);font-size:13px">解析后在此勾选并导入（默认批量补全 duration）</p>`;
     if (parsed?.videos?.length) {
       const withD = parsed.videos.filter((v) => v.durationSec != null).length;
@@ -1859,10 +1904,11 @@
             })
             .join("")}
         </div>
-        <div class="top-actions" style="margin-top:14px">
+        <div class="top-actions" style="margin-top:14px;flex-wrap:wrap;gap:10px">
           <button class="btn" type="button" data-import="library_only">仅入库</button>
-          <button class="btn" type="button" data-import="append_track" data-track="B">接到 Track B</button>
-          <button class="btn primary" type="button" data-import="append_track" data-track="A">接到 Track A</button>
+          ${intoExisting}
+          <button class="btn primary" type="button" data-import="append_track"
+                  data-track="${escapeHtml(derivedTrackId(parsed))}">导入为新片单</button>
         </div>`;
     }
 
@@ -1921,7 +1967,7 @@
             method: "POST",
             body: JSON.stringify({
               action: btn.dataset.import,
-              trackId: btn.dataset.track,
+              trackId: trackIdOf(btn),
               enrichDurations: true,
               videos,
               playlist:

@@ -100,7 +100,8 @@ def _two_users():
 
     a = models.empty_store()
     a["library"]["videos"]["yt:only-a"] = {"id": "yt:only-a", "title": "A 的视频"}
-    a["tracks"]["A"]["queue"] = ["yt:only-a"]
+    a["tracks"]["A"] = {"id": "A", "name": "A 的轨道", "queue": ["yt:only-a"], "cursor": 0}
+    a["settings"]["trackOrder"] = ["A"]
     a["settings"]["startDate"] = "2026-07-24"
     a["days"]["2026-09-01"] = {"date": "2026-09-01", "status": "completed",
                                "note": "A 的记录", "extras": [], "completed": True}
@@ -108,7 +109,8 @@ def _two_users():
 
     b = models.empty_store()
     b["library"]["videos"]["yt:only-b"] = {"id": "yt:only-b", "title": "B 的视频"}
-    b["tracks"]["A"]["queue"] = ["yt:only-b"]
+    b["tracks"]["A"] = {"id": "A", "name": "B 的轨道", "queue": ["yt:only-b"], "cursor": 0}
+    b["settings"]["trackOrder"] = ["A"]
     b["settings"]["startDate"] = "2026-01-01"
     b["days"]["2026-09-01"] = {"date": "2026-09-01", "status": "rest",
                                "note": "B 的记录", "extras": [], "completed": False}

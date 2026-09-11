@@ -82,12 +82,32 @@ def lock_is_free(timeout: float = 5.0) -> bool:
 # ---------------------------------------------------------------------------
 
 
+def ab_store() -> dict:
+    """一个**已有用户**的 store：两条轨道 A / B，`trackOrder` 是 `["B", "A"]`。
+
+    这曾经是 `models.DEFAULT_STORE` 的内容，每个新 store 一出生就带着它。
+    P4-A 把它从默认值里拿掉了（那两个名字是原主人的 YouTube 播放列表名，新用户
+    没道理拿到），于是需要它的测试就在这里显式地要一份。
+
+    **这不是「默认值换了个地方放」**：它现在的身份是「一个已经在用的用户长什么
+    样」，下面那些 HTTP 用例要的正是这个——一个有轨道、有数据的账号。
+    """
+    store = models.empty_store()
+    store["settings"]["startDate"] = "2026-07-24"
+    store["settings"]["trackOrder"] = ["B", "A"]
+    store["tracks"] = {
+        "A": {"id": "A", "name": "FORGE", "queue": [], "cursor": 0},
+        "B": {"id": "B", "name": "Level Up → HIIT Hard", "queue": [], "cursor": 0},
+    }
+    return store
+
+
 def seed_two_videos() -> None:
     """`tests/test_api_routes.py` / `tests/test_lock_hoisting.py` 的种子。
 
     `yt:a2` 的 `durationSec` 是 None —— enrich 的用例靠它有东西可填。
     """
-    store = models.empty_store()
+    store = ab_store()
     for vid, title, duration in (("yt:a1", "A1", 600), ("yt:a2", "A2", None)):
         store["library"]["videos"][vid] = {
             "id": vid,
@@ -106,7 +126,7 @@ def seed_two_videos() -> None:
 
 def seed_one_video() -> None:
     """`tests/test_server_guards.py:27-39` 的种子，逐字保留。"""
-    store = models.empty_store()
+    store = ab_store()
     store["library"]["videos"]["yt:a1"] = {
         "id": "yt:a1",
         "title": "A1",

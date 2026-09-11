@@ -104,7 +104,9 @@ def test_load_soft_merges_defaults_without_persisting_them():
         models.save_store(partial, models.owner_user_id())
 
         store = models.load_store(models.owner_user_id())
-        assert store["settings"] == models.DEFAULT_STORE["settings"]
+        # 比的是 `empty_store()` 而不是 `DEFAULT_STORE`：`startDate` 由
+        # `empty_store()` 在建 store 那一刻盖上当天，常量里那个是空串。
+        assert store["settings"] == models.empty_store()["settings"]
         assert store["library"] == models.DEFAULT_STORE["library"]
         assert store["days"] == models.DEFAULT_STORE["days"]
 
