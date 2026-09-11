@@ -200,7 +200,10 @@
    - 密钥登录、关密码、改端口或 fail2ban；安全组最小开放  
 
 8. **备份恢复演练**  
-   - 至少验证一次：删 store → 从备份恢复 → 排期仍在  
+   - 至少验证一次：停容器 → `scripts/restore_backup.sh` 一份 `forgeboard.db.daily-*` →
+     核对脚本打出的「每个用户各有多少行」→ 排期仍在。**不要手动 `cp` 备份到
+     `data/forgeboard.db`**——旁边那个属于旧库的 `-wal` 会把恢复静默撤销，
+     `integrity_check` 照样报 `ok`；细节见 README「恢复」一节  
 
 9. **密钥**  
    - 密码、CF Token、API 密钥只放环境变量或 root 可读配置，**不进 git**  

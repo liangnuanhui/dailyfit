@@ -22,6 +22,16 @@ brew install yt-dlp   # 若尚未安装
 数据库不用装驱动（stdlib `sqlite3`），魔搭关键词可选、也不额外装 SDK。
 ~~整个项目零 pip 依赖~~ 这条从 **P2b-1（HTTP 层迁 FastAPI）** 起作废。
 
+**`sqlite3` 命令行工具是 VPS 上的硬依赖**（和上面那个 Python stdlib 模块是两回事，
+这里要装的是那个二进制）：`scripts/backup_store.sh` 每日 cron 靠它拍一致性快照
+（`.backup`）、`scripts/restore_backup.sh` 靠它校验备份（`integrity_check`）。
+没装，备份直接失败退出——这是刻意的，宁可当天在 cron 日志里响一声，也不要等
+需要恢复数据的那天才发现没人在备份（见下方「备份」）。
+
+```bash
+apt-get install -y sqlite3
+```
+
 ## 快速开始
 
 ```bash
@@ -231,12 +241,56 @@ crontab -e
 17 4 * * * /opt/forgeboard/scripts/backup_store.sh >> /var/log/forgeboard-backup.log 2>&1
 ```
 
-- 存到 `/opt/forgeboard-backups/store.json.daily-*`，保留 30 天
-- 内容没变就不再存一份，几天没练不会堆出一串相同文件
-- JSON 解析不过就拒绝备份（不要用坏文件盖掉好备份）
-- 部署前的快照另存为 `store.json.predeploy-*`，不受 30 天保留窗口影响
+备的是 `data/forgeboard.db`（事实源），**不再是 `data/store.json`**：那份 JSON 镜像
+只镜 owner 一个人（`app/models.py` 的 `_is_owner`），P3-B/P3-C 上线 Google / GitHub
+登录之后，第二个用户的数据只活在库里，继续备 JSON 等于「一个人天天被备份，另一个人
+从来没被备过」，而且日志一片安静。
+
+- `sqlite3 "$DB" ".backup"` 拍快照，不用 `cp`——库跑在 WAL 模式，`cp` 只搬主库文件，
+  刚提交、还躺在 `-wal` 里的那几天记录会静静消失
+- 对**快照**（不是源库）跑 `PRAGMA integrity_check`，没通过就整份丢弃、**不碰任何
+  已有备份**，非零退出
+- 存到 `/opt/forgeboard-backups/forgeboard.db.daily-<时间戳>`；`cmp` 去重，内容没变
+  就不再存一份，几天没练不会堆出一串相同文件
+- 保留窗口 30 天，但**最新的一份永远不删**——否则连着 30 天没写库（受伤、出差都很
+  现实）会把唯一一份备份也清空
+- 被 `SIGKILL` / OOM / 断电打断留下的孤儿临时文件，下一次跑会自动回收
+- 备份目录跑完是空的 → **非零退出的显式错误**，不是一句日志——cron 只认退出码
+- 遗留的 `store.json.daily-*` 走同一个保留窗口自然清空，不再单独生成新的
+- **`sqlite3` 命令行工具是这条链路的硬依赖**，见上方「依赖」
 
 CD 故障复盘（私钥 / IdentitiesOnly 两连坑）：**[docs/cd-ssh-postmortem.md](docs/cd-ssh-postmortem.md)**
+
+### 恢复
+
+灾难那天用 **`scripts/restore_backup.sh`**，**不要手动 `cp` 备份到 `data/forgeboard.db`**：
+
+```bash
+cd /opt/forgeboard && docker compose down
+scripts/restore_backup.sh forgeboard.db.daily-<时间戳>   # 或 predeploy-<时间戳>
+docker compose up -d
+```
+
+手动 `cp` 有两个坑，各自都藏在「恢复看起来成功了」的假象之下：
+
+1. **陈旧的 `-wal` 会把恢复静默撤销，`integrity_check` 照样报 `ok`。** 库跑在 WAL
+   模式，线上 `data/` 里永远躺着 `forgeboard.db-wal`；直接把备份拷到主库文件上，
+   旁边那个**属于旧库**的 WAL 会在下一次打开时被重放进去——恢复出来的库读到的是
+   备份之后的全部记录，运维得不到任何「恢复失败了」的信号。
+2. **恢复完 app 会拒绝启动，而屏幕上排在前面的默认选项会把刚恢复的库再销毁一次。**
+   库里记着 `mirror_sha`，备份是旧的，磁盘上那份一直被刷新的 `store.json` 却是新的，
+   指纹对不上，启动自检判「陈旧数据库」拒绝起。这时候朝「JSON 才是最新的」那条走是
+   **反的**：`store.json` 只镜 owner 一个人，照它做等于拿一份陈旧的单人 JSON 重建
+   新库——第二个用户连同他的全部记录一起消失，还会生成一个新的 owner id。
+
+`restore_backup.sh` 把这两个坑都堵上：校验备份 → 检测到 app 还活着就拒绝动手 →
+把现役库连同 `-wal` / `-shm` 原样存一份 `forgeboard.db.prerestore-<时间戳>` →
+清掉 `-wal` / `-shm` → 拷入备份 → 把 `store.json` 挪开（不是删除）→ 自检并
+**把每个用户各有多少行打出来**。**先看这张表再启动**：行数不对就别
+`docker compose up -d`，换一份备份重跑，或者照脚本打印的命令原样退回恢复前的状态。
+
+脚本**不自动停容器、也不自动把服务起回来**：换库文件时底下不能有一个活着的写者，
+而恢复得对不对只有人能判断，理由写在脚本头部注释里。
 
 ## 文档
 

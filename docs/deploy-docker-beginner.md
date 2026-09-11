@@ -203,20 +203,18 @@ sudo caddy reload --config /etc/caddy/Caddyfile
 | 改密码 | 改 `.env` 里那一行 → `docker compose up -d` |
 | 更新代码 | 上传新代码后 → `docker compose up -d --build` |
 
-**训练数据**在 `data/store.json`，一般**不要删**这个文件/目录。
+**训练数据**在 `data/forgeboard.db`（SQLite，事实源），一般**不要删**这个文件/目录。
+`data/store.json` 只是它的一份镜像，且只镜 owner 一个人——**别再手动 `cp` 这份 JSON
+当备份**，第二个登录进来的人的数据不在里面。
 
-备份（很重要，定期做）：
+备份已经自动化了，不用手动做：`scripts/backup_store.sh` 由 VPS 上的 cron 每天 4:17
+跑一次（`crontab -e` 加一行 `17 4 * * * /opt/forgeboard/scripts/backup_store.sh >>
+/var/log/forgeboard-backup.log 2>&1`），靠 `sqlite3 .backup` 拍一致性快照，存到
+`/opt/forgeboard-backups/forgeboard.db.daily-*`。这台 VPS 需要装 `sqlite3` 命令行
+工具（`apt-get install -y sqlite3`），没装备份会直接失败退出。
 
-```bash
-cp /opt/forgeboard/data/store.json /opt/forgeboard/data/store.json.bak-$(date +%F)
-```
-
-或拷回自己电脑：
-
-```bash
-# 在自己电脑上
-scp root@203.0.113.10:/opt/forgeboard/data/store.json ~/Desktop/store-backup.json
-```
+需要恢复时用 `scripts/restore_backup.sh`，**不要手动 `cp` 备份回 `data/forgeboard.db`**
+——旁边的 `-wal` 会把恢复悄悄撤销。完整说明见仓库 README 的「备份」「恢复」两节。
 
 ---
 
