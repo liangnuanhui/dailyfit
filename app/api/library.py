@@ -47,6 +47,8 @@ spec 多半是把「无锁集合」`UNLOCKED_API`（`app/server.py:86-88`，里�
 
 from __future__ import annotations
 
+import uuid
+from datetime import date
 from typing import Any
 
 from fastapi import APIRouter, Depends
@@ -65,6 +67,7 @@ from app.providers import (
     split_id,
     watch_url,
 )
+from app.schedule import materialize_rounds, open_round
 
 # 三条都要鉴权（`/api/parse` 也要——见上面那段警告），所以挂在 router 上。
 router = APIRouter(tags=["library"], dependencies=[Depends(require_auth)])
@@ -124,10 +127,45 @@ def _import(body: ImportIn, user_id: str, token: str | None) -> dict[str, Any]:
         return _import_write(videos, action, track_id, playlist, user_id, token)
 
 
+def new_track_id(store: dict[str, Any]) -> str:
+    """一个**服务端生成**的、不透明的轨道 id。
+
+    以前这是前端的活：`app/static/app.js` 的 `derivedTrackId()` 拿
+    `playlistId || title || url` 做种子跑 DJB2，得 `pl-<slug>-<hash36>`。**服务端
+    没有任何对应物**，于是「这条轨道来自哪个片单」后端根本答不出来，全靠两边各算
+    一次哈希碰巧相等。而且那套约定等于断言「轨道 ≡ 片单」，这个断言早就是假的——
+    真实库里轨道 A 有 3 节课片单里没有。来源现在显式存成 `track.playlistId`，
+    id 退回它本来的身份：一个不承载语义的键。
+    """
+    tracks = store.get("tracks") or {}
+    while True:
+        tid = "t-" + uuid.uuid4().hex[:12]
+        if tid not in tracks:
+            return tid
+
+
+def find_track_by_playlist(store: dict[str, Any], playlist_id: Any) -> str | None:
+    """哪条**在用的**轨道是从这个片单来的。归档的不算（它已经不在排期里了）。"""
+    if not playlist_id:
+        return None
+    for tid, track in (store.get("tracks") or {}).items():
+        if track.get("playlistId") == playlist_id and not track.get("archived"):
+            return tid
+    return None
+
+
 def ensure_track(
-    store: dict[str, Any], track_id: str, name: str | None = None
+    store: dict[str, Any],
+    track_id: str | None = None,
+    name: str | None = None,
+    *,
+    playlist_id: Any = None,
 ) -> dict[str, Any]:
-    """取出 `track_id` 那条轨道，没有就建——**并且同时把它加进 `trackOrder`**。
+    """取出这条轨道，没有就建——**并且同时把它加进 `trackOrder`**。
+
+    `track_id` 没给时按 `playlist_id` 查：**「重新导入同一个片单 = 追加到同一条
+    轨道」这个性质靠这里保住**，判断依据从「两边各算一次哈希碰巧相等」换成了
+    存在轨道上的事实。查不到才建新的，id 由 `new_track_id()` 给。
 
     这两件事**必须是一件事**，不能是两句话。不在 `settings.trackOrder` 里的轨道
     是一条**幽灵轨道**：
@@ -135,7 +173,7 @@ def ensure_track(
         tracks: ['A','B','C']   trackOrder: ['B','A']
         排期里的课: ['a1','a2']          ← C 的 c1/c2 一条都没有
 
-    `build_schedule`（`app/schedule.py:383-384`）是 `for tid in order` 取游标和
+    `build_schedule`（`app/schedule.py:460-461`）是 `for tid in order` 取游标和
     队列的，`tracks` 里有而 `order` 里没有的轨道它**看都不看**。而
     `track_progress` 遍历的是 `tracks`——于是轨道存在、队列有货、片库页面和进度条
     都看得见它，**日历上却永远不出现，而且没有任何报错**。这是最难查的一类 bug：
@@ -146,17 +184,74 @@ def ensure_track(
     另一头验一条不在 order 里的轨道确实会被排期静默丢掉——证明这个不变量不是
     可有可无的洁癖。
 
-    轨道**已经存在**时名字不动：用户后来可能改过名，重新导入同一个片单不该把它改回去。
+    轨道**已经存在**时名字和 `playlistId` 都不动：用户后来可能改过名，也可能自己
+    往里接了别的片单（真实库的轨道 B 就叫「Level Up → HIIT Hard」），重新导入不该
+    把这些改回去。
     """
-    track = store["tracks"].get(track_id)
+    tracks = store.setdefault("tracks", {})
+    track = tracks.get(track_id) if track_id else None
+    if track is None and not track_id:
+        track_id = find_track_by_playlist(store, playlist_id)
+        track = tracks.get(track_id) if track_id else None
     if track is None:
-        track = {"id": track_id, "name": (name or "").strip() or track_id,
-                 "queue": [], "cursor": 0}
-        store["tracks"][track_id] = track
+        track_id = track_id or new_track_id(store)
+        track = {
+            "id": track_id,
+            "name": (name or "").strip() or track_id,
+            "playlistId": playlist_id or None,
+            "rounds": [{"n": 1, "queue": [], "cursor": 0,
+                        "done": False, "finishedAt": None}],
+            "archived": False,
+        }
+        tracks[track_id] = track
     order = store.setdefault("settings", {}).setdefault("trackOrder", [])
     if track_id not in order:
         order.append(track_id)
     return track
+
+
+def start_new_round(track: dict[str, Any]) -> dict[str, Any]:
+    """封存现在这一遍，开下一遍。封存的遍照样排期，只是不再往里加课。"""
+    rounds = materialize_rounds(track)
+    today = date.today().isoformat()
+    for rnd in rounds:
+        if not rnd.get("done"):
+            rnd["done"] = True
+            rnd["finishedAt"] = today
+    fresh = {"n": (rounds[-1].get("n") or len(rounds)) + 1 if rounds else 1,
+             "queue": [], "cursor": 0, "done": False, "finishedAt": None}
+    rounds.append(fresh)
+    return fresh
+
+
+def append_to_track(track: dict[str, Any], ids: list[str]) -> dict[str, Any]:
+    """把这批课接到当前这一遍后面；整批都已经在里面了就**开新一遍**。
+
+    老代码在这里对整条队列去重，于是「再导入一次 FORGE 开第 3 遍」是条**死路**：
+    页面提示导入成功，队列纹丝不动（spec §2.2，第 2 遍是用户手工一节一节推出来的）。
+    分了遍之后「又是同一批课」有了确切的意思——那就是新的一遍，不再是要去掉的重复。
+    去重仍然留在**一遍之内**：同一遍里出现两次同一节课是切遍规则的断点，不能有。
+    """
+    materialize_rounds(track)
+    current = open_round(track) or start_new_round(track)
+    queue = current.setdefault("queue", [])
+    seen = set(queue)
+    fresh = []
+    for vid in ids:
+        if vid not in seen:
+            fresh.append(vid)
+            seen.add(vid)
+    if ids and not fresh:
+        current = start_new_round(track)
+        queue = current["queue"]
+        seen = set()
+        for vid in ids:
+            if vid not in seen:
+                queue.append(vid)
+                seen.add(vid)
+        return current
+    queue.extend(fresh)
+    return current
 
 
 def _import_write(
@@ -215,21 +310,22 @@ def _import_write(
         }
         ids.append(vid)
 
-    if action == "append_track" and track_id:
-        tr = ensure_track(store, track_id, playlist.get("title"))
-        existing = set(tr.get("queue") or [])
-        for vid in ids:
-            if vid not in existing:
-                tr.setdefault("queue", []).append(vid)
-                existing.add(vid)
+    if action == "append_track":
+        # `track_id` 现在可以是空的：「导入为新片单」不再由前端派生 id，服务端按
+        # `playlistId` 找回同一条轨道，找不到才建新的。
+        tr = ensure_track(store, track_id, playlist.get("title"),
+                          playlist_id=playlist.get("id"))
+        append_to_track(tr, ids)
 
     if action == "replace_track_remaining" and track_id:
         # 走同一个 `ensure_track`：这条分支以前是 `store["tracks"][track_id]`，
         # 未知 id 直接 KeyError → 500。更要紧的是，就算它自己建轨道，也一样得
         # 进 `trackOrder`，否则同样是一条幽灵。
-        tr = ensure_track(store, track_id, playlist.get("title"))
-        tr["queue"] = ids
-        tr["cursor"] = 0
+        tr = ensure_track(store, track_id, playlist.get("title"),
+                          playlist_id=playlist.get("id"))
+        current = open_round(tr) or start_new_round(tr)
+        current["queue"] = list(ids)
+        current["cursor"] = 0
 
     save_store(store, user_id)
     payload = state_payload(store, user_id)

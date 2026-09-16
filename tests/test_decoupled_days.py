@@ -4,7 +4,7 @@ from copy import deepcopy
 
 from app.days_ops import set_day_course, swap_days
 from app.migrations import STORE_VERSION, consuming_slots, run_migrations
-from app.schedule import build_schedule, find_day
+from app.schedule import build_schedule, find_day, track_queue
 
 from tests.test_schedule import base_store
 
@@ -49,8 +49,8 @@ def test_swap_reorders_the_queue_and_pins_nothing():
 
     assert (shown(store, "2026-07-24"), shown(store, "2026-07-25")) == ("yt:a1", "yt:b1")
     # the swap lives in the queues, not on the dates
-    assert store["tracks"]["B"]["queue"][0] == "yt:a1"
-    assert store["tracks"]["A"]["queue"][0] == "yt:b1"
+    assert track_queue(store["tracks"]["B"])[0] == "yt:a1"
+    assert track_queue(store["tracks"]["A"])[0] == "yt:b1"
     for rec in store["days"].values():
         assert rec.get("mainOverrideVideoId") is None
 
@@ -120,7 +120,7 @@ def test_set_day_course_edits_the_queue_slot():
         "sourceName": "",
     }
     assert set_day_course(store, "2026-07-25", "yt:x9") is True
-    assert store["tracks"]["A"]["queue"][0] == "yt:x9"
+    assert track_queue(store["tracks"]["A"])[0] == "yt:x9"
     assert shown(store, "2026-07-25") == "yt:x9"
 
     rest(store, "2026-07-25")
@@ -191,8 +191,8 @@ def test_migration_drops_pins_and_bakes_them_into_the_queues():
     for rec in store["days"].values():
         assert rec["mainOverrideVideoId"] is None
         assert rec["consumeTrack"] is None
-    assert store["tracks"]["B"]["queue"][0] == "yt:a1"
-    assert store["tracks"]["A"]["queue"][0] == "yt:b1"
+    assert track_queue(store["tracks"]["B"])[0] == "yt:a1"
+    assert track_queue(store["tracks"]["A"])[0] == "yt:b1"
 
 
 def test_migration_makes_a_previously_pinned_day_deferrable():

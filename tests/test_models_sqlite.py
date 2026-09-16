@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from app import db, models
+from app.migrations import STORE_VERSION
 from tests.test_diff_render import _store
 
 
@@ -38,11 +39,11 @@ def test_first_load_imports_legacy_json_and_migrates():
               "days": {}}
         models.STORE_PATH.write_text(json.dumps(v1), encoding="utf-8")
         store = models.load_store(models.owner_user_id())
-        assert store["version"] == 3
+        assert store["version"] == STORE_VERSION
         assert "yt:a1" in store["library"]["videos"]        # 迁移跑过了
         assert models.load_store(models.owner_user_id()) == store                  # 幂等
         mirrored = json.loads(models.STORE_PATH.read_text(encoding="utf-8"))
-        assert mirrored["version"] == 3                      # 镜像已更新
+        assert mirrored["version"] == STORE_VERSION          # 镜像已更新
 
 
 def test_fresh_dir_without_json_creates_empty_store():
@@ -100,7 +101,7 @@ def test_pure_read_does_not_touch_json_mtime():
 
 def test_load_soft_merges_defaults_without_persisting_them():
     with sandbox():
-        partial = {"version": 3, "tracks": _store()["tracks"]}   # 缺 settings/library/days
+        partial = {"version": STORE_VERSION, "tracks": _store()["tracks"]}  # 缺 settings/library/days
         models.save_store(partial, models.owner_user_id())
 
         store = models.load_store(models.owner_user_id())

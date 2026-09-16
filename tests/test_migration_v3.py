@@ -8,7 +8,7 @@ so these tests compare the whole rendered schedule, not just the ids.
 from copy import deepcopy
 
 from app.migrations import STORE_VERSION, run_migrations
-from app.schedule import build_schedule
+from app.schedule import build_schedule, track_queue
 
 
 def bare_store():
@@ -79,7 +79,7 @@ def test_every_reference_is_namespaced():
     assert store["library"]["videos"]["yt:a1"]["playlistId"] == "yt:PLa"
     assert sorted(store["library"]["playlists"]) == ["yt:PLa", "yt:PLb"]
     assert store["library"]["playlists"]["yt:PLa"]["videoIds"] == ["yt:a1", "yt:a2"]
-    assert store["tracks"]["A"]["queue"] == ["yt:a1", "yt:a2"]
+    assert track_queue(store["tracks"]["A"]) == ["yt:a1", "yt:a2"]
     day = store["days"]["2026-07-25"]
     assert day["mainOverrideVideoId"] == "yt:x1"
     assert day["extras"][0]["id"] == "yt:e1"
@@ -93,7 +93,7 @@ def test_nothing_dangles():
     run_migrations(store)
     library = store["library"]["videos"]
     for track in store["tracks"].values():
-        for vid in track["queue"]:
+        for vid in track_queue(track):
             assert vid in library, vid
     for rec in store["days"].values():
         assert rec["mainOverrideVideoId"] in library
@@ -124,4 +124,4 @@ def test_already_namespaced_ids_are_left_alone():
     store["tracks"]["A"]["queue"] = ["yt:a1", "a2"]
     store["version"] = 2
     run_migrations(store)
-    assert store["tracks"]["A"]["queue"] == ["yt:a1", "yt:a2"]
+    assert track_queue(store["tracks"]["A"]) == ["yt:a1", "yt:a2"]

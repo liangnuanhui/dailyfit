@@ -1098,7 +1098,9 @@
 
     const progHtml = Object.values(progress || {})
       .map((p, i) => {
-        const pct = Math.min(100, p.percent || 0);
+        // 按**遍**报进度。「完成 24 · 剩 22」是拿一套 46 节课的口径去报「23 集
+        // 练两遍」——数字没错，口径错了（store v4 起队列分了遍）。
+        const pct = Math.min(100, p.roundPercent ?? p.percent ?? 0);
         // 按**顺序**取色，不再按 id 特判 A。轨道 id 现在是从片单派生的
         // （`pl-…`），"A" 只是老账号的历史遗留，拿它当配色条件已经没有意义。
         const barClass = i % 2 === 1 ? "ember" : "";
@@ -1108,7 +1110,7 @@
         <div class="track">
           <div class="track-top">
             <strong>${escapeHtml(p.name || p.id)}</strong>
-            <span>完成 ${p.completedCount} · 剩 ${p.remaining}${hist}</span>
+            <span>第 ${p.roundNumber} 遍 · ${p.roundCompletedCount}/${p.roundQueueLen}${hist}</span>
           </div>
           <div class="bar ${barClass}"><i style="width:${pct}%"></i></div>
         </div>`;
@@ -1821,25 +1823,8 @@
     };
   }
 
-  // 轨道 id 从片单派生：**稳定**（同一个片单永远派生出同一个 id，于是「再导入
-  // 一次」是往同一条轨道追加，而不是凭空多出一条同名轨道）、**不会撞**（`pl-`
-  // 前缀，撞不上老账号那两条 "A" / "B"，也撞不上任何用户输入的文字 id）。
-  //
-  // 种子优先取 playlistId：标题可能被 up 主改，id 不会。哈希是为了收住非 ASCII
-  // 标题——中文标题 slug 之后会是空串，只留前缀的话两个不同片单会撞到一起。
-  function derivedTrackId(parsed) {
-    const seed = String(parsed?.playlistId || parsed?.title || parsed?.url || "");
-    let h = 5381;
-    for (const ch of seed) h = ((h * 33) ^ ch.codePointAt(0)) >>> 0;
-    const slug = seed
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 32);
-    return "pl-" + (slug ? slug + "-" : "") + h.toString(36);
-  }
-
-  // 「导入为新片单」把 id 写在按钮上；「接到这个片单」要现读下拉框选了哪条。
+  // 「导入为新片单」不带 id：服务端按 playlistId 找回同一条轨道，找不到才新建。
+  // 「接到这个片单」要现读下拉框选了哪条。
   function trackIdOf(btn) {
     const sel = btn.dataset.trackSelect && $("#" + btn.dataset.trackSelect);
     return sel ? sel.value : btn.dataset.track;
@@ -1907,8 +1892,7 @@
         <div class="top-actions" style="margin-top:14px;flex-wrap:wrap;gap:10px">
           <button class="btn" type="button" data-import="library_only">仅入库</button>
           ${intoExisting}
-          <button class="btn primary" type="button" data-import="append_track"
-                  data-track="${escapeHtml(derivedTrackId(parsed))}">导入为新片单</button>
+          <button class="btn primary" type="button" data-import="append_track">导入为新片单</button>
         </div>`;
     }
 

@@ -13,6 +13,7 @@ from app.schedule import (
     find_day,
     hydrate_extra,
     ensure_extra_duration,
+    track_slots,
 )
 
 
@@ -116,9 +117,14 @@ def _slots(schedule: list[dict[str, Any]]) -> list[tuple[str, str, int]]:
     return consuming_slots(schedule)
 
 
-def _queue_slot(store: dict[str, Any], tid: str, idx: int) -> list[Any] | None:
-    queue = (store.get("tracks", {}).get(tid) or {}).get("queue") or []
-    return queue if 0 <= idx < len(queue) else None
+def _queue_slot(store: dict[str, Any], tid: str, idx: int) -> tuple[list[Any], int] | None:
+    """第 ``idx`` 格课落在哪一遍的哪个位置：``(那一遍的 queue, 下标)``。
+
+    ``idx`` 数的是**模拟吃掉的第几格**，而队列现在分了遍（store v4），所以这里要
+    把它翻译成「某一遍的 queue 里的某个下标」。轨道只有一遍时，就是老的 ``queue[idx]``。
+    """
+    slots = track_slots((store.get("tracks", {}).get(tid) or {}))
+    return slots[idx] if 0 <= idx < len(slots) else None
 
 
 def _videos_in_range(
@@ -127,9 +133,10 @@ def _videos_in_range(
     out = []
     for date_str, tid, idx in _slots(schedule):
         if start <= date_str <= end:
-            queue = _queue_slot(store, tid, idx)
-            if queue is not None:
-                out.append(queue[idx])
+            slot = _queue_slot(store, tid, idx)
+            if slot is not None:
+                queue, pos = slot
+                out.append(queue[pos])
     return out
 
 
@@ -142,9 +149,10 @@ def _write_videos_in_range(
 ) -> None:
     targets = [t for t in _slots(schedule) if start <= t[0] <= end]
     for (date_str, tid, idx), vid in zip(targets, videos):
-        queue = _queue_slot(store, tid, idx)
-        if queue is not None:
-            queue[idx] = vid
+        slot = _queue_slot(store, tid, idx)
+        if slot is not None:
+            queue, pos = slot
+            queue[pos] = vid
 
 
 def swap_days(store: dict[str, Any], date_a: str, date_b: str) -> dict[str, Any]:
@@ -179,11 +187,12 @@ def swap_days(store: dict[str, Any], date_a: str, date_b: str) -> dict[str, Any]
         slots = {d: (tid, idx) for d, tid, idx in _slots(schedule)}
         tid_a, idx_a = slots[early]
         tid_b, idx_b = slots[late]
-        qa = _queue_slot(store, tid_a, idx_a)
-        qb = _queue_slot(store, tid_b, idx_b)
-        if qa is None or qb is None:
+        slot_a = _queue_slot(store, tid_a, idx_a)
+        slot_b = _queue_slot(store, tid_b, idx_b)
+        if slot_a is None or slot_b is None:
             raise ValueError("这一天的课不在队列里，无法交换")
-        qa[idx_a], qb[idx_b] = qb[idx_b], qa[idx_a]
+        (qa, pos_a), (qb, pos_b) = slot_a, slot_b
+        qa[pos_a], qb[pos_b] = qb[pos_b], qa[pos_a]
         return store
 
     before = _videos_in_range(store, schedule, early, late)
@@ -211,10 +220,11 @@ def set_day_course(store: dict[str, Any], date_str: str, video_id: str) -> bool:
     for d, tid, idx in _slots(schedule):
         if d != date_str:
             continue
-        queue = _queue_slot(store, tid, idx)
-        if queue is None:
+        slot = _queue_slot(store, tid, idx)
+        if slot is None:
             return False
-        queue[idx] = video_id
+        queue, pos = slot
+        queue[pos] = video_id
         return True
     return False
 
