@@ -449,8 +449,8 @@ def schedule_mode(store: dict[str, Any]) -> str:
     """这份计划怎么取课：``"rotate"`` 逐格轮流，``"sequential"`` 一条练完再下一条。
 
     **缺席即 ``"rotate"``**，和 ``trackOrderPrefix`` 同一个规矩：没有这个键的
-    store（P4-E 之前的每一份）行为与 P4-D 逐字节相同，所以不需要迁移，
-    ``STORE_VERSION`` 仍是 4。这个键因此**不进 ``DEFAULT_STORE``**——写进去
+    store（P4-E 之前的每一份）行为与 P4-D 逐字节相同，所以**这个键不需要迁移**。
+    这个键因此**不进 ``DEFAULT_STORE``**——写进去
     等于给每一份老 store 悄悄补一个字段，而它唯一的作用是把「没设过」和
     「设成了默认值」两件事混成一件。
 

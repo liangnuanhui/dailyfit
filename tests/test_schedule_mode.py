@@ -31,8 +31,9 @@
 ## 三个坑
 
 1. **没有这个键的 store 行为必须逐字节不变。** 和 `trackOrderPrefix` 一样，
-   `scheduleMode` **不进 `DEFAULT_STORE`**：缺席就是 `"rotate"`，不迁移，
-   `STORE_VERSION` 仍是 4。
+   `scheduleMode` **不进 `DEFAULT_STORE`**：缺席就是 `"rotate"`，**这个键不需要
+   迁移**。（同一期还了另一笔债、把 `STORE_VERSION` 升到了 5，那是 history 的裸
+   id，和排课模式没关系——见 `tests/test_migration_v5.py`。）
 2. **换模式要先冻前缀。** 「天然兼容 `trackOrderPrefix`」这句话只在前缀**已经
    存在**时成立。真实库那份 9/11 快照根本没有这个键（它是 P4-C 之后才写的），
    直接给 `settings["scheduleMode"]` 赋值会把过去每一天重算成别的课——和
