@@ -574,3 +574,26 @@ def test_a_skipped_day_with_no_courses_left_eats_nothing():
     today = next((r for r in rows if r["date"] == date.today().isoformat()), None)
     if today is not None and today["kind"] == "rest":
         assert today["consumedSlots"] == []
+
+
+def test_the_collapsed_round_block_says_there_is_something_to_fill_in():
+    """「一键补齐」埋在三层点击之下，折叠状态要先说一句「下面有东西可点」。
+
+    路径是：计划页 → 找到这个片单 → 点「改这一遍的课」展开 → 才看得见那个按钮。
+    而它解决的正是用户最早提的那个问题（FORGE 片单 24 条，页面只排了 19）。
+    数的是**同一个数**：队列编辑器读 `state.queueDraft.queue`（从能编辑的那一遍
+    拷出来的），折叠时直接读同一遍的 `queue`，所以两处不会打架。
+    """
+    from pathlib import Path
+
+    js = (Path(__file__).resolve().parents[1] / "app" / "static" / "app.js").read_text(
+        encoding="utf-8")
+    block = js.split("function roundBlockHtml(")[1].split("\n  /**")[0]
+    assert "unplacedCount(p)" in block, "折叠状态没算「还差几节」"
+    assert "一键补齐" in block, "提示里要指得出下面那个按钮叫什么"
+    # 展开的时候不要重复说一遍——编辑器里就有那个按钮。
+    assert "open ? 0 : unplacedCount(p)" in block
+
+    counter = js.split("function unplacedCount(p)")[1].split("\n  /**")[0]
+    assert "(r) => !r.done" in counter, "数的必须是能编辑的那一遍（open_round）"
+    assert "playlistId" in counter, "没有来源片单就没有「还差几节」可言"

@@ -32,6 +32,11 @@ from pydantic import (
     field_validator,
 )
 
+# 排课模式的那张短表只有一份，在引擎里（`SettingsPatch.scheduleMode` 的校验和
+# `build_forward_schedule` 的取课规则必须认同一组值）。`app.schedule` 只往下
+# 依赖 `app.providers` / `app.keywords`，不认识 `app.api`，所以没有环。
+from app.schedule import SCHEDULE_MODES
+
 # 并课 pulls this many courses onto one date. An unbounded value is always a
 # typo or a probe — the real ceiling is a handful of short sessions.
 MAX_COURSE_COUNT = 10
@@ -144,21 +149,41 @@ class CompleteIn(BaseModel):
 
 
 class SettingsPatch(BaseModel):
-    """`PATCH /api/settings`：开练日和轨道顺序。**部分更新文档**，规矩同 `DayPatch`。
+    """`PATCH /api/settings`：开练日、轨道顺序、排课模式。**部分更新文档**，规矩同 `DayPatch`。
 
     handler 必须 `model_dump(exclude_unset=True)`：「没传 trackOrder」和「传了空
-    数组」是两件事，后者的意思是「把所有轨道都撤出排期」。
+    数组」是两件事，后者的意思是「把所有轨道都撤出排期」。`scheduleMode` 同理，
+    只是那边「没传」和「传了 rotate」的**行为**恰好相同——但存下来的东西不同，
+    所以照样不许拿默认值糊过去（`schedule.schedule_mode()` 的 docstring）。
     """
 
     model_config = ConfigDict(extra="forbid")
 
     startDate: str | None = None
     trackOrder: list[str] | None = None
+    scheduleMode: str | None = None
 
     @field_validator("startDate")
     @classmethod
     def _iso(cls, v: Any) -> Any:
         return parse_iso_date(v) if v is not None else v
+
+    @field_validator("scheduleMode")
+    @classmethod
+    def _mode(cls, v: Any) -> Any:
+        """在入口就把不认识的模式挡掉，别让它躺进 store 里装死。
+
+        `schedule.schedule_mode()` 读的时候会把认不出来的值当 `"rotate"`——那是
+        给**已经存在**的坏数据兜底的（手改过的库、旧备份）。写入口不该借那条
+        兜底：存进去一个 `"zigzag"`，页面会显示「轮流来」而用户明明点的是别的，
+        两边永远对不上，还没有任何一处会报错。
+        """
+        if v is None:
+            return v
+        if v not in SCHEDULE_MODES:
+            raise ValueError(
+                f"没有这种排课模式：{v}（只有 {' / '.join(SCHEDULE_MODES)}）")
+        return v
 
 
 class TrackIn(BaseModel):

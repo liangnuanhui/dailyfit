@@ -697,3 +697,55 @@ def test_the_plan_page_owns_the_arranging_and_the_library_page_owns_the_tracks()
            / "index.html").read_text(encoding="utf-8")
     assert nav.count('class="view') == 6, "多出了一个页签"
     assert "view-arrange" not in nav and "view-arrange" not in js
+
+
+def test_the_start_date_control_is_not_offered_when_it_cannot_be_used():
+    """锁住的时候**不渲染输入框和保存按钮**，只出一行只读事实 + 一个「为什么」。
+
+    用户原话：「既然不能改，为什么还放在这里？！！！不能改还放着是会增加使用者的
+    成本的吧？」他是对的，而且这是设计问题不是 bug。P4-C/D 那一版的形状是：渲染
+    一个日期选择器 + 一个「保存」→ 用户填了、点了 → 服务端 409 → 弹一段长解释。
+    **先邀请操作，再惩罚操作**，是最差的组合。
+
+    服务端那个 409 一个字节都没动（`test_the_start_date_locks_once_...` 还钉着
+    它）：它挡的是绕过界面的调用，是最后一道防线，不是给人看的文案。这一条改的
+    只是「别在界面上摆一个必然失败的入口」。
+    """
+    from pathlib import Path
+
+    js = (Path(__file__).resolve().parents[1] / "app" / "static" / "app.js").read_text(
+        encoding="utf-8")
+    body = js.split("function startDateStepHtml(")[1].split("\n  function ")[0]
+    marker = "/* 没锁：真能改的时候才给控件 */"
+    assert marker in body, "两支没有分界标记，这条测试没法判"
+    locked, open_ = body.split(marker)
+
+    # 锁住的那一支：没有控件。
+    assert "<input" not in locked, "锁住时还在渲染输入框"
+    assert "plan-start-save" not in locked, "锁住时还在渲染保存按钮"
+    assert "plan-start-date" not in locked
+    assert "已固定" in locked, "锁住时要把「改不了」当成事实说出来"
+    assert "为什么" in locked, "要有一个很轻的入口解释原因"
+
+    # 没锁的那一支：控件照旧。
+    assert "plan-start-date" in open_, "新账号那支把日期选择器弄丢了"
+    assert "plan-start-save" in open_
+
+
+def test_binding_the_arrange_card_does_not_depend_on_the_start_date_input():
+    """锁住时 `#plan-start-date` 根本不存在，绑定不能因此整张卡都不绑。
+
+    这是上一条改动最容易带出的回归：`bindArrangeCard()` 原来的第一行是
+    `if (!root || !$("#plan-start-date", root)) return;`，控件一消失，
+    排课模式、顺序、队列编辑器的按钮就全成了死按钮——不报错，只是点了没反应。
+    """
+    from pathlib import Path
+
+    js = (Path(__file__).resolve().parents[1] / "app" / "static" / "app.js").read_text(
+        encoding="utf-8")
+    bind = js.split("function bindArrangeCard()")[1].split("\n  function ")[0]
+    guard = bind.split("\n")[1]
+    assert "plan-start-date" not in guard, guard
+    # 保存按钮可能不存在，所以取出来之后必须先判空再挂 onclick。
+    assert "const startSave = $(\"#plan-start-save\", root);" in bind
+    assert "if (startSave)" in bind, "锁住时它是 null，直接 .onclick 会抛"

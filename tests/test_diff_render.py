@@ -6,14 +6,19 @@ import tempfile
 from pathlib import Path
 
 from app import db as db_module
+from app.migrations import STORE_VERSION
 from scripts.diff_render import render_lines
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
 def _store():
+    # `STORE_VERSION`，不是写死的数字：这份 fixture 被 `test_models_sqlite` /
+    # `test_db_guard` 当成「存进去再读出来必须一模一样」的样本用，而 `load_store`
+    # 会顺手跑一遍待办的迁移。写死一个旧版本号，每次升版这几条都会红在
+    # 「version 不相等」上，掩盖真正要验的那件事。内容本身保持当前版的形状。
     return {
-        "version": 4,
+        "version": STORE_VERSION,
         "settings": {"startDate": "2026-07-20", "trackOrder": ["A", "B"]},
         "library": {
             "videos": {

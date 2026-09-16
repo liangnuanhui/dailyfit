@@ -273,7 +273,7 @@ def test_migration_splits_a_replayed_queue_into_rounds():
     assert [r["done"] for r in rounds] == [True, False]
     assert "queue" not in store["tracks"]["A"]
     assert "cursor" not in store["tracks"]["A"]
-    assert store["version"] == STORE_VERSION == 4
+    assert store["version"] == STORE_VERSION
 
 
 def test_every_round_is_duplicate_free_and_nothing_is_lost():

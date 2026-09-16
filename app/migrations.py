@@ -9,10 +9,29 @@ from __future__ import annotations
 
 from typing import Any
 
-STORE_VERSION = 4
+STORE_VERSION = 5
 
 # 一个片单要被队列覆盖到这个比例，才算「这条轨道是从它来的」（v4，spec §5.4）。
 PLAYLIST_COVERAGE = 0.9
+
+
+def namespaced_video_id(value: Any) -> Any:
+    """裸 id → 带来源前缀的 id。已经带前缀的原样返回。
+
+    **判据是分隔符在不在，不是「这个 id 像不像 YouTube 的」**：11 位的 YouTube id
+    和 `BV` 开头的 B 站 id 按形状分不开，而分P id（`BV1x?p=2`）在 YouTube 那边
+    根本没有对应物。所以已经带前缀的一律不碰（幂等，也不会迁出 `yt:yt:…` 或者
+    把一条 `bili:` 改写成 `yt:`）。
+
+    v3（`migrate_namespace_video_ids`）和 v5（`migrate_history_video_ids`）共用
+    这一份。**两处各写一份是这笔债的成因**：v3 当初就是漏了一个字段没跟上，
+    而漏掉的那处一直在页面上可见（见 v5 的 docstring）。
+    """
+    from app.providers.base import DEFAULT_PROVIDER, SEP, make_id
+
+    if not isinstance(value, str) or not value or SEP in value:
+        return value
+    return make_id(DEFAULT_PROVIDER, value)
 
 
 def consuming_slots(schedule: list[dict[str, Any]]) -> list[tuple[str, str, int]]:
@@ -102,13 +121,12 @@ def migrate_namespace_video_ids(store: dict[str, Any]) -> dict[str, int]:
 
     Only the spelling of the ids changes. Queue order, day overrides and extras
     all keep pointing at the same videos, so the calendar is identical.
-    """
-    from app.providers.base import DEFAULT_PROVIDER, SEP, make_id
 
-    def ns(value: Any) -> Any:
-        if not isinstance(value, str) or not value or SEP in value:
-            return value
-        return make_id(DEFAULT_PROVIDER, value)
+    **这一版漏了 `tracks[*].history`**，那一处由 v5 补（`migrate_history_video_ids`）。
+    """
+    from app.providers.base import DEFAULT_PROVIDER, SEP
+
+    ns = namespaced_video_id
 
     stats = {"videos": 0, "playlists": 0, "queued": 0, "overrides": 0, "extras": 0}
 
@@ -262,6 +280,59 @@ def migrate_tracks_into_rounds(store: dict[str, Any]) -> dict[str, int]:
     return stats
 
 
+def migrate_history_video_ids(store: dict[str, Any]) -> dict[str, int]:
+    """v4 → v5: `tracks[*].history` 的裸 id 也加来源前缀 —— v3 漏掉的那一处。
+
+    ## 这笔债当初被判成「无害」，判错了
+
+    v3 给 `library.videos` / `library.playlists` / `days[*].mainOverrideVideoId` /
+    `days[*].extras` / `tracks[*].queue` 都加了前缀，**唯独没遍历
+    `tracks[*].history`**。spec §10 和交接文档 §8 把它记成「不影响本期任何断言」
+    ——断言确实不受影响，**但页面受影响**，而且从 v3 上线那天起一直可见：
+
+    `build_history_rows` 拿 `h["videoId"]` 去 `video_view()` 查库，裸 id 在一个
+    全是带前缀键的库里必然查不到。于是 `main` 是 `None`，标题退化成 id 本身
+    （用户看到一串乱码），`mains` 是空的（那天在周/月统计里一节课都不算）。
+    用户报的「7 月 14–22 日的课名称显示错误」就是这个。
+
+    ## 这次迁移改的是**数据**
+
+    日历的骨架——行数、日期、`kind`、`status`、`completed`、`completedAt`、
+    归属轨道——一列都不许变。会变的是那几行终于查得到视频了：标题、链接、时长，
+    以及**跟着回来的周 / 月统计**（那几天本来就练过，只是统计里少算了）。
+    第二条比「只有标题会变」要多，它是这笔债的本体，不是回归。
+
+    只处理 `videoId` / `id` 和 `extras`，`date` / `completed` / `note` 一概不碰。
+    """
+    stats = {"history": 0, "extras": 0}
+
+    for track in (store.get("tracks") or {}).values():
+        for entry in track.get("history") or []:
+            if not isinstance(entry, dict):
+                continue
+            for key in ("videoId", "id"):
+                val = entry.get(key)
+                if val:
+                    new = namespaced_video_id(val)
+                    if new != val:
+                        entry[key] = new
+                        stats["history"] += 1
+            # 历史行的加练走的是同一个 `extras_view()`，所以同一个坑
+            # （v3 只处理了 `days[*].extras`）。
+            for extra in entry.get("extras") or []:
+                if not isinstance(extra, dict):
+                    continue
+                for key in ("id", "videoId"):
+                    val = extra.get(key)
+                    if val:
+                        new = namespaced_video_id(val)
+                        if new != val:
+                            extra[key] = new
+                            stats["extras"] += 1
+
+    return stats
+
+
 def run_migrations(store: dict[str, Any]) -> dict[str, Any] | None:
     """Apply pending migrations in order. Returns stats, or None if up to date."""
     version = int(store.get("version") or 1)
@@ -274,5 +345,7 @@ def run_migrations(store: dict[str, Any]) -> dict[str, Any] | None:
         stats["namespaceIds"] = migrate_namespace_video_ids(store)
     if version < 4:
         stats["tracksIntoRounds"] = migrate_tracks_into_rounds(store)
+    if version < 5:
+        stats["namespaceHistoryIds"] = migrate_history_video_ids(store)
     store["version"] = STORE_VERSION
     return stats

@@ -1,8 +1,8 @@
-"""编排：`/api/settings` 和 `/api/tracks*`（P4-C/D，spec §8.1 全部六条）。
+"""编排：`/api/settings` 和 `/api/tracks*`（P4-C/D/E，spec §8.1 全部六条）。
 
 | 路由 | 鉴权 | 锁 | 用途 |
 | --- | --- | --- | --- |
-| `PATCH /api/settings` | 是 | **全程锁** | `startDate`、`trackOrder` |
+| `PATCH /api/settings` | 是 | **全程锁** | `startDate`、`trackOrder`、`scheduleMode` |
 | `POST /api/tracks` | 是 | **全程锁** | 新建空轨道 |
 | `PATCH /api/tracks/{tid}` | 是 | **全程锁** | 重命名、归档 / 取消归档 |
 | `DELETE /api/tracks/{tid}` | 是 | **全程锁** | 真删（仅无历史时） |
@@ -24,14 +24,16 @@
 
 * 改 `trackOrder`、
 * 归档一条轨道（= 把它从 `trackOrder` 里拿掉）、
-* 新建 / 导入一条轨道（= 让 `trackOrder` 长一格），
+* 新建 / 导入一条轨道（= 让 `trackOrder` 长一格）、
+* 换 `scheduleMode`（= 换掉「这一格取哪条」这条规则本身，P4-E），
 
 **每一件都会把过去每一格的归属换掉**，不报错、不留痕。真实库副本实测
 （2026-09-16，64 个已过去的日子）：43 / 42 / 39 天的主课会变。
 
-所以本模块**从不直接给 `settings["trackOrder"]` 赋值**，一律走
-`schedule.set_track_order()`：它先把已经发出去的那截轮转冻进
-`settings.trackOrderPrefix`，再落新顺序。这是「改顺序从明天生效」（spec §7 第一行）
+所以本模块**从不直接给 `settings["trackOrder"]` / `settings["scheduleMode"]`
+赋值**，一律走 `schedule.set_track_order()` / `schedule.set_schedule_mode()`：
+它们先把已经发出去的那截轮转冻进
+`settings.trackOrderPrefix`，再落新值。这是「改顺序从明天生效」（spec §7 第一行）
 唯一能兑现的方式——spec 写的「已消耗格子不回头重算」在现有引擎上不成立，因为
 根本没有「已消耗格子」这个东西，只有每次重算的一整条模拟。
 
@@ -65,6 +67,7 @@ from app.schedule import (
     drop_slots,
     materialize_rounds,
     open_round,
+    set_schedule_mode,
     set_track_order,
     upcoming_slots,
 )
@@ -121,10 +124,21 @@ def patch_settings(
     user_id: str = Depends(require_auth),
     token: str | None = Depends(token_from),
 ):
-    """开练日 + 轨道顺序。**部分更新**，没传的字段一个都不许碰。
+    """开练日 + 轨道顺序 + 排课模式。**部分更新**，没传的字段一个都不许碰。
 
     `trackOrder` 允许重复元素：`["A","A","B"]` = 两天 A 一天 B（spec §7.1）。
     引擎按**位置**索引 order，本来就支持任意条，缺的一直是这个入口。
+
+    `scheduleMode`（P4-E）是**另一个轴**：`trackOrder` 说的是「有哪些片单、
+    按什么先后」，模式说的是「逐格轮流还是一条练完再下一条」。顺序执行 P4-D
+    就能表达（把一条轨道重复到它的队列长度），但那要求把队列长度硬编码进
+    `trackOrder`，而队列长度在 P4-D 之后是用户随时能改的——改一次顺序就散架。
+    所以它是一个存下来的字段，不是又一种 order 摆法。
+
+    **两个字段都要走各自的单一入口**（`set_track_order` / `set_schedule_mode`），
+    它们都会先冻 `trackOrderPrefix`。两个都传时冻两次也没关系：
+    `freeze_order_prefix()` 是幂等的，第二次拿到的还是同一串（前缀本身对
+    `workout_i < len(prefix)` 的槽位有优先权，新的 order / 模式够不着它们）。
     """
     data = patch.model_dump(exclude_unset=True) if patch is not None else {}
     store = load_store(user_id)
@@ -147,6 +161,11 @@ def patch_settings(
                 raise ValueError(f"「{tracks[tid].get('name') or tid}」已归档，"
                                  "先取消归档再放回顺序里")
         set_track_order(store, order)
+
+    if "scheduleMode" in data:
+        if not data["scheduleMode"]:
+            raise ValueError("排课模式不能为空")
+        set_schedule_mode(store, data["scheduleMode"])
 
     return _saved(store, user_id, token)
 
