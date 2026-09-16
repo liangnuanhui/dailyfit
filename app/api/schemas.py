@@ -196,6 +196,23 @@ class RoundIn(BaseModel):
     skipRemaining: bool = False
 
 
+class RoundQueuePatch(BaseModel):
+    """`PATCH /api/tracks/{tid}/rounds/current`：改当前这一遍的队列（P4-D）。
+
+    `queue` 是**整遍**的新内容，不是「未来那截」。已经发出去的那截必须原样带
+    回来，一格都不许差，否则 409。
+
+    为什么要求带上只读的那截，而不是让服务端自己拼？因为服务端拼出来的结果，
+    **客户端没见过**。页面上那个列表是用户按下保存那一刻看到的东西；只发后半截
+    的话，一个拿着旧数据的页面（另一台设备刚删过一节课、或者今天刚好又发出去
+    一格）会以为自己改的是 3 号位，实际改在 4 号位上，没有任何痕迹。带上全量
+    就能在入口比对，把「你看到的已经不是现在这份」变成一次 409。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    queue: list[str] | None = None
+
+
 class DayPatch(BaseModel):
     """`PATCH /api/days/<date>` 的部分更新文档。**不是**判别联合。
 

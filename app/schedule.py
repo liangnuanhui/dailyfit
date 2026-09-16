@@ -583,11 +583,25 @@ def build_forward_schedule(
             # shiftSchedule True (default): rest freezes queues → later workouts push out.
             # shiftSchedule False: skip one queue slot so the plan does not stretch.
             shift = rec.get("shiftSchedule", True)
+            eaten_here: list[dict[str, Any]] = []
             if shift is False and not tracks_exhausted():
                 # 顺延吃掉一格却不出任何一行课 —— 走同一个 `take_slot()`，所以
-                # `picks_out` 也记得住它。数日历行数的推算法正是在这里少一格
-                # （`consuming_slots` 那笔既有债，spec §12.1）。
-                take_slot()
+                # `picks_out` 也记得住它。
+                #
+                # **这一格也必须写进行里**（`consumedSlots`，P4-D）。在那之前，
+                # 唯一记着它的是模拟自己的游标；`consuming_slots` 是
+                # `for entry in row_mains(row)` 数的，而这一行的 `mains` 是空的
+                # ——一次都不循环，计数器不走，于是顺延之后该轨道**所有下标整体
+                # 偏早一格**，任何走 `days_ops` 的交换 / 改主课只要目标日在顺延日
+                # 之后，改的就是错的那一条（spec §12.1、handoff §8）。
+                #
+                # 记在一个**新键**里，而不是补 `trackId` / `mains`：那两个键都有
+                # 行为挂在上面——`days_ops._consumes_slot` 读 `trackId`，页面按
+                # `mains` 决定画不画主课。补它们等于把顺延日变成一个训练日，
+                # 而本期要的是「行为一格不变，只是把吃掉的槽位记下来」。
+                taken = take_slot()
+                if taken is not None:
+                    eaten_here.append({"trackId": taken[0], "videoId": taken[1]})
             # 加了就算: a rest day carrying 加练 counts as training on its own,
             # no manual 标记完成 needed. Derived here only — the store record and
             # the queue semantics (顺延 / 跳过) stay exactly as they were.
@@ -606,6 +620,10 @@ def build_forward_schedule(
                     "mains": [],
                     "coursesConsumed": 1 if shift is False else 0,
                     "consumesTrack": shift is False,
+                    # 顺延真的吃到了哪一格。空列表 = 什么都没吃（普通休息，或者
+                    # 队列已经见底的顺延）。`coursesConsumed` 保持原样不动：
+                    # 它是页面的口径，本期不改 §10 的任何行为。
+                    "consumedSlots": eaten_here,
                     "extras": rest_extras,
                     "extrasOnly": extras_only,
                     "completed": is_completed(rec) or extras_only,
@@ -713,9 +731,17 @@ def consumed_index(
     返回值是 ``open_round()["queue"]`` 上的下标：小于它的位置已经发出去过，只读。
     模拟还没走到当前这一遍时返回这一遍的起点（整遍都还能改），走过头了就是整遍长度。
     """
-    eaten = consumed_total(store, track_id, as_of=as_of)
-
     track = (store.get("tracks") or {}).get(track_id) or {}
+    return index_in_open_round(track, consumed_total(store, track_id, as_of=as_of))
+
+
+def index_in_open_round(track: dict[str, Any], eaten: int) -> int:
+    """`consumed_total` 那个流水线下标 → **可编辑的那一遍**里的下标。
+
+    单独拆出来是因为 `track_progress()` 已经跑过一次模拟了（`cursors_out`），
+    没有理由为了同一个数字再跑一次——`consumed_index()` 只是「先跑模拟，
+    再调这里」。
+    """
     current = open_round(track)
     if current is None:
         return 0
@@ -908,6 +934,8 @@ def track_progress(store: dict[str, Any], schedule: list[dict[str, Any]] | None 
         remaining = max(0, len(q) - forward_done)
         round_no, round_done = locate_in_rounds(rounds, done)
         round_len = len(rounds[round_no - 1].get("queue") or []) if rounds else 0
+        editable = open_round(tracks[tid])
+        editable_from = index_in_open_round(tracks[tid], int(eaten.get(tid, 0)))
         result[tid] = {
             "id": tid,
             "name": name,
@@ -930,6 +958,12 @@ def track_progress(store: dict[str, Any], schedule: list[dict[str, Any]] | None 
             "playlistId": tracks[tid].get("playlistId"),
             "consumedCount": int(eaten.get(tid, 0)),
             "deletable": not eaten.get(tid, 0) and not hist,
+            # P4-D 的队列编辑器要的两个数：**哪一遍**能编、这一遍**从第几格起**
+            # 能编。前者是 `open_round`（封存的遍不提供编辑入口，spec §7），
+            # 后者是 `consumed_index`——页面得把只读的那截画成只读的，不然用户
+            # 会以为自己能拖动一节早就练过的课。
+            "editableRound": (editable or {}).get("n"),
+            "editableFrom": editable_from,
         }
     # preserve order
     ordered = {tid: result[tid] for tid in order if tid in result}
@@ -946,6 +980,26 @@ def row_mains(row: dict[str, Any]) -> list[dict[str, Any]]:
         return mains
     main = row.get("main")
     return [{"video": main}] if main else []
+
+
+def row_consumed_tracks(row: dict[str, Any]) -> list[str]:
+    """这一行从轨道队列里吃掉的那些格子，每格一个 ``trackId``，按顺序。
+
+    **数「吃掉了几格」只能用这个，不能用 ``row_mains``**（P4-D 还的那笔债，
+    spec §12.1 / handoff §8）。顺延（``shiftSchedule: False``）那天吃掉一格却
+    一节课都不出：行是 ``consumesTrack: True`` / ``coursesConsumed: 1``，但
+    ``mains`` 是空的。``for entry in row_mains(row)`` 在那里一次都不循环，于是
+    该轨道之后的**所有下标整体偏早一格**，走 ``days_ops`` 的交换 / 改主课就会
+    改错条目——不报错，只是改错。
+
+    并课那天 ``mains`` 有几节就是吃了几格；历史行和自定义主课行一格都不吃。
+    """
+    if row.get("fromHistory") or not row.get("consumesTrack", True):
+        return []
+    mains = row_mains(row)
+    if mains:
+        return [e["trackId"] for e in mains if e.get("trackId")]
+    return [s["trackId"] for s in (row.get("consumedSlots") or []) if s.get("trackId")]
 
 
 def row_duration_sec(row: dict[str, Any]) -> int:

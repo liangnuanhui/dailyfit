@@ -1,4 +1,4 @@
-"""编排：`/api/settings` 和 `/api/tracks*`（P4-C，spec §8.1 前五条）。
+"""编排：`/api/settings` 和 `/api/tracks*`（P4-C/D，spec §8.1 全部六条）。
 
 | 路由 | 鉴权 | 锁 | 用途 |
 | --- | --- | --- | --- |
@@ -7,17 +7,15 @@
 | `PATCH /api/tracks/{tid}` | 是 | **全程锁** | 重命名、归档 / 取消归档 |
 | `DELETE /api/tracks/{tid}` | 是 | **全程锁** | 真删（仅无历史时） |
 | `POST /api/tracks/{tid}/rounds` | 是 | **全程锁** | 开新一遍 / 跳到下一遍 |
+| `PATCH /api/tracks/{tid}/rounds/current` | 是 | **全程锁** | 改当前这遍的队列（P4-D） |
 
-五条都是纯本地「读—改—写」、一个网络调用都不做，所以是 `@store_guard`。
+六条都是纯本地「读—改—写」、一个网络调用都不做，所以是 `@store_guard`。
 **不要**改成 `@self_locked`：那是给「先慢调用、后短写」的两段式路由的
-（`/api/library/import`），这五条里没有慢调用，自管锁只会多一份丢失更新的机会
+（`/api/library/import`），这六条里没有慢调用，自管锁只会多一份丢失更新的机会
 （`app/api/deps.py` 的两条警告）。
 
-第六条 `PATCH /api/tracks/{tid}/rounds/current`（改当前这遍的队列）是 P4-D 的，
-本期不做。
-
 ===========================================================================
-# 这个模块只有一条不变量，五条路由都在守它
+# 这个模块只有一条不变量，六条路由都在守它
 
     任何编排动作都只许改「还没发出去的那截」。已经排过去的日子逐字节不动。
 
@@ -37,9 +35,9 @@
 唯一能兑现的方式——spec 写的「已消耗格子不回头重算」在现有引擎上不成立，因为
 根本没有「已消耗格子」这个东西，只有每次重算的一整条模拟。
 
-同理，队列侧的动作（跳到下一遍 / 标记为已练）只删 `>= consumed_total` 的格子，
-`cursor` **一格都不动**：`cursor` 是模拟的**起点**，抬高它等于把已经发出去的课
-从流水线里抽走，整条日历往前塌一格。
+同理，队列侧的动作（跳到下一遍 / 标记为已练 / P4-D 的队列编辑器）只碰
+`>= consumed_total` 的格子，`cursor` **一格都不动**：`cursor` 是模拟的**起点**，
+抬高它等于把已经发出去的课从流水线里抽走，整条日历往前塌一格。
 """
 
 from __future__ import annotations
@@ -51,10 +49,17 @@ from fastapi import APIRouter, Depends, HTTPException
 from app import auth
 from app.api.deps import require_auth, store_guard, token_from
 from app.api.library import ensure_track, start_new_round
-from app.api.schemas import RoundIn, SettingsPatch, TrackIn, TrackPatch
+from app.api.schemas import (
+    RoundIn,
+    RoundQueuePatch,
+    SettingsPatch,
+    TrackIn,
+    TrackPatch,
+)
 from app.models import load_store, save_store
 from app.payloads import state_payload
 from app.schedule import (
+    consumed_index,
     consumed_total,
     current_round,
     drop_slots,
@@ -302,4 +307,73 @@ def post_round(
         fresh = start_new_round(track)
     if template:
         fresh["queue"] = list(template)
+    return _saved(store, user_id, token)
+
+
+@router.patch("/api/tracks/{tid}/rounds/current")
+@store_guard
+def patch_current_round(
+    tid: str,
+    patch: RoundQueuePatch | None = None,
+    user_id: str = Depends(require_auth),
+    token: str | None = Depends(token_from),
+):
+    """当前这一遍的队列：插课、删课、重排（spec §8.1 第六条，P4-D）。
+
+    ## 只许动 `>= consumed_total` 的部分
+
+    这是本期唯一的硬约束（spec §7 第二行）。边界**不是** `round.cursor`——
+    cursor 是这一遍喂给模拟的起点，真实库里轨道 A 的 cursor 是 0 而模拟已经
+    吃掉 21 格。算出「这一遍里已经发出去几格」的是 `consumed_index()`，它复用
+    模拟自己的游标，休息 / 顺延 / 并课把队列整体滑动时它跟着滑。
+
+    前 `consumed_index` 格是**只读**的：请求要原样把它们带回来，差一格就是 409。
+    为什么不让服务端自己拼后半截，见 `RoundQueuePatch` 的 docstring——一句话，
+    服务端拼出来的东西客户端没见过，而这个接口改的正是「用户在屏幕上看到的
+    那个列表」。
+
+    ## 「当前这一遍」= `open_round()`，不是 `current_round()`
+
+    两者在真实库上不是同一遍：轨道 A 第 1 遍已封存（22 格）而模拟才走到第 21 格，
+    站着的是第 1 遍，**能编辑的是第 2 遍**。封存的那一遍按 spec §7 不提供编辑
+    入口；它还没发出去的那几格只能走「跳到下一遍」删掉（§7.2 的裁定），不能在
+    这里改内容——那已经不是「改未来」，而是改一份说好了不再动的东西。
+
+    ## `cursor` 一格都不动
+
+    同「跳到下一遍」：抬高 cursor 等于把已经发出去的课从流水线里抽走，
+    后面所有课整体前移，每一个过去的日子都换一节课。
+    """
+    data = patch.model_dump(exclude_unset=True) if patch is not None else {}
+    if data.get("queue") is None:
+        raise ValueError("要给一份新的队列（queue）")
+
+    store = load_store(user_id)
+    track = _track_or_404(store, tid)
+    materialize_rounds(track)
+
+    current = open_round(track)
+    if current is None:
+        raise HTTPException(409, {"error": (
+            f"「{track.get('name') or tid}」现在这一遍已经封存，不能再编排了。"
+            "先「开新一遍」，再往里排课。")})
+
+    queue = [str(v) for v in data["queue"]]
+    videos = (store.get("library") or {}).get("videos") or {}
+    unknown = [v for v in queue if v not in videos]
+    if unknown:
+        # 片库里没有的 id 会在日历上排出一行**没有视频**的课：不报错、点不开、
+        # 也查不出它是哪来的。在入口拦住比事后去认领一行空课便宜得多。
+        raise ValueError(
+            f"片库里没有这些课，先导入再排：{'、'.join(unknown[:5])}"
+            + ("…" if len(unknown) > 5 else ""))
+
+    frozen = consumed_index(store, tid)
+    old = list(current.get("queue") or [])
+    if queue[:frozen] != old[:frozen]:
+        raise HTTPException(409, {"error": (
+            f"这一遍的前 {frozen} 节已经排到日历上了，改不得——那会把已经过去的"
+            "日子重算成别的课。刷新页面拿到最新的队列，再改后面的部分。")})
+
+    current["queue"] = queue
     return _saved(store, user_id, token)

@@ -24,6 +24,14 @@
      * 每次点击都发一次请求会让「把 A 挪到最后」在服务端排成三四个中间状态。
      */
     orderDraft: null,
+    /** 「自己排」那一档展开着没有（P4-D 的界面简化）。 */
+    planManual: false,
+    /**
+     * 队列编辑器的草稿（P4-D）：`{trackId, queue, frozen, dirty}`。
+     * null = 没在改。`frozen` 来自服务端的 `progress[tid].editableFrom`，
+     * 前端不自己推——推错了用户会以为能拖动一节早就练过的课。
+     */
+    queueDraft: null,
     /** Review page duration unit: "min" (default) or "h". */
     reviewUnit: "min",
     reviewRangeStart: "",
@@ -1336,6 +1344,8 @@
     const opts = method === "DELETE" ? { method } : { method, body: JSON.stringify(body || {}) };
     state.data = await api(path, opts);
     state.orderDraft = null;
+    state.planManual = false;
+    state.queueDraft = null;
     render();
   }
 
@@ -1354,12 +1364,54 @@
     return state.orderDraft || state.data.store.settings.trackOrder || [];
   }
 
+  function activeTracks() {
+    return Object.values(state.data.store.tracks || {}).filter((t) => !t.archived);
+  }
+
+  function videoTitle(id) {
+    return state.data.store.library?.videos?.[id]?.title || id;
+  }
+
   /**
-   * 「编排」卡：开练日 + 轮转顺序 + 每条轨道的「遍」。
+   * 现在这份顺序属于哪种「排课模式」。
    *
-   * spec §8.2：编排长在**计划页**，不新开页签——这里本来就是展示 `trackOrder`
-   * 轮转结果的地方，编辑器长在它旁边最不需要解释。轨道的新建 / 改名 / 归档在
-   * 片库页（那里已经有轨道列表）。
+   * 模式**不是存下来的字段**，是从 `trackOrder` 认出来的。存一个 mode 字段等于
+   * 有了两份事实（模式和顺序），它们迟早对不上；认一次是纯函数，永远不会。
+   */
+  function orderMode(order) {
+    const uniq = [...new Set(order)];
+    if (!order.length) return "none";
+    if (uniq.length === 1) return "single";
+    if (uniq.length === order.length) return "rotate";
+    return "weighted";
+  }
+
+  /** 把一份顺序念出来：FORGE 第1节 → HIIT 第1节 → FORGE 第2节 … */
+  function orderExample(order) {
+    if (!order.length) return "";
+    const nth = {};
+    return (
+      order
+        .slice(0, 5)
+        .map((tid) => {
+          nth[tid] = (nth[tid] || 0) + 1;
+          return `${trackName(tid)} 第${nth[tid]}节`;
+        })
+        .join(" → ") + " → …"
+    );
+  }
+
+  /**
+   * 「排课」卡：从哪天开始 + 怎么轮着来 + 每个片单练到哪了 + 改这一遍的课。
+   *
+   * spec §8.2：排课长在**计划页**，不新开页签——这里本来就是展示轮转结果的地方。
+   * 片单的新建 / 改名 / 归档仍在片库页。
+   *
+   * **这张卡的措辞是它的功能的一部分。** P4-C 那一版用的是数据模型里的词
+   * （「编排」「轮转顺序」「遍」「轨道」），用户的原话是「即使是我，我都没看懂
+   * 你的备注及应该如何操作，从一个小白的角度更是无法理解」。所以这里一律说人话
+   * （轨道 → 片单，轮转顺序 → 怎么轮着来），每个选项都带一个**用真实片单名字
+   * 写出来的例子**，而不是解释规则。
    */
   function arrangeCardHtml() {
     const settings = state.data.store.settings;
@@ -1369,63 +1421,22 @@
     const order = currentOrder();
     const dirty = !!state.orderDraft;
 
-    const chips = order.length
-      ? order
-          .map(
-            (tid, i) => `
-        <span class="order-chip" data-chip="${i}">
-          <b>${escapeHtml(trackName(tid))}</b>
-          <button class="btn ghost" type="button" data-chip-act="left" data-chip-i="${i}"
-                  title="往前挪" ${i === 0 ? "disabled" : ""}>←</button>
-          <button class="btn ghost" type="button" data-chip-act="right" data-chip-i="${i}"
-                  title="往后挪" ${i === order.length - 1 ? "disabled" : ""}>→</button>
-          <button class="btn ghost" type="button" data-chip-act="dup" data-chip-i="${i}"
-                  title="再来一天">＋</button>
-          <button class="btn ghost" type="button" data-chip-act="del" data-chip-i="${i}"
-                  title="去掉这一格">✕</button>
-        </span>`
-          )
-          .join("")
-      : `<p class="note">还没有任何轨道参与排期。到片库页导入片单，或在下面加一条。</p>`;
-
-    const addable = Object.values(state.data.store.tracks || {}).filter(
-      (t) => !t.archived
-    );
+    const addable = activeTracks();
+    const mode = orderMode(order);
+    const modes = modeOptionsHtml(order, mode, addable);
 
     const rounds = Object.values(progress)
       .filter((p) => !p.archived)
-      .map((p) => {
-        const nextTitle = p.next ? mainsHeadline(p.next) : "";
-        return `
-        <div class="track" data-track-round="${escapeHtml(p.id)}">
-          <div class="track-top">
-            <strong>${escapeHtml(p.name || p.id)}</strong>
-            <span>第 ${p.roundNumber}/${p.roundCount} 遍 · ${p.roundCompletedCount}/${p.roundQueueLen}</span>
-          </div>
-          <p class="note">${
-            p.next
-              ? `下一节：${escapeHtml(nextTitle)}`
-              : "这条轨道的课已经排完了"
-          }</p>
-          <div class="top-actions" style="flex-wrap:wrap;gap:8px;margin-top:8px">
-            <button class="btn ghost" type="button" data-round-act="skipOne"
-                    data-round-track="${escapeHtml(p.id)}" ${p.next ? "" : "disabled"}>
-              这节我练过了</button>
-            <button class="btn ghost" type="button" data-round-act="skipRound"
-                    data-round-track="${escapeHtml(p.id)}" ${p.next ? "" : "disabled"}>
-              跳到下一遍</button>
-            <button class="btn" type="button" data-round-act="new"
-                    data-round-track="${escapeHtml(p.id)}">开新一遍</button>
-          </div>
-        </div>`;
-      })
+      .map((p) => roundBlockHtml(p))
       .join("");
 
     return `
       <div class="card" style="margin-bottom:16px">
-        <div class="card-head"><h2>编排</h2></div>
+        <div class="card-head"><h2>排课</h2></div>
+        <p class="note">你导入的每个片单就是一份课表。这里决定<b>哪天练哪个片单的第几节</b>。
+          动这里<b>只影响今天以后</b>，已经过去的日子一天都不会变。</p>
 
-        <h3 style="margin:4px 0 8px">开练日</h3>
+        <h3 style="margin:16px 0 6px">① 从哪天开始</h3>
         <div class="import-box">
           <input id="plan-start-date" type="date" value="${escapeHtml(
             settings.startDate || ""
@@ -1436,44 +1447,244 @@
         </div>
         <p class="note">${
           locked
-            ? `已锁定：已经有 ${done.length} 天打过卡（最早 ${escapeHtml(
+            ? `改不了了：已经有 ${done.length} 天打过卡（最早 ${escapeHtml(
                 done[0]
-              )}）。挪开练日会把这些天整体重算成别的课，没法只影响以后。要改的话，先把那些完成标记取消。`
+              )}）。挪开始日期等于把这些天全部重算成别的课。真要改，先把那几天的完成标记取消。`
             : "还没有打过卡的日子，随便改。"
         }</p>
 
-        <h3 style="margin:18px 0 8px">轮转顺序</h3>
-        <p class="note">按顺序轮流出课。同一条轨道可以出现多次——「两天 A 一天 B」就是 A A B。
-          改动<b>从明天生效</b>，已经排过去的日子一天都不会变。</p>
-        <div class="order-chips">${chips}</div>
+        <h3 style="margin:18px 0 6px">② 怎么轮着来</h3>
+        ${
+          order.length
+            ? `<p class="note">现在是：<b>${escapeHtml(orderExample(order))}</b></p>`
+            : `<p class="note">还没有片单参与排课。到「片库」页导入一个片单就会自动加进来。</p>`
+        }
+        ${modes}
         <div class="top-actions" style="flex-wrap:wrap;gap:8px;margin-top:10px">
-          ${
-            addable.length
-              ? `<select id="order-add" class="btn" style="padding:8px 10px">
-                   ${addable
-                     .map(
-                       (t) =>
-                         `<option value="${escapeHtml(t.id)}">${escapeHtml(
-                           t.name || t.id
-                         )}</option>`
-                     )
-                     .join("")}
-                 </select>
-                 <button class="btn ghost" type="button" id="order-add-btn">加一格</button>`
-              : ""
-          }
           <button class="btn primary" type="button" id="order-save" ${
             dirty ? "" : "disabled"
-          }>保存顺序</button>
+          }>保存，明天开始按这个走</button>
           <button class="btn ghost" type="button" id="order-reset" ${
             dirty ? "" : "hidden"
-          }>放弃改动</button>
+          }>不改了</button>
         </div>
 
-        <h3 style="margin:18px 0 8px">遍</h3>
-        <p class="note">「这节我练过了」「跳到下一遍」只去掉<b>还没排出去</b>的课，
-          已经发生过的日子不受影响。</p>
-        ${rounds || `<p class="note">还没有在排期里的轨道。</p>`}
+        <h3 style="margin:18px 0 6px">③ 每个片单练到哪了</h3>
+        ${rounds || `<p class="note">还没有参与排课的片单。</p>`}
+      </div>`;
+  }
+
+  /**
+   * 四种排课模式，每种都用**当前真实的片单名字**举个例子。
+   *
+   * 四种全是同一个字段 `trackOrder` 的不同摆法，引擎按**位置**取 order，本来就
+   * 支持。这里只是把「摆法」翻译成用户听得懂的四句话，省掉「同一条轨道可以出现
+   * 多次」这种要人自己推的规则。
+   *
+   * 「一个练完再练下一个」（A 全部 30 节 → 再 B 全部 30 节）**故意不在这里**：
+   * 引擎今天做不到，`trackOrder` 是逐格轮转的，没有「先把这个练完」这个概念。
+   * 与其摆一个点了没反应的选项，不如不摆。要做得改 `build_forward_schedule`
+   * 的取课优先级，属于下一期。
+   */
+  function modeOptionsHtml(order, mode, addable) {
+    if (!addable.length) return "";
+    const ids = addable.map((t) => t.id);
+    const lead = order[0] && ids.includes(order[0]) ? order[0] : ids[0];
+    const rotate = ids.slice();
+    const weighted = [lead, lead, ...ids.filter((t) => t !== lead)];
+    const single = [lead];
+
+    const card = (key, title, desc, sample) => `
+      <label class="mode-card${mode === key ? " on" : ""}">
+        <input type="radio" name="plan-mode" value="${key}" ${
+          mode === key ? "checked" : ""
+        } />
+        <div>
+          <b>${escapeHtml(title)}</b>
+          <div class="note" style="margin:2px 0 0">${escapeHtml(desc)}</div>
+          ${
+            sample
+              ? `<div class="note" style="margin:4px 0 0;opacity:.8">例：${escapeHtml(
+                  sample
+                )}</div>`
+              : ""
+          }
+        </div>
+      </label>`;
+
+    return `
+      <div class="mode-list">
+        ${card("rotate", "轮流来（推荐）", "每个片单轮流出一节，雨露均沾。",
+               orderExample(rotate))}
+        ${
+          ids.length > 1
+            ? card("weighted", "偏重一个", `主要练「${trackName(lead)}」，其它的穿插着来。`,
+                   orderExample(weighted))
+            : ""
+        }
+        ${card("single", "只练一个", `这阵子只排「${trackName(lead)}」，其它的先放着。`,
+               orderExample(single))}
+        ${card("manual", "自己排", "手动摆每一格。同一个片单摆几次，它就多练几天。", "")}
+      </div>
+      <div class="order-chips" id="order-chips" ${mode === "manual" || manualOpen() ? "" : "hidden"}>
+        ${chipsHtml(order)}
+      </div>
+      <div class="top-actions" id="order-manual-add" style="gap:8px;margin-top:8px" ${
+        mode === "manual" || manualOpen() ? "" : "hidden"
+      }>
+        <select id="order-add" class="btn" style="padding:8px 10px">
+          ${addable
+            .map(
+              (t) =>
+                `<option value="${escapeHtml(t.id)}">${escapeHtml(
+                  t.name || t.id
+                )}</option>`
+            )
+            .join("")}
+        </select>
+        <button class="btn ghost" type="button" id="order-add-btn">加一天</button>
+      </div>`;
+  }
+
+  function manualOpen() {
+    return state.planManual === true;
+  }
+
+  function chipsHtml(order) {
+    if (!order.length) return `<p class="note">一格都没有，下面加一天。</p>`;
+    return order
+      .map(
+        (tid, i) => `
+        <span class="order-chip" data-chip="${i}">
+          <b>${escapeHtml(trackName(tid))}</b>
+          <button class="btn ghost" type="button" data-chip-act="left" data-chip-i="${i}"
+                  title="往前挪" ${i === 0 ? "disabled" : ""}>←</button>
+          <button class="btn ghost" type="button" data-chip-act="right" data-chip-i="${i}"
+                  title="往后挪" ${i === order.length - 1 ? "disabled" : ""}>→</button>
+          <button class="btn ghost" type="button" data-chip-act="dup" data-chip-i="${i}"
+                  title="这个片单多练一天">＋</button>
+          <button class="btn ghost" type="button" data-chip-act="del" data-chip-i="${i}"
+                  title="去掉这一天">✕</button>
+        </span>`
+      )
+      .join("");
+  }
+
+  /** 一个片单：练到哪了 + 三个动作 + 「改这一遍的课」折叠区。 */
+  function roundBlockHtml(p) {
+    const nextTitle = p.next ? mainsHeadline(p.next) : "";
+    const open = state.queueDraft && state.queueDraft.trackId === p.id;
+    return `
+      <div class="track" data-track-round="${escapeHtml(p.id)}">
+        <div class="track-top">
+          <strong>${escapeHtml(p.name || p.id)}</strong>
+          <span>第 ${p.roundNumber} 遍 · 练到第 ${p.roundCompletedCount}/${
+            p.roundQueueLen
+          } 节</span>
+        </div>
+        <p class="note">${
+          p.next ? `下一节：${escapeHtml(nextTitle)}` : "这个片单的课已经排完了"
+        }</p>
+        <div class="top-actions" style="flex-wrap:wrap;gap:8px;margin-top:8px">
+          <button class="btn ghost" type="button" data-round-act="edit"
+                  data-round-track="${escapeHtml(p.id)}">${
+            open ? "收起" : "改这一遍的课"
+          }</button>
+          <button class="btn ghost" type="button" data-round-act="skipOne"
+                  data-round-track="${escapeHtml(p.id)}" ${p.next ? "" : "disabled"}>
+            下一节我练过了，跳过</button>
+          <button class="btn ghost" type="button" data-round-act="skipRound"
+                  data-round-track="${escapeHtml(p.id)}" ${p.next ? "" : "disabled"}>
+            这一遍不练了</button>
+          <button class="btn" type="button" data-round-act="new"
+                  data-round-track="${escapeHtml(p.id)}">再练一遍</button>
+        </div>
+        ${open ? queueEditorHtml(p) : ""}
+      </div>`;
+  }
+
+  /**
+   * 队列编辑器（P4-D）：当前这一遍的课，能改的才给按钮。
+   *
+   * **已经排出去的那几节画成灰的、没有按钮**——这是 `consumed_index` 那条边界在
+   * 界面上的样子。服务端也拦一次（409），两边说的是同一句话：那几天已经发生过了。
+   */
+  function queueEditorHtml(p) {
+    const draft = state.queueDraft;
+    const queue = draft.queue;
+    const frozen = draft.frozen;
+    const playlist =
+      state.data.store.library?.playlists?.[
+        state.data.store.tracks?.[p.id]?.playlistId
+      ];
+    const missing = (playlist?.videoIds || []).filter((v) => !queue.includes(v));
+    const pool = Object.values(state.data.store.library?.videos || {});
+
+    const items = queue.length
+      ? queue
+          .map((vid, i) => {
+            const fixed = i < frozen;
+            return `
+        <li class="queue-item${fixed ? " fixed" : ""}">
+          <span class="queue-no">${i + 1}</span>
+          <span class="queue-title">${escapeHtml(videoTitle(vid))}</span>
+          ${
+            fixed
+              ? `<span class="note">已排出，改不了</span>`
+              : `<span class="queue-acts">
+                   <button class="btn ghost" type="button" data-q-act="up" data-q-i="${i}"
+                           ${i <= frozen ? "disabled" : ""}>↑</button>
+                   <button class="btn ghost" type="button" data-q-act="down" data-q-i="${i}"
+                           ${i === queue.length - 1 ? "disabled" : ""}>↓</button>
+                   <button class="btn ghost" type="button" data-q-act="del" data-q-i="${i}">✕</button>
+                 </span>`
+          }
+        </li>`;
+          })
+          .join("")
+      : `<li class="note">这一遍一节课都没有，下面加。</li>`;
+
+    return `
+      <div class="queue-editor">
+        <p class="note"><b>在改：第 ${p.editableRound || 1} 遍，共 ${
+          queue.length
+        } 节。</b>${
+          // 「练到第 N 遍」和「能改第几遍」可以不是同一遍：真实库的 FORGE 显示
+          // 「第 1 遍 · 11/22」，而能改的是早就排在后面的第 2 遍。不说破的话，
+          // 用户会以为自己在改上面那行显示的那一遍。
+          p.editableRound && p.roundNumber && p.editableRound !== p.roundNumber
+            ? `（上面那行说的是你正练着的第 ${p.roundNumber} 遍；那一遍已经收起来了，只有第 ${p.editableRound} 遍还能改。）`
+            : ""
+        }</p>
+        <p class="note">${
+          frozen
+            ? `前 ${frozen} 节已经排到日历上了（灰色那几行），改它们等于改已经过去的日子，所以锁着。`
+            : "这一遍还没排出去过，随便改。"
+        }</p>
+        <ol class="queue-list">${items}</ol>
+        <div class="top-actions" style="flex-wrap:wrap;gap:8px;margin-top:10px">
+          ${
+            missing.length
+              ? `<button class="btn ghost" type="button" id="queue-fill">
+                   一键补齐：片单里还有 ${missing.length} 节没排</button>`
+              : ""
+          }
+          <select id="queue-add" class="btn" style="padding:8px 10px;max-width:260px">
+            ${pool
+              .map(
+                (v) =>
+                  `<option value="${escapeHtml(v.id)}">${escapeHtml(
+                    v.title || v.id
+                  )}</option>`
+              )
+              .join("")}
+          </select>
+          <button class="btn ghost" type="button" id="queue-add-btn">加一节</button>
+          <button class="btn primary" type="button" id="queue-save" ${
+            draft.dirty ? "" : "disabled"
+          }>保存这一遍</button>
+          <button class="btn ghost" type="button" id="queue-cancel">不改了</button>
+        </div>
       </div>`;
   }
 
@@ -1486,11 +1697,27 @@
       if (!value) return toast("请选一个日期");
       try {
         await planApi("/api/settings", "PATCH", { startDate: value });
-        toast("开练日已更新");
+        toast("开始日期改好了");
       } catch (e) {
         toast(e.message);
       }
     };
+
+    $$("input[name=plan-mode]", root).forEach((radio) => {
+      radio.onchange = () => {
+        const ids = activeTracks().map((t) => t.id);
+        const order = currentOrder();
+        const lead = order[0] && ids.includes(order[0]) ? order[0] : ids[0];
+        const pick = radio.value;
+        state.planManual = pick === "manual";
+        if (pick === "rotate") state.orderDraft = ids.slice();
+        if (pick === "weighted")
+          state.orderDraft = [lead, lead, ...ids.filter((t) => t !== lead)];
+        if (pick === "single") state.orderDraft = [lead];
+        if (pick === "manual") state.orderDraft = [...order];
+        renderPlan();
+      };
+    });
 
     $$("[data-chip-act]", root).forEach((btn) => {
       btn.onclick = () => {
@@ -1517,13 +1744,14 @@
     $("#order-save", root).onclick = async () => {
       try {
         await planApi("/api/settings", "PATCH", { trackOrder: currentOrder() });
-        toast("顺序已保存，从明天生效");
+        toast("排好了，明天开始按这个走");
       } catch (e) {
         toast(e.message);
       }
     };
     $("#order-reset", root).onclick = () => {
       state.orderDraft = null;
+      state.planManual = false;
       renderPlan();
     };
 
@@ -1531,6 +1759,7 @@
       btn.onclick = async () => {
         const tid = btn.dataset.roundTrack;
         const act = btn.dataset.roundAct;
+        if (act === "edit") return toggleQueueEditor(tid);
         const body =
           act === "skipOne"
             ? { skipCourses: 1 }
@@ -1540,9 +1769,9 @@
         if (act !== "skipOne") {
           const ok = await askConfirm(
             act === "skipRound"
-              ? `「${trackName(tid)}」这一遍剩下的课全部跳过？已经排过去的日子不受影响。`
-              : `给「${trackName(tid)}」开新一遍？现在这一遍会封存起来，不再往里加课。`,
-            act === "skipRound" ? "跳过" : "开新一遍"
+              ? `「${trackName(tid)}」这一遍剩下还没排出去的课，全部去掉？已经过去的日子不受影响。`
+              : `「${trackName(tid)}」再练一遍？现在这一遍会收起来，以后只能往新的那一遍里加课。`,
+            act === "skipRound" ? "去掉" : "再练一遍"
           );
           if (!ok) return;
         }
@@ -1550,16 +1779,108 @@
           await planApi(`/api/tracks/${encodeURIComponent(tid)}/rounds`, "POST", body);
           toast(
             act === "skipOne"
-              ? "已跳过这一节"
+              ? "跳过了这一节"
               : act === "skipRound"
-                ? "已跳到下一遍"
-                : "已开新一遍"
+                ? "这一遍收起来了"
+                : "新的一遍开好了"
           );
         } catch (e) {
           toast(e.message);
         }
       };
     });
+
+    bindQueueEditor(root);
+  }
+
+  /**
+   * 打开 / 收起某个片单的队列编辑器。
+   *
+   * 草稿只活在前端（`state.queueDraft`），点「保存这一遍」才发一次 PATCH：每动
+   * 一下就发一次，会在服务端排出一串中间状态，而其中任何一个中间状态都可能正好
+   * 越过只读边界。
+   */
+  function toggleQueueEditor(tid) {
+    if (state.queueDraft && state.queueDraft.trackId === tid) {
+      state.queueDraft = null;
+      return renderPlan();
+    }
+    const track = state.data.store.tracks?.[tid];
+    const rounds = track?.rounds || [];
+    const open = [...rounds].reverse().find((r) => !r.done);
+    if (!open) {
+      return toast(`「${trackName(tid)}」这一遍已经收起来了，先「再练一遍」。`);
+    }
+    const p = state.data.progress?.[tid] || {};
+    state.queueDraft = {
+      trackId: tid,
+      queue: [...(open.queue || [])],
+      // 只读边界由服务端算好放在 payload 里（`editableFrom` = consumed_index）。
+      // 前端不自己推：推错了用户会以为能拖动一节早就练过的课，点保存才被 409 打脸。
+      frozen: p.editableFrom || 0,
+      dirty: false,
+    };
+    renderPlan();
+  }
+
+  function bindQueueEditor(root) {
+    const draft = state.queueDraft;
+    if (!draft || !$("#queue-save", root)) return;
+    const redraw = () => {
+      draft.dirty = true;
+      renderPlan();
+    };
+
+    $$("[data-q-act]", root).forEach((btn) => {
+      btn.onclick = () => {
+        const i = +btn.dataset.qI;
+        const act = btn.dataset.qAct;
+        if (i < draft.frozen) return;
+        if (act === "up" && i > draft.frozen)
+          draft.queue.splice(i - 1, 0, draft.queue.splice(i, 1)[0]);
+        if (act === "down" && i < draft.queue.length - 1)
+          draft.queue.splice(i + 1, 0, draft.queue.splice(i, 1)[0]);
+        if (act === "del") draft.queue.splice(i, 1);
+        redraw();
+      };
+    });
+
+    const fill = $("#queue-fill", root);
+    if (fill)
+      fill.onclick = () => {
+        const pl =
+          state.data.store.library?.playlists?.[
+            state.data.store.tracks?.[draft.trackId]?.playlistId
+          ];
+        const missing = (pl?.videoIds || []).filter((v) => !draft.queue.includes(v));
+        draft.queue = [...draft.queue, ...missing];
+        redraw();
+      };
+
+    $("#queue-add-btn", root).onclick = () => {
+      const vid = $("#queue-add", root).value;
+      if (!vid) return;
+      draft.queue = [...draft.queue, vid];
+      redraw();
+    };
+
+    $("#queue-cancel", root).onclick = () => {
+      state.queueDraft = null;
+      renderPlan();
+    };
+
+    $("#queue-save", root).onclick = async () => {
+      try {
+        await planApi(
+          `/api/tracks/${encodeURIComponent(draft.trackId)}/rounds/current`,
+          "PATCH",
+          { queue: draft.queue }
+        );
+        toast("这一遍存好了，只改了还没排出去的部分");
+      } catch (e) {
+        toast(e.message);
+      }
+    };
   }
 
   function renderPlan() {
