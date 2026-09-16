@@ -96,10 +96,26 @@ def ab_store() -> dict:
     store["settings"]["startDate"] = "2026-07-24"
     store["settings"]["trackOrder"] = ["B", "A"]
     store["tracks"] = {
-        "A": {"id": "A", "name": "FORGE", "queue": [], "cursor": 0},
-        "B": {"id": "B", "name": "Level Up → HIIT Hard", "queue": [], "cursor": 0},
+        "A": _track("A", "FORGE"),
+        "B": _track("B", "Level Up → HIIT Hard"),
     }
     return store
+
+
+def _track(tid: str, name: str, queue: list | None = None) -> dict:
+    """store v4 的轨道：一叠「遍」，不再是一条扁平队列（P4-B）。"""
+    return {
+        "id": tid, "name": name, "playlistId": None, "archived": False,
+        "rounds": [{"n": 1, "queue": list(queue or []), "cursor": 0,
+                    "done": False, "finishedAt": None}],
+    }
+
+
+def track_queue_of(store: dict, tid: str) -> list:
+    """各遍首尾相接的那条流水线——老 `tracks[tid]["queue"]` 的替身。"""
+    from app.schedule import track_queue
+
+    return track_queue(store["tracks"][tid])
 
 
 def seed_two_videos() -> None:
@@ -120,7 +136,7 @@ def seed_two_videos() -> None:
             "dayLabel": None,
             "sourceName": "A",
         }
-    store["tracks"]["A"]["queue"] = ["yt:a1", "yt:a2"]
+    store["tracks"]["A"]["rounds"][0]["queue"] = ["yt:a1", "yt:a2"]
     models.save_store(store, models.owner_user_id())
 
 
@@ -136,7 +152,7 @@ def seed_one_video() -> None:
         "dayLabel": 1,
         "sourceName": "A",
     }
-    store["tracks"]["A"]["queue"] = ["yt:a1"]
+    store["tracks"]["A"]["rounds"][0]["queue"] = ["yt:a1"]
     models.save_store(store, models.owner_user_id())
 
 

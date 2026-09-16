@@ -29,6 +29,7 @@ from contextlib import contextmanager, redirect_stderr
 from pathlib import Path
 
 from app import boot, db, models
+from app.migrations import STORE_VERSION
 from scripts.import_store_to_sqlite import import_json
 from tests.test_diff_render import _store
 
@@ -125,7 +126,7 @@ def test_recovery_direction_b_really_restores_the_mirror():
 def test_missing_mirror_is_refilled_without_rewriting_the_db():
     """补镜像不许把读时软合并出来的默认值回写进库。"""
     with _sandbox():
-        partial = {"version": 3, "tracks": _store()["tracks"]}   # 缺 settings/library/days
+        partial = {"version": STORE_VERSION, "tracks": _store()["tracks"]}  # 缺 settings/library/days
         models.save_store(partial, models.owner_user_id())
         models.STORE_PATH.unlink()
 
@@ -385,7 +386,7 @@ def test_migration_only_path_records_the_fingerprint():
 
         store = models.load_store(models.owner_user_id())                  # 非空、非 fresh，只是版本旧
 
-        assert store["version"] == 3 and "yt:a1" in store["library"]["videos"]
+        assert store["version"] == STORE_VERSION and "yt:a1" in store["library"]["videos"]
         sha, _ = _read_shas()
         assert sha == hashlib.sha256(models.STORE_PATH.read_bytes()).hexdigest()
         models.check_mirror_freshness()

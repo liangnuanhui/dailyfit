@@ -9,16 +9,20 @@ from __future__ import annotations
 
 from typing import Any
 
-STORE_VERSION = 3
+STORE_VERSION = 4
+
+# 一个片单要被队列覆盖到这个比例，才算「这条轨道是从它来的」（v4，spec §5.4）。
+PLAYLIST_COVERAGE = 0.9
 
 
 def consuming_slots(schedule: list[dict[str, Any]]) -> list[tuple[str, str, int]]:
     """
     ``(date, trackId, index)`` for every course pulled off a track queue.
 
-    ``index`` is the position inside that track's queue: the Nth course drawn from a
-    track is ``queue[N]``. A 并课 date appears once per course it pulls; history rows
-    never consume.
+    ``index`` counts courses drawn from that track, from 0. Since store v4 a track is
+    a stack of rounds, so that number is a position on the **concatenated** stream —
+    ``app/schedule.py`` 的 ``track_slots()`` 把它翻译回「某一遍的某个下标」。
+    A 并课 date appears once per course it pulls; history rows never consume.
     """
     from app.schedule import row_mains
 
@@ -161,6 +165,102 @@ def migrate_namespace_video_ids(store: dict[str, Any]) -> dict[str, int]:
     return stats
 
 
+def split_queue_into_rounds(queue: list[Any]) -> list[list[Any]]:
+    """从头扫队列，遇到一个本遍已出现过的 id 就在那里断开、开新一遍。
+
+    落到真实库轨道 A 的 41 格上是 ``[0..21]`` + ``[22..40]`` = 22 + 19，两段内部
+    各自无重复，第 2 遍相对第 1 遍新增的正好是那 5 条。不是挑出来的巧合，是这条
+    规则在那份数据上的唯一解。没有重复 id 的轨道原样变成一遍。
+    """
+    rounds: list[list[Any]] = []
+    current: list[Any] = []
+    seen: set[Any] = set()
+    for vid in queue:
+        if vid in seen:
+            rounds.append(current)
+            current, seen = [], set()
+        current.append(vid)
+        seen.add(vid)
+    rounds.append(current)
+    return rounds
+
+
+def infer_playlist_id(store: dict[str, Any], ids: set[Any]) -> Any | None:
+    """这条轨道是从哪个片单来的：**按「片单被覆盖了多少」判**，不按众数判。
+
+    众数（队列里哪个来源的视频最多）在真实数据上会给出站不住脚的结果：轨道 B 的
+    队列里 HIIT 有 28 条、Level Up 只有 4 条，众数说「B 是 HIIT」——可那 4 条不是
+    噪声，B 的名字就叫「Level Up → HIIT Hard」，是用户手工把两个片单接起来的。
+    众数只是碰巧答对，理由是错的。
+
+    覆盖率 >= 90% 且只有一个这样的片单才取它；否则 ``None``。留空不是失败分支，
+    是正常状态——手搭的、混了几个片单的轨道本来就没有单一来源。
+    """
+    hits = []
+    for pid, playlist in ((store.get("library") or {}).get("playlists") or {}).items():
+        video_ids = set(playlist.get("videoIds") or [])
+        if not video_ids:
+            continue
+        if len(video_ids & ids) / len(video_ids) >= PLAYLIST_COVERAGE:
+            hits.append(pid)
+    return hits[0] if len(hits) == 1 else None
+
+
+def migrate_tracks_into_rounds(store: dict[str, Any]) -> dict[str, int]:
+    """
+    v3 → v4: 一条扁平队列 → 一叠「遍」，外加 ``playlistId`` / ``archived``。
+
+    起因是用户报的一句话：「forge 这个 list 我已经练第 2 遍了，但是前端显示
+    FORGE 完成 24 · 剩 22」。数字没错，**口径错了**——数据模型里没有「遍」这个
+    概念，23 集练两遍只能被报成「一套 46 节的课」。第 2 遍在老模型里是**物理拼在
+    同一条队列后面**的。
+
+    **这个迁移只换写法，一格课都不挪。** ``rounds`` 各遍首尾相接就是原来那条队列，
+    老 ``cursor`` 按各遍长度摊下去，于是 ``build_schedule()`` 迁移前后逐字节相等
+    （交接文档 §4：「迁移必须幂等，且不能改变日历显示的内容」）。**这一点上本文件
+    与 spec §4/§5.2 的字面写法不同**，理由写在 ``app/schedule.py`` 的
+    ``open_round()`` 上：让封存的遍退出模拟、或者给它填「该遍长度」当游标，都会把
+    用户 7 月 24 日以来的整本训练记录静默改写成另一批视频。
+
+    ``done`` 因此只有一个意思：**封存，不许再往里编排**（spec §7）。最后一遍是
+    敞开的那一遍。
+    """
+    from app.schedule import track_rounds
+
+    stats = {"tracks": 0, "rounds": 0, "playlistIds": 0}
+    for track in (store.get("tracks") or {}).values():
+        track.setdefault("archived", False)
+        if isinstance(track.get("rounds"), list) and track["rounds"]:
+            track.setdefault("playlistId", None)
+            continue
+        queue = list(track_rounds(track)[0]["queue"])
+        cursor = max(0, int(track.pop("cursor", 0) or 0))
+        track.pop("queue", None)
+
+        chunks = split_queue_into_rounds(queue)
+        rounds = []
+        for i, chunk in enumerate(chunks):
+            take = min(cursor, len(chunk))
+            cursor -= take
+            rounds.append({
+                "n": i + 1,
+                "queue": chunk,
+                "cursor": take,
+                # 最后一遍敞开，之前每一遍封存。`finishedAt` 只能是 None：哪天练完
+                # 的从来没被存过（排期是现算的），编一个日期出来就是编数据。
+                "done": i < len(chunks) - 1,
+                "finishedAt": None,
+            })
+        track["rounds"] = rounds
+        if not track.get("playlistId"):
+            track["playlistId"] = infer_playlist_id(store, set(queue))
+        stats["tracks"] += 1
+        stats["rounds"] += len(rounds)
+        if track["playlistId"]:
+            stats["playlistIds"] += 1
+    return stats
+
+
 def run_migrations(store: dict[str, Any]) -> dict[str, Any] | None:
     """Apply pending migrations in order. Returns stats, or None if up to date."""
     version = int(store.get("version") or 1)
@@ -171,5 +271,7 @@ def run_migrations(store: dict[str, Any]) -> dict[str, Any] | None:
         stats["dropDatePins"] = migrate_date_pins_to_queue(store)
     if version < 3:
         stats["namespaceIds"] = migrate_namespace_video_ids(store)
+    if version < 4:
+        stats["tracksIntoRounds"] = migrate_tracks_into_rounds(store)
     store["version"] = STORE_VERSION
     return stats

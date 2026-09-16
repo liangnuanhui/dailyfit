@@ -10,7 +10,7 @@ P2b-1 第二段（下）：本地那份 `Boot`（`ThreadingHTTPServer(..., serve
 
 from __future__ import annotations
 
-from tests.boot import Boot, seed_empty
+from tests.boot import Boot, seed_empty, track_queue_of
 
 
 def _payload(provider: str, playlist_id: str, native_ids: list[str], durations: list[int]):
@@ -52,7 +52,7 @@ def test_bilibili_playlist_imports_into_a_track():
         assert v["provider"] == "bili"
         assert v["nativeId"] == "BV1MB4y1r7fu"
         assert v["url"] == "https://www.bilibili.com/video/BV1MB4y1r7fu"
-        assert store["tracks"]["A"]["queue"] == ["bili:BV1MB4y1r7fu", "bili:BV1xK4y1R7fZ"]
+        assert track_queue_of(store, "A") == ["bili:BV1MB4y1r7fu", "bili:BV1xK4y1R7fZ"]
         assert list(store["library"]["playlists"]) == ["bili:season:1783342"]
 
 
@@ -63,7 +63,7 @@ def test_both_sources_coexist_in_one_track():
         app.post("/api/library/import", _payload("yt", "PLxxx", ["dQw4w9WgXcQ"], [212]))
 
         store = app.store()
-        assert store["tracks"]["A"]["queue"] == ["bili:BV1MB4y1r7fu", "yt:dQw4w9WgXcQ"]
+        assert track_queue_of(store, "A") == ["bili:BV1MB4y1r7fu", "yt:dQw4w9WgXcQ"]
         assert sorted(store["library"]["videos"]) == ["bili:BV1MB4y1r7fu", "yt:dQw4w9WgXcQ"]
         assert sorted(store["library"]["playlists"]) == ["bili:season:1", "yt:PLxxx"]
 

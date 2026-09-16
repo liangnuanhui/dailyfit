@@ -47,6 +47,7 @@ from app.api import days as days_routes
 from app.api import deps
 from app.api import library as library_routes
 from app.asgi import app as asgi_app
+from app.schedule import track_queue
 
 FULL = deps.FULL_LOCK
 SELF = deps.SELF_LOCKED
@@ -145,7 +146,7 @@ def _registered() -> dict[tuple[str, str], APIRoute]:
 # 合并进 `tests/boot.py` 时，把这份也一并并了进去 —— 否则合并只做了一半，
 # 仓库里还是两份 uvicorn 脚手架各自漂移。
 
-from tests.boot import Boot, lock_is_free, patched, seed_two_videos  # noqa: E402
+from tests.boot import Boot, lock_is_free, patched, seed_two_videos, track_queue_of  # noqa: E402
 
 _lock_is_free = lock_is_free
 _seed_store = seed_two_videos
@@ -386,7 +387,7 @@ def test_import_keeps_an_edit_made_during_the_wait():
         store = srv.store()
         assert store["days"]["2026-08-01"]["note"] == "并发写", store["days"]
         assert "yt:new" in store["library"]["videos"], sorted(store["library"]["videos"])
-        assert store["tracks"]["A"]["queue"][-1] == "yt:new", store["tracks"]["A"]
+        assert track_queue_of(store, "A")[-1] == "yt:new", store["tracks"]["A"]
 
 
 # ---------------------------------------------------------------------------
@@ -581,9 +582,9 @@ def test_store_export_carries_the_whole_store_not_just_the_right_shape():
 
         # tracks：两条赛道都在，队列原样
         assert sorted(exported["tracks"]) == ["A", "B"], sorted(exported["tracks"])
-        assert exported["tracks"]["A"]["queue"] == ["yt:a1", "yt:a2"], exported["tracks"]["A"]
+        assert track_queue(exported["tracks"]["A"]) == ["yt:a1", "yt:a2"], exported["tracks"]["A"]
         assert exported["tracks"]["A"]["name"] == "FORGE", exported["tracks"]["A"]
-        assert exported["tracks"]["B"]["queue"] == [], exported["tracks"]["B"]
+        assert track_queue(exported["tracks"]["B"]) == [], exported["tracks"]["B"]
 
         # days：刚写进去的那天，备注和加练都要带出来
         assert sorted(exported["days"]) == ["2026-08-01"], sorted(exported["days"])

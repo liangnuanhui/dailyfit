@@ -361,11 +361,82 @@ def build_history_rows(store: dict[str, Any]) -> list[dict[str, Any]]:
     return rows
 
 
+# ---------------------------------------------------------------------------
+# 「遍」—— 一条轨道是一叠遍，不是一条扁平队列（P4-B，store v4）
+# ---------------------------------------------------------------------------
+
+
+def track_rounds(track: dict[str, Any]) -> list[dict[str, Any]]:
+    """这条轨道的各「遍」，按顺序。
+
+    没有 ``rounds`` 的轨道（v3 及更早）当场合成一遍。**这个兜底不是为了让老形状
+    永远能用**，是因为迁移链本身要用：``migrate_date_pins_to_queue``（v1→v2）就在
+    一个还没分遍的 store 上跑 ``build_forward_schedule``。合成的那一遍持有
+    ``track["queue"]`` **本身**（不是副本），所以 ``days_ops`` 的写入照样落回去。
+    """
+    rounds = track.get("rounds")
+    if isinstance(rounds, list) and rounds:
+        return rounds
+    queue = track.get("queue")
+    return [{
+        "n": 1,
+        "queue": queue if isinstance(queue, list) else [],
+        "cursor": int(track.get("cursor") or 0),
+        "done": False,
+    }]
+
+
+def materialize_rounds(track: dict[str, Any]) -> list[dict[str, Any]]:
+    """写路径专用：就地把老形状转成 ``rounds``，扁平的两个键随之退场。"""
+    if not (isinstance(track.get("rounds"), list) and track["rounds"]):
+        track["rounds"] = track_rounds(track)
+        track.pop("queue", None)
+        track.pop("cursor", None)
+    return track["rounds"]
+
+
+def open_round(track: dict[str, Any]) -> dict[str, Any] | None:
+    """还能往里加课的那一遍 —— ``rounds`` 里最后一个 ``done`` 为假的。
+
+    ``done`` 的含义是**封存：不许再编排**（spec §7 「改已封存的遍 → 不提供入口」），
+    **不是**「模拟看不见它」。两者的区别在真实数据上是一整本训练记录：轨道 A 第 1 遍
+    22 格，模拟今天才走到第 21 格，而第 2 遍早就被用户排在队列后面了。封存的遍要是
+    退出模拟，7 月 24 日以来每一个 A 日都会换成另一个视频，不报错、无声无息。
+    所以 ``track_slots`` 照样把每一遍首尾相接地走完。
+    """
+    for rnd in reversed(track_rounds(track)):
+        if not rnd.get("done"):
+            return rnd
+    return None
+
+
+def track_slots(track: dict[str, Any]) -> list[tuple[list[Any], int]]:
+    """模拟会取到的每一格，按顺序，表示成 ``(那一遍的 queue, 下标)``。
+
+    返回的是 queue **列表本身**，所以调用方可以顺手改写它（``days_ops`` 的交换 /
+    改主课就是这么用的）。每遍的 ``cursor`` 还是老意思：模拟从这一遍的第几格开始。
+    """
+    out: list[tuple[list[Any], int]] = []
+    for rnd in track_rounds(track):
+        queue = rnd.get("queue")
+        if not isinstance(queue, list):
+            continue
+        start = max(0, min(int(rnd.get("cursor") or 0), len(queue)))
+        out.extend((queue, i) for i in range(start, len(queue)))
+    return out
+
+
+def track_queue(track: dict[str, Any]) -> list[Any]:
+    """各遍首尾相接的那条流水线 —— 模拟真正吃的东西。"""
+    return [queue[i] for queue, i in track_slots(track)]
+
+
 def build_forward_schedule(
     store: dict[str, Any],
     *,
     horizon_days: int = 400,
     until: date | None = None,
+    cursors_out: dict[str, int] | None = None,
 ) -> list[dict[str, Any]]:
     """
     Simulate calendar from startDate.
@@ -373,15 +444,21 @@ def build_forward_schedule(
     Freestyle days (override with consumeTrack=False) do not consume track queues
     and do not count toward Track progress — only toward the training log.
     Work days pull next item from alternating tracks in settings.trackOrder.
+
+    ``cursors_out``：模拟结束时每条轨道吃到第几格，写进调用方给的 dict。
+    ``consumed_index()`` 要的就是这个数，而它**只能**从这一次模拟里拿——顺延
+    （``shiftSchedule: False``）吃掉一格却不出任何一行课，照着返回的日历行数一遍
+    的推算法会在那里少算一格。
     """
     settings = store.get("settings", {})
     start = parse_date(settings.get("startDate", "2026-07-24"))
     order: list[str] = list(settings.get("trackOrder", ["B", "A"]))
     tracks = store.get("tracks", {})
 
-    # working cursors (index into queue)
-    cursors = {tid: int(tracks.get(tid, {}).get("cursor", 0)) for tid in order}
-    queues = {tid: list(tracks.get(tid, {}).get("queue", [])) for tid in order}
+    # working cursors (index into the round-by-round stream). 每遍的 cursor 已经在
+    # `track_queue` 里吃掉了，所以这里从 0 起算。
+    cursors = {tid: 0 for tid in order}
+    queues = {tid: track_queue(tracks.get(tid, {})) for tid in order}
 
     out: list[dict[str, Any]] = []
     d = start
@@ -547,7 +624,40 @@ def build_forward_schedule(
         out.append(row)
         d += timedelta(days=1)
 
+    if cursors_out is not None:
+        cursors_out.update(cursors)
     return out
+
+
+def consumed_index(
+    store: dict[str, Any], track_id: str, *, as_of: date | None = None
+) -> int:
+    """模拟到 ``as_of``（默认今天），返回**当前这一遍**被吃到第几格。
+
+    「只能改未来」要可执行就得有个精确边界，而 ``cursor`` **不是**那个边界：它是
+    模拟的起点。真实库里轨道 A 的 cursor 是 0，模拟却已经吃掉 21 格。
+
+    返回值是 ``open_round()["queue"]`` 上的下标：小于它的位置已经发出去过，只读。
+    模拟还没走到当前这一遍时返回这一遍的起点（整遍都还能改），走过头了就是整遍长度。
+    """
+    as_of = as_of or date.today()
+    cursors: dict[str, int] = {}
+    build_forward_schedule(store, until=as_of, cursors_out=cursors)
+    eaten = int(cursors.get(track_id, 0))
+
+    track = (store.get("tracks") or {}).get(track_id) or {}
+    current = open_round(track)
+    if current is None:
+        return 0
+    before = 0
+    for rnd in track_rounds(track):
+        if rnd is current:
+            break
+        queue = rnd.get("queue") or []
+        before += len(queue) - max(0, min(int(rnd.get("cursor") or 0), len(queue)))
+    queue = current.get("queue") or []
+    start = max(0, min(int(current.get("cursor") or 0), len(queue)))
+    return min(len(queue), start + max(0, eaten - before))
 
 
 def build_schedule(
@@ -565,17 +675,37 @@ def build_schedule(
     return history + forward
 
 
+def locate_in_rounds(rounds: list[dict[str, Any]], done: int) -> tuple[int, int]:
+    """把「一共完成了几节」摊到各遍上：返回 ``(第几遍, 这一遍里完成了几节)``。
+
+    这就是 spec §5.3 那句「``completedCount`` 改成按遍算」。用户报的
+    「FORGE 完成 24 · 剩 22」是拿一套 46 节课的口径去报 23 集练两遍；摊到
+    ``[22, 19]`` 上，24 就是「第 2 遍 · 2/19」——数字没变，口径对了。
+    """
+    left = done
+    for i, rnd in enumerate(rounds):
+        size = len(rnd.get("queue") or [])
+        if left < size or i == len(rounds) - 1:
+            return i + 1, max(0, min(left, size))
+        left -= size
+    return 1, 0
+
+
 def track_progress(store: dict[str, Any], schedule: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """
     Track progress = history completed + forward prescribed completions.
     Freestyle / custom days never count. remaining = unfinished queue items only.
+
+    总量那几个数按**整条流水线**算（各遍相加），口径与 v3 逐字相同；``round*``
+    那几个按**遍**算，页面显示的是后者。
     """
     schedule = schedule if schedule is not None else build_schedule(store)
     order = store.get("settings", {}).get("trackOrder", ["B", "A"])
     tracks = store.get("tracks", {})
     result = {}
     for tid in tracks:
-        q = tracks[tid].get("queue", [])
+        rounds = track_rounds(tracks[tid])
+        q = track_queue(tracks[tid])
         name = tracks[tid].get("name", tid)
         hist = tracks[tid].get("history") or []
         history_done = sum(1 for h in hist if h.get("completed", True))
@@ -610,6 +740,8 @@ def track_progress(store: dict[str, Any], schedule: list[dict[str, Any]] | None 
         )
         total = history_done + len(q)
         remaining = max(0, len(q) - forward_done)
+        round_no, round_done = locate_in_rounds(rounds, done)
+        round_len = len(rounds[round_no - 1].get("queue") or []) if rounds else 0
         result[tid] = {
             "id": tid,
             "name": name,
@@ -622,6 +754,12 @@ def track_progress(store: dict[str, Any], schedule: list[dict[str, Any]] | None 
             "totalCount": total,
             "next": next_row,
             "percent": round(100 * done / total, 1) if total else 0,
+            "roundCount": len(rounds),
+            "roundNumber": round_no,
+            "roundQueueLen": round_len,
+            "roundCompletedCount": round_done,
+            "roundRemaining": max(0, round_len - round_done),
+            "roundPercent": round(100 * round_done / round_len, 1) if round_len else 0,
         }
     # preserve order
     ordered = {tid: result[tid] for tid in order if tid in result}

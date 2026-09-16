@@ -32,7 +32,7 @@ from copy import deepcopy
 from datetime import date
 
 from app import models
-from app.schedule import build_schedule, track_progress
+from app.schedule import build_schedule, track_progress, track_queue
 from tests.boot import Boot, ab_store, seed_empty
 
 
@@ -78,7 +78,9 @@ def _scheduled_video_ids(store: dict) -> list[str]:
 
 
 def _track(tid: str, name: str, queue: list[str]) -> dict:
-    return {"id": tid, "name": name, "queue": list(queue), "cursor": 0}
+    return {"id": tid, "name": name, "playlistId": None, "archived": False,
+            "rounds": [{"n": 1, "queue": list(queue), "cursor": 0,
+                        "done": False, "finishedAt": None}]}
 
 
 def _store_with_tracks(**queues: list[str]) -> dict:
@@ -181,7 +183,7 @@ def test_importing_the_same_playlist_twice_does_not_duplicate_the_track_order_en
 
         store = app.store()
         assert store["settings"]["trackOrder"] == ["pl-yoga"]
-        assert store["tracks"]["pl-yoga"]["queue"] == ["yt:y1", "yt:y2"]
+        assert track_queue(store["tracks"]["pl-yoga"]) == ["yt:y1", "yt:y2"]
 
 
 # ---------------------------------------------------------------------------
@@ -284,8 +286,8 @@ def test_an_existing_store_keeps_its_tracks_and_order_through_merge_defaults():
     /「今天」如果盖了上去，owner 的 81 个视频就会从日历上整个消失。
     """
     existing = ab_store()
-    existing["tracks"]["A"]["queue"] = ["yt:a1", "yt:a2"]
-    existing["tracks"]["B"]["queue"] = ["yt:b1"]
+    existing["tracks"]["A"]["rounds"][0]["queue"] = ["yt:a1", "yt:a2"]
+    existing["tracks"]["B"]["rounds"][0]["queue"] = ["yt:b1"]
     existing["days"]["2026-08-01"] = {"date": "2026-08-01", "status": "completed",
                                       "extras": [], "note": "练过了"}
     before = deepcopy(existing)
@@ -303,12 +305,14 @@ def test_an_existing_store_survives_a_full_save_load_round_trip():
     """不只是内存里的合并：存进库再读出来，轨道和 order 还是原样。"""
     with Boot(seed=seed_empty) as app:
         existing = ab_store()
-        existing["tracks"]["A"]["queue"] = ["yt:a1", "yt:a2"]
+        existing["tracks"]["A"]["rounds"][0]["queue"] = ["yt:a1", "yt:a2"]
         models.save_store(existing, models.owner_user_id())
 
         loaded = models.load_store(models.owner_user_id())
         assert loaded["tracks"]["A"] == {
-            "id": "A", "name": "FORGE", "queue": ["yt:a1", "yt:a2"], "cursor": 0}
+            "id": "A", "name": "FORGE", "playlistId": None, "archived": False,
+            "rounds": [{"n": 1, "queue": ["yt:a1", "yt:a2"], "cursor": 0,
+                        "done": False, "finishedAt": None}]}
         assert loaded["tracks"]["B"]["name"] == "Level Up → HIIT Hard"
         assert loaded["settings"]["trackOrder"] == ["B", "A"]
         assert loaded["settings"]["startDate"] == "2026-07-24"

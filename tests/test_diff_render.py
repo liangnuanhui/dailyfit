@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def _store():
     return {
-        "version": 3,
+        "version": 4,
         "settings": {"startDate": "2026-07-20", "trackOrder": ["A", "B"]},
         "library": {
             "videos": {
@@ -33,8 +33,12 @@ def _store():
             "playlists": {},
         },
         "tracks": {
-            "A": {"id": "A", "name": "甲", "queue": ["yt:a1"], "cursor": 0},
-            "B": {"id": "B", "name": "乙", "queue": ["bili:BV1x"], "cursor": 0,
+            "A": {"id": "A", "name": "甲", "playlistId": None, "archived": False,
+                  "rounds": [{"n": 1, "queue": ["yt:a1"], "cursor": 0,
+                              "done": False, "finishedAt": None}]},
+            "B": {"id": "B", "name": "乙", "playlistId": None, "archived": False,
+                  "rounds": [{"n": 1, "queue": ["bili:BV1x"], "cursor": 0,
+                              "done": False, "finishedAt": None}],
                   "history": [{"date": "2026-07-19", "videoId": "yt:a1", "completed": True}]},
         },
         "days": {

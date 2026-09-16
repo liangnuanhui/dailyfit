@@ -3,6 +3,7 @@ import tempfile
 from pathlib import Path
 
 from app import db
+from app.migrations import STORE_VERSION
 from scripts.import_store_to_sqlite import import_json
 from tests.test_diff_render import _store
 
@@ -17,7 +18,7 @@ def test_import_migrates_and_counts():
               "days": {}}
         src.write_text(json.dumps(v1), encoding="utf-8")
         stats = import_json(src, tmpdir / "fb.db")
-        assert stats["version"] == 3 and stats["videos"] == 1
+        assert stats["version"] == STORE_VERSION and stats["videos"] == 1
         conn = db.connect(tmpdir / "fb.db")
         try:
             out = db.load_dump(conn, db.ensure_owner(conn))
