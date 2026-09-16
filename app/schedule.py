@@ -442,6 +442,25 @@ def order_prefix(store: dict[str, Any]) -> list[str]:
     return list(prefix) if isinstance(prefix, list) else []
 
 
+SCHEDULE_MODES = ("rotate", "sequential")
+
+
+def schedule_mode(store: dict[str, Any]) -> str:
+    """这份计划怎么取课：``"rotate"`` 逐格轮流，``"sequential"`` 一条练完再下一条。
+
+    **缺席即 ``"rotate"``**，和 ``trackOrderPrefix`` 同一个规矩：没有这个键的
+    store（P4-E 之前的每一份）行为与 P4-D 逐字节相同，所以不需要迁移，
+    ``STORE_VERSION`` 仍是 4。这个键因此**不进 ``DEFAULT_STORE``**——写进去
+    等于给每一份老 store 悄悄补一个字段，而它唯一的作用是把「没设过」和
+    「设成了默认值」两件事混成一件。
+
+    认不出来的值也当 ``"rotate"``：手改过的库、旧备份、别的分支写进去的实验值
+    都可能出现在这里，而日历不该因为一个字符串停摆。
+    """
+    mode = (store.get("settings") or {}).get("scheduleMode")
+    return mode if mode in SCHEDULE_MODES else "rotate"
+
+
 def build_forward_schedule(
     store: dict[str, Any],
     *,
@@ -480,11 +499,23 @@ def build_forward_schedule(
 
     前缀钉的是**槽位**，不是日期：休息/顺延照样整体滑动，槽位跟着走。§10 那条
     「休息/顺延/并课一行不动」因此仍然成立。
+
+    ## 前缀之后取哪条，由 ``settings.scheduleMode`` 决定（P4-E）
+
+    * ``"rotate"``（默认，缺席即此）：``order[workout_i % len(order)]``，逐格轮流；
+    * ``"sequential"``：``order`` 里**第一条还有课的**——一条练完再换下一条。
+
+    模式只管「这一格取哪条轨道」，**不管哪天出不出课、出几节**：休息 / 顺延 /
+    并课 / 自定义主课走的还是下面同一段代码，一行没动。
+
+    换模式和换 ``trackOrder`` 一样会把过去每一天重算成别的课（前缀不存在时），
+    所以它同样只有一个入口：``set_schedule_mode()``，先冻前缀再落新值。
     """
     settings = store.get("settings", {})
     start = parse_date(settings.get("startDate", "2026-07-24"))
     order: list[str] = list(settings.get("trackOrder", ["B", "A"]))
     prefix: list[str] = order_prefix(store)
+    mode: str = schedule_mode(store)
     tracks = store.get("tracks", {})
 
     # working cursors (index into the round-by-round stream). 每遍的 cursor 已经在
@@ -515,10 +546,25 @@ def build_forward_schedule(
         """
         if workout_i < len(prefix):
             preferred = prefix[workout_i]
-        elif order:
-            preferred = order[workout_i % len(order)]
-        else:
+        elif not order:
             return []
+        elif mode == "sequential":
+            # 「一个片单练完再练下一个」：`order` 在这个模式下不是逐格轮转的
+            # 模板，而是**先后顺序**——取里面第一条还有课的。
+            #
+            # 队列长度**不出现在这个表达式里**，这正是它比「把轨道重复到队列
+            # 长度」那种写法强的地方：用户随时能改队列（`PATCH /rounds/current`），
+            # 而硬编码进 `trackOrder` 的那份长度改不动，一改就散架
+            # （`["A"]*3 + ["B"]*3` 配 5 节的队列 → `AAABBBAABB`）。
+            #
+            # 重复元素在这里是无害的噪声：`["A","A","B"]` 与 `["A","B"]` 同解。
+            preferred = next(
+                (t for t in order
+                 if cursors.get(t, 0) < len(queues.get(t, []))),
+                order[0],
+            )
+        else:
+            preferred = order[workout_i % len(order)]
         return [preferred] + [t for t in order if t != preferred]
 
     def tracks_exhausted() -> bool:
@@ -799,6 +845,31 @@ def set_track_order(
     freeze_order_prefix(store, as_of=as_of)
     store.setdefault("settings", {})["trackOrder"] = list(order)
     return store["settings"]["trackOrder"]
+
+
+def set_schedule_mode(
+    store: dict[str, Any], mode: str, *, as_of: date | None = None
+) -> str:
+    """改 ``settings.scheduleMode`` 的**唯一入口**：先冻前缀，再落新值。
+
+    和 ``set_track_order()`` 是同一条理由，不是抄的保险：**取课规则也是轮转的
+    一部分**。日历每次从 ``startDate`` 整条重算，`"rotate"` 和 `"sequential"`
+    对同一个槽位给的是不同的轨道，所以直接
+    ``settings["scheduleMode"] = "sequential"`` 会把早已过去的那些天换成别的课
+    ——一个字节的报错都没有，和 spec §7 修订框里那张 39~43 天的表一模一样。
+
+    spec §14.6 写的「和冻结前缀天然兼容，所以不需要迁移」只说对了后半句：
+    **不需要迁移是真的**（缺席即 rotate，老 store 逐字节不变），**天然兼容是
+    有前提的**——前缀得先存在。而真实库那份快照里根本没有 ``trackOrderPrefix``
+    这个键（它是 P4-C 之后才写出来的），所以「换模式」这个动作必须自己把它冻上。
+
+    幂等：连着换两次同一个值，前缀不变（``freeze_order_prefix`` 自己是幂等的）。
+    """
+    if mode not in SCHEDULE_MODES:
+        raise ValueError(f"没有这种排课模式: {mode}")
+    freeze_order_prefix(store, as_of=as_of)
+    store.setdefault("settings", {})["scheduleMode"] = mode
+    return mode
 
 
 def upcoming_slots(

@@ -24,6 +24,12 @@
      * 每次点击都发一次请求会让「把 A 挪到最后」在服务端排成三四个中间状态。
      */
     orderDraft: null,
+    /**
+     * 排课模式的草稿（P4-E）。null = 没在改，跟着服务端的
+     * `settings.scheduleMode` 走（那个键缺席就是 `"rotate"`）。
+     * 和 `orderDraft` 一起，在同一次「保存」里发出去。
+     */
+    modeDraft: null,
     /** 「自己排」那一档展开着没有（P4-D 的界面简化）。 */
     planManual: false,
     /**
@@ -1344,6 +1350,7 @@
     const opts = method === "DELETE" ? { method } : { method, body: JSON.stringify(body || {}) };
     state.data = await api(path, opts);
     state.orderDraft = null;
+    state.modeDraft = null;
     state.planManual = false;
     state.queueDraft = null;
     render();
@@ -1373,14 +1380,26 @@
   }
 
   /**
-   * 现在这份顺序属于哪种「排课模式」。
+   * 现在选的是哪一档排课模式。
    *
-   * 模式**不是存下来的字段**，是从 `trackOrder` 认出来的。存一个 mode 字段等于
-   * 有了两份事实（模式和顺序），它们迟早对不上；认一次是纯函数，永远不会。
+   * **前四档是从 `trackOrder` 认出来的，第五档是存下来的**，这不是自相矛盾：
+   * 「轮流来 / 偏重一个 / 只练一个 / 自己排」全是同一个字段 `trackOrder` 的不同
+   * 摆法，认一次是纯函数，多存一份就会对不上（P4-D 这么裁的，理由仍然成立）。
+   * 而「一个练完再练下一个」换的是**取课规则本身**（`build_forward_schedule`
+   * 取 `order` 里第一条还有课的，而不是按位置取模），`trackOrder` 里根本没有
+   * 能编码它的位置——硬编码进去的那种写法（把轨道重复到队列长度）会在用户改
+   * 队列长度的那一刻散架，spec §14.6 记着实测。所以它是 `settings.scheduleMode`。
+   *
+   * 两份事实并不重叠：模式管「怎么取」，顺序管「有哪些、谁先谁后」。
    */
+  function scheduleMode() {
+    return state.modeDraft || state.data.store.settings.scheduleMode || "rotate";
+  }
+
   function orderMode(order) {
     const uniq = [...new Set(order)];
     if (!order.length) return "none";
+    if (scheduleMode() === "sequential") return "sequential";
     if (uniq.length === 1) return "single";
     if (uniq.length === order.length) return "rotate";
     return "weighted";
@@ -1402,6 +1421,26 @@
   }
 
   /**
+   * 顺序执行的例子。念法和上面那个不一样是**故意的**。
+   *
+   * 逐格轮转的例子能靠「前 5 格」念出来，因为它就是按格重复的；顺序执行的重点
+   * 恰恰在于**那一截有多长不是固定的**（用户随时能加课删课）。照前 5 格念会念成
+   * 「FORGE 第1节 → 第2节 → 第3节 …」，看着像「只练 FORGE」。所以这里念的是
+   * 「整个练完，再换下一个」。
+   */
+  function sequentialExample(order) {
+    const uniq = [...new Set(order)];
+    if (!uniq.length) return "";
+    if (uniq.length === 1) return `${trackName(uniq[0])} 从头练到尾`;
+    return (
+      uniq
+        .slice(0, 3)
+        .map((tid) => `${trackName(tid)} 整个练完`)
+        .join(" → ") + (uniq.length > 3 ? " → …" : "")
+    );
+  }
+
+  /**
    * 「排课」卡：从哪天开始 + 怎么轮着来 + 每个片单练到哪了 + 改这一遍的课。
    *
    * spec §8.2：排课长在**计划页**，不新开页签——这里本来就是展示轮转结果的地方。
@@ -1419,11 +1458,18 @@
     const done = completedDays();
     const locked = done.length > 0;
     const order = currentOrder();
-    const dirty = !!state.orderDraft;
+    // 只换模式、一格顺序都没动，也得让「保存」亮起来——第五档和第一档的
+    // `trackOrder` 恰好是同一份，只看 `orderDraft` 会把它当成「没改」。
+    const dirty =
+      !!state.orderDraft ||
+      (!!state.modeDraft &&
+        state.modeDraft !== (settings.scheduleMode || "rotate"));
 
     const addable = activeTracks();
     const mode = orderMode(order);
     const modes = modeOptionsHtml(order, mode, addable);
+    const now =
+      mode === "sequential" ? sequentialExample(order) : orderExample(order);
 
     const rounds = Object.values(progress)
       .filter((p) => !p.archived)
@@ -1456,7 +1502,7 @@
         <h3 style="margin:18px 0 6px">② 怎么轮着来</h3>
         ${
           order.length
-            ? `<p class="note">现在是：<b>${escapeHtml(orderExample(order))}</b></p>`
+            ? `<p class="note">现在是：<b>${escapeHtml(now)}</b></p>`
             : `<p class="note">还没有片单参与排课。到「片库」页导入一个片单就会自动加进来。</p>`
         }
         ${modes}
@@ -1475,16 +1521,19 @@
   }
 
   /**
-   * 四种排课模式，每种都用**当前真实的片单名字**举个例子。
+   * 五种排课模式，每种都用**当前真实的片单名字**举个例子。
    *
-   * 四种全是同一个字段 `trackOrder` 的不同摆法，引擎按**位置**取 order，本来就
+   * 前四种是同一个字段 `trackOrder` 的不同摆法，引擎按**位置**取 order，本来就
    * 支持。这里只是把「摆法」翻译成用户听得懂的四句话，省掉「同一条轨道可以出现
    * 多次」这种要人自己推的规则。
    *
-   * 「一个练完再练下一个」（A 全部 30 节 → 再 B 全部 30 节）**故意不在这里**：
-   * 引擎今天做不到，`trackOrder` 是逐格轮转的，没有「先把这个练完」这个概念。
-   * 与其摆一个点了没反应的选项，不如不摆。要做得改 `build_forward_schedule`
-   * 的取课优先级，属于下一期。
+   * 第五种「一个练完再练下一个」是 P4-E 加的，它**不是**第五种摆法，而是
+   * `settings.scheduleMode` 换成了 `"sequential"`：引擎从「按位置轮转」改成
+   * 「取 order 里第一条还有课的」。P4-D 那一版这里写着「引擎做不到，所以不摆
+   * 这个选项」，那句话是错的——把一条轨道重复到它的队列长度就是顺序执行（`["A"]*5+["B"]*5`
+   * 配 5 节的队列 → `AAAAABBBBB`）。真正的问题是**那种写法把队列长度硬编码进了
+   * 顺序**，而 P4-D 刚让用户随时能改队列长度：改成 3 节就变成 `AAABBBAABB`，
+   * 不报错、不留痕。所以本期换的是规则，不是摆法。
    */
   function modeOptionsHtml(order, mode, addable) {
     if (!addable.length) return "";
@@ -1493,6 +1542,7 @@
     const rotate = ids.slice();
     const weighted = [lead, lead, ...ids.filter((t) => t !== lead)];
     const single = [lead];
+    const rest = ids.filter((t) => t !== lead);
 
     const card = (key, title, desc, sample) => `
       <label class="mode-card${mode === key ? " on" : ""}">
@@ -1520,6 +1570,18 @@
           ids.length > 1
             ? card("weighted", "偏重一个", `主要练「${trackName(lead)}」，其它的穿插着来。`,
                    orderExample(weighted))
+            : ""
+        }
+        ${
+          ids.length > 1
+            ? card(
+                "sequential",
+                "一个练完再练下一个",
+                `先把「${trackName(lead)}」从头到尾练完，再开始「${trackName(
+                  rest[0]
+                )}」。中途加课、删课都不用回来改这里。`,
+                sequentialExample([lead, ...rest])
+              )
             : ""
         }
         ${card("single", "只练一个", `这阵子只排「${trackName(lead)}」，其它的先放着。`,
@@ -1710,11 +1772,21 @@
         const lead = order[0] && ids.includes(order[0]) ? order[0] : ids[0];
         const pick = radio.value;
         state.planManual = pick === "manual";
+        // 前四档改的是 `trackOrder`，第五档改的是 `scheduleMode`。两个字段都得
+        // 有个确定的值：从顺序执行切回别的档时不把模式拨回 rotate，引擎还按
+        // 「第一条还有课的」取课，界面却在给「轮流来」打勾。
+        state.modeDraft = pick === "sequential" ? "sequential" : "rotate";
         if (pick === "rotate") state.orderDraft = ids.slice();
         if (pick === "weighted")
           state.orderDraft = [lead, lead, ...ids.filter((t) => t !== lead)];
         if (pick === "single") state.orderDraft = [lead];
         if (pick === "manual") state.orderDraft = [...order];
+        if (pick === "sequential")
+          // 顺序执行下重复元素是没意义的噪声（引擎取「第一条还有课的」，
+          // `["A","A","B"]` 与 `["A","B"]` 同解），去重之后界面才念得清楚。
+          state.orderDraft = [...new Set([...order, ...ids])].filter((t) =>
+            ids.includes(t)
+          );
         renderPlan();
       };
     });
@@ -1743,7 +1815,12 @@
 
     $("#order-save", root).onclick = async () => {
       try {
-        await planApi("/api/settings", "PATCH", { trackOrder: currentOrder() });
+        // 顺序和模式一起发：它们是同一个屏幕上的同一个决定，分两次发的话中间
+        // 那一瞬间存下来的是用户从没选过的组合（比如新顺序 + 旧模式）。
+        await planApi("/api/settings", "PATCH", {
+          trackOrder: currentOrder(),
+          scheduleMode: scheduleMode(),
+        });
         toast("排好了，明天开始按这个走");
       } catch (e) {
         toast(e.message);
@@ -1751,6 +1828,7 @@
     };
     $("#order-reset", root).onclick = () => {
       state.orderDraft = null;
+      state.modeDraft = null;
       state.planManual = false;
       renderPlan();
     };
