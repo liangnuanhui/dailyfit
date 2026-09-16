@@ -1,17 +1,17 @@
 r"""P2b-1 第二段（上）：路由抄进 `app/api/*.py` 之后的形状和行为。
 
 **口径（数字每次加删路由都要跟着改，见下面 `SPEC_TABLE` 前的账）：**
-`app/api/*.py` 里的 `@router.` **17** 条（auth 7 / state 4 / days 3 / library 3），
-加 `app/asgi.py` 的三条兜底（`/`、`/index.html`、`/{rel:path}`）= 实际注册的
-**20** 条 `APIRoute`，也正是 `SPEC_TABLE` 的行数；再加 `/static`
-（`Mount`，不是 `APIRoute`）= **21**。写这个文件时是 22 条。
+`app/api/*.py` 里的 `@router.` **22** 条（auth 7 / state 4 / days 3 / library 3 /
+plan 5），加 `app/asgi.py` 的三条兜底（`/`、`/index.html`、`/{rel:path}`）= 实际
+注册的 **25** 条 `APIRoute`，也正是 `SPEC_TABLE` 的行数；再加 `/static`
+（`Mount`，不是 `APIRoute`）= **26**。写这个文件时是 22 条。
 
-**别用 `grep '@router\.' app/api/` 数这 17 条**——它数出来是 **19**。多出来的两行都在
+**别用 `grep '@router\.' app/api/` 数这 22 条**——它数出来是 **24**。多出来的两行都在
 `app/api/deps.py`，都不是路由：`:114` 是 `store_guard` docstring 里的用法示例
 （`@router.get("/api/state")`），`:118` 是同一段正文里提到的 `@router.*`。
 以前 spec 和这个文件对不上的那笔 18/17 糊涂账，八成就是这么数出来的。
 要数就把行首钉死、并且绕开 `deps.py`：`grep -c '^@router\.' app/api/*.py`
-（auth 7 / state 4 / days 3 / library 3 = 17，`deps.py` 是 0）。
+（auth 7 / state 4 / days 3 / library 3 / plan 5 = 22，`deps.py` 是 0）。
 真正的权威还是下面 `SPEC_TABLE` 和 `test_*` 里对真实注册路由的断言——
 这些数字只是给读的人一个分母。
 
@@ -65,12 +65,13 @@ FREE = deps.UNLOCKED
 #                                 `POST /api/store/import`、`POST /api/sync/push`、
 #                                 `POST /api/sync/pull`）
 #   P3-B Google 登录 +2     19 行
-#   P3-C GitHub 登录 +2     21 行  ← 今天
+#   P3-C GitHub 登录 +2     21 行
+#   P4-C 编排 +5            26 行  ← 今天
 #
-# 这 21 行里 `/static/<rel>` 是 `StaticFiles` 挂载，没有 endpoint 函数，所以它不在这个
+# 这 26 行里 `/static/<rel>` 是 `StaticFiles` 挂载，没有 endpoint 函数，所以它不在这个
 # dict 里，由 `test_every_route_in_the_spec_table_is_registered` 单独断言。
-# 其余 **20** 行都在，也就是 `SPEC_TABLE` 的长度、以及实际注册的 `APIRoute` 条数。
-# 原编号保留，缺号处即删掉的那几条；P3-B / P3-C 新增的四条用 `+n` 编号。
+# 其余 **25** 行都在，也就是 `SPEC_TABLE` 的长度、以及实际注册的 `APIRoute` 条数。
+# 原编号保留，缺号处即删掉的那几条；P3-B / P3-C / P4-C 新增的九条用 `+n` 编号。
 SPEC_TABLE: dict[tuple[str, str], str] = {
     # #   方法      路径                              鉴权  锁
     ("GET", "/"): FREE,                                 # 1  否  无锁   asgi
@@ -100,6 +101,15 @@ SPEC_TABLE: dict[tuple[str, str], str] = {
     ("POST", "/api/days/complete"): FULL,               # 18 是  全程锁 api/days
     ("PATCH", "/api/days/{date_str}"): FULL,            # 22 是  全程锁 api/days
     #                     ↑ spec 里写作 `/api/days/<date>`
+    # P4-C 的五条编排路由（P4-B/C/D spec §8.1 前五条）。**五条全是全程锁**：纯本地
+    # 读—改—写，没有任何网络调用，所以既没有理由自管锁，更不许无锁——它们条条写
+    # store，标成无锁就是静默的丢失更新。第六条 `PATCH /api/tracks/{tid}/rounds/current`
+    # 是 P4-D 的，本期没有。
+    ("PATCH", "/api/settings"): FULL,                   # +5 是  全程锁 api/plan
+    ("POST", "/api/tracks"): FULL,                      # +6 是  全程锁 api/plan
+    ("PATCH", "/api/tracks/{tid}"): FULL,               # +7 是  全程锁 api/plan
+    ("DELETE", "/api/tracks/{tid}"): FULL,              # +8 是  全程锁 api/plan
+    ("POST", "/api/tracks/{tid}/rounds"): FULL,         # +9 是  全程锁 api/plan
 }
 
 # fastapi 自己注册的四条文档路由，不是我们的路由，不在表里。
@@ -199,8 +209,9 @@ def test_full_lock_routes_actually_wrap_the_handler():
 
 
 def test_every_route_in_the_spec_table_is_registered():
-    """spec §5 那张表（原 22 行 → P3-0 删 5 条后 17 行 → P3-B/P3-C 各 +2 后 21 行，
-    其中 20 行在 `SPEC_TABLE` 里、`/static` 单独查）：**多一条少一条都要红**。
+    """spec §5 那张表（原 22 行 → P3-0 删 5 条后 17 行 → P3-B/P3-C 各 +2 后 21 行
+    → P4-C +5 后 26 行，其中 25 行在 `SPEC_TABLE` 里、`/static` 单独查）：
+    **多一条少一条都要红**。
 
     §6 点名的迁移风险就是「路由是一条条手抄的，容易漏掉某个 `if path ==` 分支」。
     """
@@ -210,10 +221,10 @@ def test_every_route_in_the_spec_table_is_registered():
     mounts = [r for r in asgi_app.routes if isinstance(r, Mount) and r.path == "/static"]
     assert len(mounts) == 1, [getattr(r, "path", None) for r in asgi_app.routes]
 
-    # 21 = SPEC_TABLE 的 20 行 + `/static` 这个 Mount，也就是上面那笔账的今天值
+    # 26 = SPEC_TABLE 的 25 行 + `/static` 这个 Mount，也就是上面那笔账的今天值
     # （17 = P3-0 之后剩下的那张表；+2 = P3-B 的两条 Google 登录路由；
-    #  +2 = P3-C 的两条 GitHub 登录路由）。
-    assert len(SPEC_TABLE) + len(mounts) == 21
+    #  +2 = P3-C 的两条 GitHub 登录路由；+5 = P4-C 的五条编排路由）。
+    assert len(SPEC_TABLE) + len(mounts) == 26
 
 
 def test_routers_are_registered_before_the_bare_path_fallback():

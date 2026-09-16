@@ -143,6 +143,59 @@ class CompleteIn(BaseModel):
         return parse_iso_date(v)
 
 
+class SettingsPatch(BaseModel):
+    """`PATCH /api/settings`：开练日和轨道顺序。**部分更新文档**，规矩同 `DayPatch`。
+
+    handler 必须 `model_dump(exclude_unset=True)`：「没传 trackOrder」和「传了空
+    数组」是两件事，后者的意思是「把所有轨道都撤出排期」。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    startDate: str | None = None
+    trackOrder: list[str] | None = None
+
+    @field_validator("startDate")
+    @classmethod
+    def _iso(cls, v: Any) -> Any:
+        return parse_iso_date(v) if v is not None else v
+
+
+class TrackIn(BaseModel):
+    """`POST /api/tracks`：新建一条空轨道。队列由导入或「开新一遍」来填。"""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str = ""
+
+
+class TrackPatch(BaseModel):
+    """`PATCH /api/tracks/{tid}`：改名、归档 / 取消归档。"""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str | None = None
+    archived: bool | None = None
+
+
+class RoundIn(BaseModel):
+    """`POST /api/tracks/{tid}/rounds`：把这条轨道往前推一步。
+
+    三种形态，互斥（handler 按 `skipRemaining` → `skipCourses` → 开新一遍 判）：
+
+    * `{}` / `{"playlistId": …}` —— **开新一遍**：封存当前这一遍，开下一遍，
+      可选从片单拉模板。
+    * `{"skipCourses": n}` —— **标记为已练**：把接下来 n 节从队列里去掉。
+    * `{"skipRemaining": true}` —— **跳到下一遍**：把当前这一遍剩下的全去掉。
+
+    后两种是 spec §5.3 挪到本期的那个动作。它们**只删 `>= consumed_total` 的格子**，
+    所以过去逐字节不动；迁移当初拒绝替用户做这个决定，正是因为它该由用户点。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    playlistId: str | None = None
+    skipCourses: int | None = Field(default=None, ge=1)
+    skipRemaining: bool = False
+
+
 class DayPatch(BaseModel):
     """`PATCH /api/days/<date>` 的部分更新文档。**不是**判别联合。
 
