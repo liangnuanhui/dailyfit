@@ -67,7 +67,14 @@ from app.providers import (
     split_id,
     watch_url,
 )
-from app.schedule import materialize_rounds, open_round, set_track_order
+from app.schedule import (
+    consumed_total,
+    drop_slots,
+    materialize_rounds,
+    open_round,
+    set_track_order,
+    upcoming_slots,
+)
 
 # 三条都要鉴权（`/api/parse` 也要——见上面那段警告），所以挂在 router 上。
 router = APIRouter(tags=["library"], dependencies=[Depends(require_auth)])
@@ -259,6 +266,38 @@ def append_to_track(track: dict[str, Any], ids: list[str]) -> dict[str, Any]:
     return current
 
 
+def replace_track_remaining(
+    store: dict[str, Any], track: dict[str, Any], ids: list[str]
+) -> dict[str, Any]:
+    """把这条轨道**还没发出去的那截**换成 `ids`。已经发出去的那截一格不动。
+
+    名字里的 remaining 以前是假的。到 P4-C 为止这里是
+
+        current["queue"] = list(ids)
+        current["cursor"] = 0
+
+    ——**整遍换掉**，包括这一遍里已经排到日历上的那几格。日历每次都从 `startDate`
+    重算、没有任何东西钉在日期上，所以换掉的不只是未来：真实库上对轨道 B 用一次，
+    7 月 24 日以来 B 的每一天都变成别的课，不报错、没痕迹（handoff §8、spec §13.1）。
+    P4-D 顺手还掉它——否则页面上会多两个安全的编辑入口，而导入这条老路照旧能把
+    记录冲掉。
+
+    **「剩下的」是跨遍的。** 真实库的轨道 A 第 1 遍已封存却还剩一格没发出去，
+    那一格同样属于「剩下的」；只清当前这一遍会让它在替换之后从中间冒出来。
+    `upcoming_slots()` 给的正是整条流水线上 `>= consumed_total` 的那些格子。
+
+    **`cursor` 一格不动**，理由同「跳到下一遍」：它是这一遍喂给模拟的起点，
+    抬高或归零都会把已经发出去的课从流水线里抽走，整条日历往前塌。
+    """
+    materialize_rounds(track)
+    tid = track.get("id")
+    eaten = consumed_total(store, tid) if tid else 0
+    drop_slots(upcoming_slots(track, eaten))
+    current = open_round(track) or start_new_round(track)
+    current.setdefault("queue", []).extend(ids)
+    return current
+
+
 def _import_write(
     videos: list[dict[str, Any]],
     action: str,
@@ -328,9 +367,7 @@ def _import_write(
         # 进 `trackOrder`，否则同样是一条幽灵。
         tr = ensure_track(store, track_id, playlist.get("title"),
                           playlist_id=playlist.get("id"))
-        current = open_round(tr) or start_new_round(tr)
-        current["queue"] = list(ids)
-        current["cursor"] = 0
+        replace_track_remaining(store, tr, ids)
 
     save_store(store, user_id)
     payload = state_payload(store, user_id)

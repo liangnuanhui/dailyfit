@@ -1091,6 +1091,77 @@
       border-radius: 8px;
     }
 
+    /* `display: flex` 会盖过 `hidden` 属性——「自己排」没展开时那排格子还是看得见。 */
+    [hidden] { display: none !important; }
+
+    /* 排课模式：四选一。整张卡可点，不是只有那个小圆点（P4-D） */
+    .mode-list {
+      display: grid;
+      gap: 8px;
+      margin: 8px 0 4px;
+    }
+    .mode-card {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: var(--bg-elev);
+      border: 1px solid var(--line);
+      cursor: pointer;
+    }
+    .mode-card.on {
+      border-color: var(--acid);
+      background: var(--acid-dim);
+    }
+    .mode-card input { margin-top: 3px; accent-color: var(--acid); }
+    .mode-card b { font-size: 14px; }
+
+    /* 队列编辑器：灰掉的那几行就是「已经排出去，改不了」（P4-D） */
+    .queue-editor {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px dashed var(--line-strong);
+    }
+    .queue-list {
+      list-style: none;
+      margin: 8px 0 0;
+      padding: 0;
+      max-height: 340px;
+      overflow-y: auto;
+    }
+    .queue-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      font-size: 13px;
+    }
+    .queue-item + .queue-item { margin-top: 2px; }
+    .queue-item:not(.fixed) { background: var(--bg-elev); border-color: var(--line); }
+    .queue-item.fixed { color: var(--faint); }
+    .queue-no {
+      min-width: 22px;
+      text-align: right;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .queue-title {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .queue-acts { display: inline-flex; gap: 4px; }
+    .queue-acts .btn {
+      padding: 2px 7px;
+      font-size: 12px;
+      line-height: 1.4;
+      border-radius: 8px;
+    }
+
     /* Reduce motion for accessibility */
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {

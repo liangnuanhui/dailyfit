@@ -23,19 +23,20 @@ def consuming_slots(schedule: list[dict[str, Any]]) -> list[tuple[str, str, int]
     a stack of rounds, so that number is a position on the **concatenated** stream —
     ``app/schedule.py`` 的 ``track_slots()`` 把它翻译回「某一遍的某个下标」。
     A 并课 date appears once per course it pulls; history rows never consume.
+
+    **一格都不许漏，漏一格之后的每一格都是错的。** 这里数的是
+    ``row_consumed_tracks(row)``，不是 ``row_mains(row)``：顺延那天吃掉一格却
+    不出任何一节课，用 ``mains`` 数就一次都不循环，该轨道之后的所有下标整体
+    偏早一格（spec §12.1，P4-D 还的那笔债）。顺延日现在把它吃掉的那一格记在
+    行的 ``consumedSlots`` 里，``row_consumed_tracks`` 两种都认。
     """
-    from app.schedule import row_mains
+    from app.schedule import row_consumed_tracks
 
     counters: dict[str, int] = {}
     out: list[tuple[str, str, int]] = []
     for row in schedule:
-        if row.get("fromHistory") or not row.get("consumesTrack", True):
-            continue
         # A 并课 day consumes several slots, so it appears here more than once.
-        for entry in row_mains(row):
-            tid = entry.get("trackId")
-            if not tid:
-                continue
+        for tid in row_consumed_tracks(row):
             idx = counters.get(tid, 0)
             counters[tid] = idx + 1
             out.append((row["date"], tid, idx))
