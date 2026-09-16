@@ -1456,7 +1456,6 @@
     const settings = state.data.store.settings;
     const progress = state.data.progress || {};
     const done = completedDays();
-    const locked = done.length > 0;
     const order = currentOrder();
     // 只换模式、一格顺序都没动，也得让「保存」亮起来——第五档和第一档的
     // `trackOrder` 恰好是同一份，只看 `orderDraft` 会把它当成「没改」。
@@ -1483,21 +1482,7 @@
           动这里<b>只影响今天以后</b>，已经过去的日子一天都不会变。</p>
 
         <h3 style="margin:16px 0 6px">① 从哪天开始</h3>
-        <div class="import-box">
-          <input id="plan-start-date" type="date" value="${escapeHtml(
-            settings.startDate || ""
-          )}" ${locked ? "disabled" : ""} />
-          <button class="btn" type="button" id="plan-start-save" ${
-            locked ? "disabled" : ""
-          }>保存</button>
-        </div>
-        <p class="note">${
-          locked
-            ? `改不了了：已经有 ${done.length} 天打过卡（最早 ${escapeHtml(
-                done[0]
-              )}）。挪开始日期等于把这些天全部重算成别的课。真要改，先把那几天的完成标记取消。`
-            : "还没有打过卡的日子，随便改。"
-        }</p>
+        ${startDateStepHtml(settings, done)}
 
         <h3 style="margin:18px 0 6px">② 怎么轮着来</h3>
         ${
@@ -1518,6 +1503,42 @@
         <h3 style="margin:18px 0 6px">③ 每个片单练到哪了</h3>
         ${rounds || `<p class="note">还没有参与排课的片单。</p>`}
       </div>`;
+  }
+
+  /**
+   * ①「从哪天开始」：**能不能改，在看见它的那一刻就要能看出来。**
+   *
+   * P4-C/D 那一版不管锁没锁，都渲染一个日期选择器 + 一个「保存」，锁住时把它们
+   * 置灰、底下铺一段长错误文案。用户原话：「既然不能改，为什么还放在这里？！！！
+   * 不能改还放着是会增加使用者的成本的吧？」他是对的——**先邀请操作，再惩罚操作**
+   * 是最差的组合，置灰只是把惩罚提前到了鼠标悬停。
+   *
+   * 所以锁住时干脆不渲染控件：一行只读事实，外加一个很轻的「为什么？」。理由
+   * 折叠起来，因为它是**偶尔要查的解释**，不是**每次都要读的警告**——铺在页面上
+   * 只会让一个已经定下来的事实天天占三行。
+   *
+   * 服务端那个 409（`app/api/plan.py` 的 `start_date_lock`）一个字节都没动：
+   * 它挡的是绕过界面的调用，是最后一道防线，不是给人看的文案。
+   */
+  function startDateStepHtml(settings, done) {
+    const start = escapeHtml(settings.startDate || "");
+    if (done.length) {
+      return `
+        <p class="note" style="margin:0">开练日 <b>${start}</b> · 已固定</p>
+        <details class="note" style="margin:6px 0 0">
+          <summary style="cursor:pointer;opacity:.75">为什么？</summary>
+          <div style="margin:4px 0 0">这个日期是整张日历的起点，挪一天，
+            已经打过卡的 ${done.length} 天（最早 ${escapeHtml(done[0])}）就会
+            整体重算成别的课。要改的话，先把那几天的完成标记取消。</div>
+        </details>`;
+    }
+    /* 没锁：真能改的时候才给控件 */
+    return `
+      <div class="import-box">
+        <input id="plan-start-date" type="date" value="${start}" />
+        <button class="btn" type="button" id="plan-start-save">保存</button>
+      </div>
+      <p class="note">还没有打过卡的日子，随便改。</p>`;
   }
 
   /**
@@ -1632,10 +1653,31 @@
       .join("");
   }
 
+  /**
+   * 这一遍还差片单里的几节没排。**和队列编辑器里那个「一键补齐」数的是同一个数**
+   * ——它读的是 `state.queueDraft.queue`（从能编辑的那一遍拷出来的），这里没展开
+   * 编辑器，所以直接读同一遍的 `queue`。
+   *
+   * 算它是为了在**折叠状态下**也能说一句「下面有东西可点」：那个按钮埋在三层
+   * 点击之下（计划页 → 找到片单 → 点「改这一遍的课」才展开），而它解决的正是
+   * 用户最早提的那个问题（FORGE 片单 24 条，怎么只排了 19）。
+   */
+  function unplacedCount(p) {
+    const track = state.data.store.tracks?.[p.id];
+    const playlist = state.data.store.library?.playlists?.[track?.playlistId];
+    if (!playlist) return 0;
+    const rounds = track?.rounds || [];
+    const open = [...rounds].reverse().find((r) => !r.done);
+    if (!open) return 0;
+    const queue = open.queue || [];
+    return (playlist.videoIds || []).filter((v) => !queue.includes(v)).length;
+  }
+
   /** 一个片单：练到哪了 + 三个动作 + 「改这一遍的课」折叠区。 */
   function roundBlockHtml(p) {
     const nextTitle = p.next ? mainsHeadline(p.next) : "";
     const open = state.queueDraft && state.queueDraft.trackId === p.id;
+    const unplaced = open ? 0 : unplacedCount(p);
     return `
       <div class="track" data-track-round="${escapeHtml(p.id)}">
         <div class="track-top">
@@ -1647,6 +1689,12 @@
         <p class="note">${
           p.next ? `下一节：${escapeHtml(nextTitle)}` : "这个片单的课已经排完了"
         }</p>
+        ${
+          unplaced
+            ? `<p class="note" style="margin:2px 0 0;opacity:.85">片单里还有
+                 <b>${unplaced}</b> 节没排进这一遍 —— 点「改这一遍的课」可以一键补齐。</p>`
+            : ""
+        }
         <div class="top-actions" style="flex-wrap:wrap;gap:8px;margin-top:8px">
           <button class="btn ghost" type="button" data-round-act="edit"
                   data-round-track="${escapeHtml(p.id)}">${
@@ -1752,18 +1800,23 @@
 
   function bindArrangeCard() {
     const root = $("#view-plan");
-    if (!root || !$("#plan-start-date", root)) return;
+    // 认这张卡本身，**不要**认 `#plan-start-date`：开练日锁住之后那个输入框
+    // 根本不渲染（`startDateStepHtml`），拿它当判据会让整张卡一个按钮都不绑
+    // ——排课模式、顺序、队列编辑器全变成点了没反应的死按钮，还不报错。
+    if (!root || !$("#order-save", root)) return;
 
-    $("#plan-start-save", root).onclick = async () => {
-      const value = $("#plan-start-date", root).value;
-      if (!value) return toast("请选一个日期");
-      try {
-        await planApi("/api/settings", "PATCH", { startDate: value });
-        toast("开始日期改好了");
-      } catch (e) {
-        toast(e.message);
-      }
-    };
+    const startSave = $("#plan-start-save", root);
+    if (startSave)
+      startSave.onclick = async () => {
+        const value = $("#plan-start-date", root).value;
+        if (!value) return toast("请选一个日期");
+        try {
+          await planApi("/api/settings", "PATCH", { startDate: value });
+          toast("开始日期改好了");
+        } catch (e) {
+          toast(e.message);
+        }
+      };
 
     $$("input[name=plan-mode]", root).forEach((radio) => {
       radio.onchange = () => {
