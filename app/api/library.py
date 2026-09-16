@@ -67,7 +67,7 @@ from app.providers import (
     split_id,
     watch_url,
 )
-from app.schedule import materialize_rounds, open_round
+from app.schedule import materialize_rounds, open_round, set_track_order
 
 # 三条都要鉴权（`/api/parse` 也要——见上面那段警告），所以挂在 router 上。
 router = APIRouter(tags=["library"], dependencies=[Depends(require_auth)])
@@ -187,6 +187,11 @@ def ensure_track(
     轨道**已经存在**时名字和 `playlistId` 都不动：用户后来可能改过名，也可能自己
     往里接了别的片单（真实库的轨道 B 就叫「Level Up → HIIT Hard」），重新导入不该
     把这些改回去。
+
+    **进 order 走 `set_track_order()`**（P4-C）。以前这里是 `order.append(track_id)`
+    一句话，而 order 一长，`order[workout_i % len(order)]` 就给**过去每一格**换了
+    归属——真实库实测：导入一个新片单，64 个已过去的日子里 39 天的主课换掉了，
+    不报错、没痕迹。`set_track_order` 先把已经发出去的那截轮转钉下来再改。
     """
     tracks = store.setdefault("tracks", {})
     track = tracks.get(track_id) if track_id else None
@@ -206,7 +211,7 @@ def ensure_track(
         tracks[track_id] = track
     order = store.setdefault("settings", {}).setdefault("trackOrder", [])
     if track_id not in order:
-        order.append(track_id)
+        set_track_order(store, list(order) + [track_id])
     return track
 
 

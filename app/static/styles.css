@@ -1057,6 +1057,40 @@
       .day-cell { min-height: 84px; }
     }
 
+    /* 编排（P4-C）：轮转顺序那一排「格子」。
+       一格 = trackOrder 里的一个位置，同一条轨道可以占好几格，所以它显示的是
+       **位置**而不是轨道集合——去重会让 `["A","A","B"]` 看起来像 `["A","B"]`。 */
+    .order-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 4px;
+    }
+    .order-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 6px 8px;
+      border-radius: 10px;
+      background: var(--bg-elev);
+      border: 1px solid var(--line);
+      font-size: 13px;
+      max-width: 100%;
+    }
+    .order-chip b {
+      margin-right: 2px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 160px;
+    }
+    .order-chip .btn {
+      padding: 2px 7px;
+      font-size: 12px;
+      line-height: 1.4;
+      border-radius: 8px;
+    }
+
     /* Reduce motion for accessibility */
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {

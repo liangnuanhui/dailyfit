@@ -18,6 +18,12 @@
     auth: { authRequired: false, authenticated: true },
     /** True while a day mutation is in flight — blocks double submit. */
     busy: false,
+    /**
+     * 轮转顺序的草稿（P4-C）。null = 没在改，跟着服务端走。
+     * 每点一下 ↑ ↓ ＋ ✕ 只改这个数组，「保存顺序」才发一次 PATCH ——
+     * 每次点击都发一次请求会让「把 A 挪到最后」在服务端排成三四个中间状态。
+     */
+    orderDraft: null,
     /** Review page duration unit: "min" (default) or "h". */
     reviewUnit: "min",
     reviewRangeStart: "",
@@ -122,7 +128,7 @@
     updateSwapUi();
   }
 
-  function askConfirm(message) {
+  function askConfirm(message, okLabel = "交换") {
     return new Promise((resolve) => {
       const existing = $("#confirm-gate");
       if (existing) existing.remove();
@@ -134,7 +140,9 @@
           <p>${escapeHtml(message)}</p>
           <div class="confirm-actions">
             <button class="btn" type="button" data-confirm="no">取消</button>
-            <button class="btn primary" type="button" data-confirm="yes">交换</button>
+            <button class="btn primary" type="button" data-confirm="yes">${escapeHtml(
+              okLabel
+            )}</button>
           </div>
         </div>`;
       const finish = (ok) => {
@@ -1317,6 +1325,243 @@
     });
   }
 
+  /**
+   * 编排相关的写请求都走这里：发一次、换掉整份 state、重画。
+   *
+   * 五条路由（`PATCH /api/settings`、`POST|PATCH|DELETE /api/tracks…`）返回的都是
+   * 完整的 state payload，和 `/api/days/*` 一样，所以前端不需要自己算结果。
+   */
+  async function planApi(path, method, body) {
+    // DELETE 不带请求体：路由上没有 body 参数，带一个只是多一份让代理犯迷糊的机会。
+    const opts = method === "DELETE" ? { method } : { method, body: JSON.stringify(body || {}) };
+    state.data = await api(path, opts);
+    state.orderDraft = null;
+    render();
+  }
+
+  /** 已经打过卡的那些天——开练日锁不锁，界面照这个显示理由（服务端也拦一次）。 */
+  function completedDays() {
+    return Object.keys(state.data.store.days || {})
+      .filter((d) => state.data.store.days[d]?.completed)
+      .sort();
+  }
+
+  function trackName(tid) {
+    return state.data.store.tracks?.[tid]?.name || tid;
+  }
+
+  function currentOrder() {
+    return state.orderDraft || state.data.store.settings.trackOrder || [];
+  }
+
+  /**
+   * 「编排」卡：开练日 + 轮转顺序 + 每条轨道的「遍」。
+   *
+   * spec §8.2：编排长在**计划页**，不新开页签——这里本来就是展示 `trackOrder`
+   * 轮转结果的地方，编辑器长在它旁边最不需要解释。轨道的新建 / 改名 / 归档在
+   * 片库页（那里已经有轨道列表）。
+   */
+  function arrangeCardHtml() {
+    const settings = state.data.store.settings;
+    const progress = state.data.progress || {};
+    const done = completedDays();
+    const locked = done.length > 0;
+    const order = currentOrder();
+    const dirty = !!state.orderDraft;
+
+    const chips = order.length
+      ? order
+          .map(
+            (tid, i) => `
+        <span class="order-chip" data-chip="${i}">
+          <b>${escapeHtml(trackName(tid))}</b>
+          <button class="btn ghost" type="button" data-chip-act="left" data-chip-i="${i}"
+                  title="往前挪" ${i === 0 ? "disabled" : ""}>←</button>
+          <button class="btn ghost" type="button" data-chip-act="right" data-chip-i="${i}"
+                  title="往后挪" ${i === order.length - 1 ? "disabled" : ""}>→</button>
+          <button class="btn ghost" type="button" data-chip-act="dup" data-chip-i="${i}"
+                  title="再来一天">＋</button>
+          <button class="btn ghost" type="button" data-chip-act="del" data-chip-i="${i}"
+                  title="去掉这一格">✕</button>
+        </span>`
+          )
+          .join("")
+      : `<p class="note">还没有任何轨道参与排期。到片库页导入片单，或在下面加一条。</p>`;
+
+    const addable = Object.values(state.data.store.tracks || {}).filter(
+      (t) => !t.archived
+    );
+
+    const rounds = Object.values(progress)
+      .filter((p) => !p.archived)
+      .map((p) => {
+        const nextTitle = p.next ? mainsHeadline(p.next) : "";
+        return `
+        <div class="track" data-track-round="${escapeHtml(p.id)}">
+          <div class="track-top">
+            <strong>${escapeHtml(p.name || p.id)}</strong>
+            <span>第 ${p.roundNumber}/${p.roundCount} 遍 · ${p.roundCompletedCount}/${p.roundQueueLen}</span>
+          </div>
+          <p class="note">${
+            p.next
+              ? `下一节：${escapeHtml(nextTitle)}`
+              : "这条轨道的课已经排完了"
+          }</p>
+          <div class="top-actions" style="flex-wrap:wrap;gap:8px;margin-top:8px">
+            <button class="btn ghost" type="button" data-round-act="skipOne"
+                    data-round-track="${escapeHtml(p.id)}" ${p.next ? "" : "disabled"}>
+              这节我练过了</button>
+            <button class="btn ghost" type="button" data-round-act="skipRound"
+                    data-round-track="${escapeHtml(p.id)}" ${p.next ? "" : "disabled"}>
+              跳到下一遍</button>
+            <button class="btn" type="button" data-round-act="new"
+                    data-round-track="${escapeHtml(p.id)}">开新一遍</button>
+          </div>
+        </div>`;
+      })
+      .join("");
+
+    return `
+      <div class="card" style="margin-bottom:16px">
+        <div class="card-head"><h2>编排</h2></div>
+
+        <h3 style="margin:4px 0 8px">开练日</h3>
+        <div class="import-box">
+          <input id="plan-start-date" type="date" value="${escapeHtml(
+            settings.startDate || ""
+          )}" ${locked ? "disabled" : ""} />
+          <button class="btn" type="button" id="plan-start-save" ${
+            locked ? "disabled" : ""
+          }>保存</button>
+        </div>
+        <p class="note">${
+          locked
+            ? `已锁定：已经有 ${done.length} 天打过卡（最早 ${escapeHtml(
+                done[0]
+              )}）。挪开练日会把这些天整体重算成别的课，没法只影响以后。要改的话，先把那些完成标记取消。`
+            : "还没有打过卡的日子，随便改。"
+        }</p>
+
+        <h3 style="margin:18px 0 8px">轮转顺序</h3>
+        <p class="note">按顺序轮流出课。同一条轨道可以出现多次——「两天 A 一天 B」就是 A A B。
+          改动<b>从明天生效</b>，已经排过去的日子一天都不会变。</p>
+        <div class="order-chips">${chips}</div>
+        <div class="top-actions" style="flex-wrap:wrap;gap:8px;margin-top:10px">
+          ${
+            addable.length
+              ? `<select id="order-add" class="btn" style="padding:8px 10px">
+                   ${addable
+                     .map(
+                       (t) =>
+                         `<option value="${escapeHtml(t.id)}">${escapeHtml(
+                           t.name || t.id
+                         )}</option>`
+                     )
+                     .join("")}
+                 </select>
+                 <button class="btn ghost" type="button" id="order-add-btn">加一格</button>`
+              : ""
+          }
+          <button class="btn primary" type="button" id="order-save" ${
+            dirty ? "" : "disabled"
+          }>保存顺序</button>
+          <button class="btn ghost" type="button" id="order-reset" ${
+            dirty ? "" : "hidden"
+          }>放弃改动</button>
+        </div>
+
+        <h3 style="margin:18px 0 8px">遍</h3>
+        <p class="note">「这节我练过了」「跳到下一遍」只去掉<b>还没排出去</b>的课，
+          已经发生过的日子不受影响。</p>
+        ${rounds || `<p class="note">还没有在排期里的轨道。</p>`}
+      </div>`;
+  }
+
+  function bindArrangeCard() {
+    const root = $("#view-plan");
+    if (!root || !$("#plan-start-date", root)) return;
+
+    $("#plan-start-save", root).onclick = async () => {
+      const value = $("#plan-start-date", root).value;
+      if (!value) return toast("请选一个日期");
+      try {
+        await planApi("/api/settings", "PATCH", { startDate: value });
+        toast("开练日已更新");
+      } catch (e) {
+        toast(e.message);
+      }
+    };
+
+    $$("[data-chip-act]", root).forEach((btn) => {
+      btn.onclick = () => {
+        const i = +btn.dataset.chipI;
+        const order = [...currentOrder()];
+        const act = btn.dataset.chipAct;
+        if (act === "left" && i > 0) order.splice(i - 1, 0, order.splice(i, 1)[0]);
+        if (act === "right" && i < order.length - 1)
+          order.splice(i + 1, 0, order.splice(i, 1)[0]);
+        if (act === "dup") order.splice(i, 0, order[i]);
+        if (act === "del") order.splice(i, 1);
+        state.orderDraft = order;
+        renderPlan();
+      };
+    });
+
+    const addBtn = $("#order-add-btn", root);
+    if (addBtn)
+      addBtn.onclick = () => {
+        state.orderDraft = [...currentOrder(), $("#order-add", root).value];
+        renderPlan();
+      };
+
+    $("#order-save", root).onclick = async () => {
+      try {
+        await planApi("/api/settings", "PATCH", { trackOrder: currentOrder() });
+        toast("顺序已保存，从明天生效");
+      } catch (e) {
+        toast(e.message);
+      }
+    };
+    $("#order-reset", root).onclick = () => {
+      state.orderDraft = null;
+      renderPlan();
+    };
+
+    $$("[data-round-act]", root).forEach((btn) => {
+      btn.onclick = async () => {
+        const tid = btn.dataset.roundTrack;
+        const act = btn.dataset.roundAct;
+        const body =
+          act === "skipOne"
+            ? { skipCourses: 1 }
+            : act === "skipRound"
+              ? { skipRemaining: true }
+              : {};
+        if (act !== "skipOne") {
+          const ok = await askConfirm(
+            act === "skipRound"
+              ? `「${trackName(tid)}」这一遍剩下的课全部跳过？已经排过去的日子不受影响。`
+              : `给「${trackName(tid)}」开新一遍？现在这一遍会封存起来，不再往里加课。`,
+            act === "skipRound" ? "跳过" : "开新一遍"
+          );
+          if (!ok) return;
+        }
+        try {
+          await planApi(`/api/tracks/${encodeURIComponent(tid)}/rounds`, "POST", body);
+          toast(
+            act === "skipOne"
+              ? "已跳过这一节"
+              : act === "skipRound"
+                ? "已跳到下一遍"
+                : "已开新一遍"
+          );
+        } catch (e) {
+          toast(e.message);
+        }
+      };
+    });
+  }
+
   function renderPlan() {
     const byDate = dayMap();
     const year = state.calYear;
@@ -1441,6 +1686,7 @@
         </div>
         <p class="cal-legend">点日期看详情 · 桌面拖拽换天 · 「交换」点选换天 · 酸绿主课 · 蓝点加练 · 虚线休息</p>
       </div>
+      ${arrangeCardHtml()}
       <div class="card">
         <h2>排期列表 · ${year}-${String(month + 1).padStart(2, "0")}</h2>
         <div class="timeline">${
@@ -1451,6 +1697,7 @@
 
     bindOpen($("#view-plan"));
     bindCalInteractions();
+    bindArrangeCard();
     $("#cal-prev").onclick = () => {
       // keep swapPick across months so cross-month swap works on iPad
       state.calMonth -= 1;
@@ -1830,6 +2077,138 @@
     return sel ? sel.value : btn.dataset.track;
   }
 
+  /**
+   * 「轨道」卡：新建 / 改名 / 归档 / 删除（spec §8.2 —— 这些留在片库页）。
+   *
+   * 「删」和「归档」是两个按钮而不是一个，因为它们是两件事：练过的轨道只能归档，
+   * 硬删会让它发过课的那些天算不出内容来。哪一条能真删由服务端说了算
+   * （`progress[tid].deletable`），前端只是不去显示一个注定 409 的按钮。
+   */
+  function tracksCardHtml() {
+    const progress = state.data.progress || {};
+    const tracks = Object.values(state.data.store.tracks || {});
+    const rows = tracks
+      .map((t) => {
+        const p = progress[t.id] || {};
+        const badge = t.archived
+          ? `<span class="pill rest">已归档</span>`
+          : `<span class="pill acid">${p.roundCount || 1} 遍</span>`;
+        // 这里的「节」是**整条流水线**（各遍相加），和计划页那行「第 N 遍 · x/y」
+        // 不是一个口径——所以徽章写的是「共几遍」，不是「第几遍」，免得
+        // 「第 1 遍 · 41 节」这种一眼看去自相矛盾的组合。
+        return `
+        <div class="track" data-track-row="${escapeHtml(t.id)}">
+          <div class="track-top">
+            <strong>${escapeHtml(t.name || t.id)}</strong>
+            <span>${badge} 共 ${p.queueLen || 0} 节 · 已排出 ${p.consumedCount || 0}</span>
+          </div>
+          <div class="top-actions" style="flex-wrap:wrap;gap:8px;margin-top:8px">
+            <button class="btn ghost" type="button" data-track-rename="${escapeHtml(
+              t.id
+            )}">改名</button>
+            <button class="btn ghost" type="button" data-track-archive="${escapeHtml(
+              t.id
+            )}" data-archived="${t.archived ? "1" : "0"}">${
+              t.archived ? "取消归档" : "归档"
+            }</button>
+            ${
+              p.deletable
+                ? `<button class="btn danger" type="button" data-track-delete="${escapeHtml(
+                    t.id
+                  )}">删除</button>`
+                : `<span class="note">练过的轨道只能归档</span>`
+            }
+          </div>
+        </div>`;
+      })
+      .join("");
+
+    return `
+      <div class="card" style="margin-top:16px">
+        <div class="card-head"><h2>轨道</h2></div>
+        <p class="note">轨道就是「一条按顺序练下去的课」。导入片单会自动建一条；
+          也可以先建一条空的，再用计划页的「开新一遍」从片单拉模板。</p>
+        <div class="import-box" style="margin-bottom:12px">
+          <input id="track-new" type="text" placeholder="新轨道的名字" />
+          <button class="btn primary" type="button" id="track-new-btn">新建轨道</button>
+        </div>
+        ${rows || "<p style='color:var(--muted)'>暂无轨道</p>"}
+      </div>`;
+  }
+
+  function bindTracksCard() {
+    const root = $("#view-library");
+    const input = $("#track-new", root);
+    if (!input) return;
+
+    $("#track-new-btn", root).onclick = async () => {
+      const name = input.value.trim();
+      if (!name) return toast("给它起个名字");
+      try {
+        await planApi("/api/tracks", "POST", { name });
+        toast(`已新建「${name}」`);
+      } catch (e) {
+        toast(e.message);
+      }
+    };
+
+    $$("[data-track-rename]", root).forEach((btn) => {
+      btn.onclick = async () => {
+        const tid = btn.dataset.trackRename;
+        const name = prompt("轨道新名字", trackName(tid));
+        if (name === null) return;
+        if (!name.trim()) return toast("名字不能为空");
+        try {
+          await planApi(`/api/tracks/${encodeURIComponent(tid)}`, "PATCH", {
+            name: name.trim(),
+          });
+          toast("已改名");
+        } catch (e) {
+          toast(e.message);
+        }
+      };
+    });
+
+    $$("[data-track-archive]", root).forEach((btn) => {
+      btn.onclick = async () => {
+        const tid = btn.dataset.trackArchive;
+        const archived = btn.dataset.archived === "1";
+        if (!archived) {
+          const ok = await askConfirm(
+            `把「${trackName(tid)}」归档？它会退出排期，已经排过去的日子一天都不会变。`,
+            "归档"
+          );
+          if (!ok) return;
+        }
+        try {
+          await planApi(`/api/tracks/${encodeURIComponent(tid)}`, "PATCH", {
+            archived: !archived,
+          });
+          toast(archived ? "已取消归档" : "已归档");
+        } catch (e) {
+          toast(e.message);
+        }
+      };
+    });
+
+    $$("[data-track-delete]", root).forEach((btn) => {
+      btn.onclick = async () => {
+        const tid = btn.dataset.trackDelete;
+        const ok = await askConfirm(
+          `删除「${trackName(tid)}」？它一节课都还没排出去，所以删了不会动到任何记录。`,
+          "删除"
+        );
+        if (!ok) return;
+        try {
+          await planApi(`/api/tracks/${encodeURIComponent(tid)}`, "DELETE", null);
+          toast("已删除");
+        } catch (e) {
+          toast(e.message);
+        }
+      };
+    });
+  }
+
   function renderLibrary() {
     const playlists = Object.values(state.data.store.library?.playlists || {});
     const plHtml = playlists
@@ -1919,7 +2298,8 @@
           <h2>已入库 Playlist</h2>
           ${plHtml || "<p style='color:var(--muted)'>暂无</p>"}
         </div>
-      </div>`;
+      </div>
+      ${tracksCardHtml()}`;
 
     $("#parse-btn").onclick = async () => {
       const url = $("#parse-url").value.trim();
@@ -1972,6 +2352,8 @@
         }
       };
     });
+
+    bindTracksCard();
   }
 
   function renderAccount() {

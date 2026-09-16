@@ -431,12 +431,24 @@ def track_queue(track: dict[str, Any]) -> list[Any]:
     return [queue[i] for queue, i in track_slots(track)]
 
 
+def order_prefix(store: dict[str, Any]) -> list[str]:
+    """已经发出去的那截轮转：第 i 个训练槽位当初取的是哪条轨道。
+
+    见 ``freeze_order_prefix`` —— 这个键是「改 ``trackOrder`` 从明天生效」唯一的
+    实现手段。没有这个键（P4-C 之前的每一份 store）就是空列表，模拟的行为与
+    今天逐字节相同。
+    """
+    prefix = (store.get("settings") or {}).get("trackOrderPrefix")
+    return list(prefix) if isinstance(prefix, list) else []
+
+
 def build_forward_schedule(
     store: dict[str, Any],
     *,
     horizon_days: int = 400,
     until: date | None = None,
     cursors_out: dict[str, int] | None = None,
+    picks_out: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """
     Simulate calendar from startDate.
@@ -449,16 +461,39 @@ def build_forward_schedule(
     ``consumed_index()`` 要的就是这个数，而它**只能**从这一次模拟里拿——顺延
     （``shiftSchedule: False``）吃掉一格却不出任何一行课，照着返回的日历行数一遍
     的推算法会在那里少算一格。
+
+    ``picks_out``：每个被吃掉的槽位当初取的是哪条轨道，按槽位顺序。顺延吃掉的
+    那一格**也记**（它不出行，所以同样数不出来）。``freeze_order_prefix()`` 要
+    的就是这个序列。
+
+    ## 轨道轮转分两截：已经发出去的（``trackOrderPrefix``）和之后的（``trackOrder``）
+
+    没有前缀时 ``preferred = order[workout_i % len(order)]``，与 P4-B 逐字相同。
+    有前缀时，前 ``len(prefix)`` 个槽位照前缀走，之后才按 ``trackOrder`` 轮转。
+
+    **这是「改顺序从明天生效」唯一能兑现的方式。** 日历每次都从 ``startDate``
+    重算、没有任何东西钉在日期上（``days_ops.normalize_day_pin``），所以把
+    ``["B","A"]`` 改成 ``["A","B"]`` 会让**过去每一天**换一条轨道：真实库实测
+    64 个已过去的日子里 43 天的主课变了，无声无息。归档一条轨道（42/64）、
+    新导入一个片单让 ``trackOrder`` 长一格（39/64）都是同一个坑——后者在
+    P4-A 就已经存在了，本期一并堵上。
+
+    前缀钉的是**槽位**，不是日期：休息/顺延照样整体滑动，槽位跟着走。§10 那条
+    「休息/顺延/并课一行不动」因此仍然成立。
     """
     settings = store.get("settings", {})
     start = parse_date(settings.get("startDate", "2026-07-24"))
     order: list[str] = list(settings.get("trackOrder", ["B", "A"]))
+    prefix: list[str] = order_prefix(store)
     tracks = store.get("tracks", {})
 
     # working cursors (index into the round-by-round stream). 每遍的 cursor 已经在
     # `track_queue` 里吃掉了，所以这里从 0 起算。
-    cursors = {tid: 0 for tid in order}
-    queues = {tid: track_queue(tracks.get(tid, {})) for tid in order}
+    # 前缀里的轨道也要备好队列：归档之后它已经不在 `order` 里了，但它发出去的
+    # 那些日子还得渲染得出来。
+    involved = list(dict.fromkeys(order + prefix))
+    cursors = {tid: 0 for tid in involved}
+    queues = {tid: track_queue(tracks.get(tid, {})) for tid in involved}
 
     out: list[dict[str, Any]] = []
     d = start
@@ -466,21 +501,50 @@ def build_forward_schedule(
     end_limit = until or (start + timedelta(days=horizon_days))
     safety = 0
 
+    def candidates() -> list[str]:
+        """这一格优先取哪条轨道，取不到再顺着 `trackOrder` 找。
+
+        前缀之后仍然是 ``order[workout_i % len(order)]``，**槽位序号不重新起算**。
+        重新起算（``(workout_i - len(prefix)) % len(order)``）会让「今天刚导入的
+        第二个片单明天才轮到」变成「后天才轮到」：今天那一格已经冻给了第一条轨道，
+        轮转再从头开始，第一条就连着出两天。守着这条的是
+        `tests/test_tracks_from_playlists.py` 的
+        `test_a_second_playlist_becomes_a_second_track_and_both_reach_the_calendar`。
+        代价是改完顺序后头一个周期可能是从中间接上的（``["A","A","B"]`` 可能先
+        看到 A、B 再进入 A、A、B），稳态的比例不受影响。
+        """
+        if workout_i < len(prefix):
+            preferred = prefix[workout_i]
+        elif order:
+            preferred = order[workout_i % len(order)]
+        else:
+            return []
+        return [preferred] + [t for t in order if t != preferred]
+
     def tracks_exhausted() -> bool:
+        if workout_i < len(prefix):
+            tid = prefix[workout_i]
+            if cursors.get(tid, 0) < len(queues.get(tid, [])):
+                return False
         return all(cursors.get(tid, 0) >= len(queues.get(tid, [])) for tid in order)
 
-    def pull_course() -> tuple[str, str] | None:
-        """Take the next course off the alternating queues. None once all are spent."""
+    def take_slot() -> tuple[str, str] | None:
+        """吃掉一格，返回 (轨道, 视频 id)。全空了就是 None。"""
         nonlocal workout_i
-        preferred = order[workout_i % len(order)]
-        for tid in [preferred] + [t for t in order if t != preferred]:
+        for tid in candidates():
             q = queues.get(tid, [])
             c = cursors.get(tid, 0)
             if c < len(q):
                 cursors[tid] = c + 1
                 workout_i += 1
+                if picks_out is not None:
+                    picks_out.append(tid)
                 return tid, q[c]
         return None
+
+    def pull_course() -> tuple[str, str] | None:
+        """Take the next course off the alternating queues. None once all are spent."""
+        return take_slot()
 
     def emit_custom(date_str: str, d: date, rec: dict[str, Any]) -> dict[str, Any]:
         main = video_view(store, rec.get("mainOverrideVideoId"))
@@ -520,15 +584,10 @@ def build_forward_schedule(
             # shiftSchedule False: skip one queue slot so the plan does not stretch.
             shift = rec.get("shiftSchedule", True)
             if shift is False and not tracks_exhausted():
-                preferred = order[workout_i % len(order)]
-                candidates = [preferred] + [t for t in order if t != preferred]
-                for tid in candidates:
-                    q = queues.get(tid, [])
-                    c = cursors.get(tid, 0)
-                    if c < len(q):
-                        cursors[tid] = c + 1
-                        workout_i += 1
-                        break
+                # 顺延吃掉一格却不出任何一行课 —— 走同一个 `take_slot()`，所以
+                # `picks_out` 也记得住它。数日历行数的推算法正是在这里少一格
+                # （`consuming_slots` 那笔既有债，spec §12.1）。
+                take_slot()
             # 加了就算: a rest day carrying 加练 counts as training on its own,
             # no manual 标记完成 needed. Derived here only — the store record and
             # the queue semantics (顺延 / 跳过) stay exactly as they were.
@@ -629,6 +688,20 @@ def build_forward_schedule(
     return out
 
 
+def consumed_total(
+    store: dict[str, Any], track_id: str, *, as_of: date | None = None
+) -> int:
+    """模拟到 ``as_of``（默认今天），这条轨道**整条流水线**上被吃掉了几格。
+
+    下标口径是 ``track_slots()`` 返回的那条流水线（各遍首尾相接、每遍的 ``cursor``
+    已经吃掉），所以 ``track_slots(track)[consumed_total:]`` 正好是「还没发出去
+    的那些格子」——本期所有编排动作的下界。
+    """
+    cursors: dict[str, int] = {}
+    build_forward_schedule(store, until=as_of or date.today(), cursors_out=cursors)
+    return int(cursors.get(track_id, 0))
+
+
 def consumed_index(
     store: dict[str, Any], track_id: str, *, as_of: date | None = None
 ) -> int:
@@ -640,10 +713,7 @@ def consumed_index(
     返回值是 ``open_round()["queue"]`` 上的下标：小于它的位置已经发出去过，只读。
     模拟还没走到当前这一遍时返回这一遍的起点（整遍都还能改），走过头了就是整遍长度。
     """
-    as_of = as_of or date.today()
-    cursors: dict[str, int] = {}
-    build_forward_schedule(store, until=as_of, cursors_out=cursors)
-    eaten = int(cursors.get(track_id, 0))
+    eaten = consumed_total(store, track_id, as_of=as_of)
 
     track = (store.get("tracks") or {}).get(track_id) or {}
     current = open_round(track)
@@ -658,6 +728,95 @@ def consumed_index(
     queue = current.get("queue") or []
     start = max(0, min(int(current.get("cursor") or 0), len(queue)))
     return min(len(queue), start + max(0, eaten - before))
+
+
+# ---------------------------------------------------------------------------
+# 编排（P4-C）—— 每一个动作都只许碰「还没发出去的那截」
+# ---------------------------------------------------------------------------
+
+
+def freeze_order_prefix(store: dict[str, Any], *, as_of: date | None = None) -> list[str]:
+    """把「已经发出去的那截轮转」钉下来，写进 ``settings.trackOrderPrefix``。
+
+    **改 ``trackOrder`` 之前必须先调它**，否则改动会往回重写用户的训练记录。
+    实测（真实库副本，2026-09-16，64 个已过去的日子）：
+
+        ["B","A"] → ["A","B"]        43 天的主课变了
+        ["B","A"] → ["B","A","A"]    41 天
+        归档 A（从 order 里拿掉）      42 天
+        新导入一个片单（order 长一格） 39 天   ← P4-A 起就有，本期一并堵上
+
+    一个字节的报错都没有：日历每次都从 ``startDate`` 重算，轮转是
+    ``order[workout_i % len(order)]``，换了 order 就是换了每一格的归属。
+
+    幂等：order 没变、日记录没变时，再冻一次拿到的是同一串。用户事后把过去某天
+    改成休息，前缀会跟着缩短——那一截本来就没发生过，缩短是对的。
+    """
+    picks: list[str] = []
+    build_forward_schedule(store, until=as_of or date.today(), picks_out=picks)
+    store.setdefault("settings", {})["trackOrderPrefix"] = picks
+    return picks
+
+
+def set_track_order(
+    store: dict[str, Any], order: list[str], *, as_of: date | None = None
+) -> list[str]:
+    """改 ``settings.trackOrder`` 的**唯一入口**：先冻前缀，再落新顺序。
+
+    这是 ``ensure_track`` 那条「建轨道和进 order 是同一个动作」的姊妹条款。
+    绕过它直接 ``settings["trackOrder"] = [...]``（重排、归档、删除、导入新片单
+    都会想这么干）就是上面那张表里的 39~43 天。
+
+    允许重复元素：``["A","A","B"]`` 就是「两天 A 一天 B」（spec §7.1），引擎按
+    **位置**索引 order，本来就支持。
+    """
+    freeze_order_prefix(store, as_of=as_of)
+    store.setdefault("settings", {})["trackOrder"] = list(order)
+    return store["settings"]["trackOrder"]
+
+
+def upcoming_slots(
+    track: dict[str, Any], consumed: int
+) -> list[tuple[dict[str, Any], int]]:
+    """还没发出去的那些格子，按顺序，表示成 ``(那一遍, 该遍 queue 里的下标)``。
+
+    ``consumed`` 是 ``consumed_total()``。返回列表里的每一格都 **>= 已消耗边界**，
+    所以删掉它们不会动到日历上任何一个过去的日子。
+    """
+    out: list[tuple[dict[str, Any], int]] = []
+    seen = 0
+    for rnd in track_rounds(track):
+        queue = rnd.get("queue")
+        if not isinstance(queue, list):
+            continue
+        start = max(0, min(int(rnd.get("cursor") or 0), len(queue)))
+        for i in range(start, len(queue)):
+            if seen >= consumed:
+                out.append((rnd, i))
+            seen += 1
+    return out
+
+
+def drop_slots(slots: list[tuple[dict[str, Any], int]]) -> int:
+    """把这些格子从各自的 queue 里删掉。**从后往前删**，否则下标边删边错位。"""
+    for rnd, i in sorted(slots, key=lambda s: s[1], reverse=True):
+        queue = rnd.get("queue") or []
+        if 0 <= i < len(queue):
+            del queue[i]
+    return len(slots)
+
+
+def current_round(track: dict[str, Any], consumed: int) -> dict[str, Any] | None:
+    """模拟此刻站在哪一遍里 —— 拥有下一个待发格子的那一遍。
+
+    **不是** ``open_round()``。真实库的轨道 A 第 1 遍已封存（22 格）而模拟才走到
+    第 21 格：站着的是第 1 遍，能编辑的是第 2 遍。「跳到下一遍」要跳的是前者。
+    """
+    ahead = upcoming_slots(track, consumed)
+    if ahead:
+        return ahead[0][0]
+    rounds = track_rounds(track)
+    return rounds[-1] if rounds else None
 
 
 def build_schedule(
@@ -698,10 +857,17 @@ def track_progress(store: dict[str, Any], schedule: list[dict[str, Any]] | None 
 
     总量那几个数按**整条流水线**算（各遍相加），口径与 v3 逐字相同；``round*``
     那几个按**遍**算，页面显示的是后者。
+
+    ``archived`` / ``consumedCount`` / ``deletable`` 是 P4-C 的编排界面要的：
+    哪条轨道还在排期、已经发出去几格、能不能真删。``deletable`` 的判据是
+    **一格都没发出去过**（外加没有老历史），不是「没打过卡」——已经在日历上露过面
+    的轨道一删，那些天就算不出课来了（spec §7 的「删轨道（练过的）→ 归档」）。
     """
     schedule = schedule if schedule is not None else build_schedule(store)
     order = store.get("settings", {}).get("trackOrder", ["B", "A"])
     tracks = store.get("tracks", {})
+    eaten: dict[str, int] = {}
+    build_forward_schedule(store, until=date.today(), cursors_out=eaten)
     result = {}
     for tid in tracks:
         rounds = track_rounds(tracks[tid])
@@ -760,6 +926,10 @@ def track_progress(store: dict[str, Any], schedule: list[dict[str, Any]] | None 
             "roundCompletedCount": round_done,
             "roundRemaining": max(0, round_len - round_done),
             "roundPercent": round(100 * round_done / round_len, 1) if round_len else 0,
+            "archived": bool(tracks[tid].get("archived")),
+            "playlistId": tracks[tid].get("playlistId"),
+            "consumedCount": int(eaten.get(tid, 0)),
+            "deletable": not eaten.get(tid, 0) and not hist,
         }
     # preserve order
     ordered = {tid: result[tid] for tid in order if tid in result}

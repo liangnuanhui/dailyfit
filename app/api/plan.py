@@ -1,0 +1,305 @@
+"""编排：`/api/settings` 和 `/api/tracks*`（P4-C，spec §8.1 前五条）。
+
+| 路由 | 鉴权 | 锁 | 用途 |
+| --- | --- | --- | --- |
+| `PATCH /api/settings` | 是 | **全程锁** | `startDate`、`trackOrder` |
+| `POST /api/tracks` | 是 | **全程锁** | 新建空轨道 |
+| `PATCH /api/tracks/{tid}` | 是 | **全程锁** | 重命名、归档 / 取消归档 |
+| `DELETE /api/tracks/{tid}` | 是 | **全程锁** | 真删（仅无历史时） |
+| `POST /api/tracks/{tid}/rounds` | 是 | **全程锁** | 开新一遍 / 跳到下一遍 |
+
+五条都是纯本地「读—改—写」、一个网络调用都不做，所以是 `@store_guard`。
+**不要**改成 `@self_locked`：那是给「先慢调用、后短写」的两段式路由的
+（`/api/library/import`），这五条里没有慢调用，自管锁只会多一份丢失更新的机会
+（`app/api/deps.py` 的两条警告）。
+
+第六条 `PATCH /api/tracks/{tid}/rounds/current`（改当前这遍的队列）是 P4-D 的，
+本期不做。
+
+===========================================================================
+# 这个模块只有一条不变量，五条路由都在守它
+
+    任何编排动作都只许改「还没发出去的那截」。已经排过去的日子逐字节不动。
+
+难点在于**日历里没有任何东西钉在日期上**（`days_ops.normalize_day_pin`）：每次
+请求都从 `startDate` 重新模拟，轨道轮转是 `order[workout_i % len(order)]`。于是
+
+* 改 `trackOrder`、
+* 归档一条轨道（= 把它从 `trackOrder` 里拿掉）、
+* 新建 / 导入一条轨道（= 让 `trackOrder` 长一格），
+
+**每一件都会把过去每一格的归属换掉**，不报错、不留痕。真实库副本实测
+（2026-09-16，64 个已过去的日子）：43 / 42 / 39 天的主课会变。
+
+所以本模块**从不直接给 `settings["trackOrder"]` 赋值**，一律走
+`schedule.set_track_order()`：它先把已经发出去的那截轮转冻进
+`settings.trackOrderPrefix`，再落新顺序。这是「改顺序从明天生效」（spec §7 第一行）
+唯一能兑现的方式——spec 写的「已消耗格子不回头重算」在现有引擎上不成立，因为
+根本没有「已消耗格子」这个东西，只有每次重算的一整条模拟。
+
+同理，队列侧的动作（跳到下一遍 / 标记为已练）只删 `>= consumed_total` 的格子，
+`cursor` **一格都不动**：`cursor` 是模拟的**起点**，抬高它等于把已经发出去的课
+从流水线里抽走，整条日历往前塌一格。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException
+
+from app import auth
+from app.api.deps import require_auth, store_guard, token_from
+from app.api.library import ensure_track, start_new_round
+from app.api.schemas import RoundIn, SettingsPatch, TrackIn, TrackPatch
+from app.models import load_store, save_store
+from app.payloads import state_payload
+from app.schedule import (
+    consumed_total,
+    current_round,
+    drop_slots,
+    materialize_rounds,
+    open_round,
+    set_track_order,
+    upcoming_slots,
+)
+
+router = APIRouter(tags=["plan"], dependencies=[Depends(require_auth)])
+
+
+# ---------------------------------------------------------------------------
+# 共用零件
+# ---------------------------------------------------------------------------
+
+
+def _saved(store: dict[str, Any], user_id: str, token: str | None) -> dict[str, Any]:
+    save_store(store, user_id)
+    payload = state_payload(store, user_id)
+    payload["auth"] = auth.auth_status(token)
+    return payload
+
+
+def _track_or_404(store: dict[str, Any], tid: str) -> dict[str, Any]:
+    track = (store.get("tracks") or {}).get(tid)
+    if track is None:
+        raise HTTPException(404, {"error": "not found"})
+    return track
+
+
+def start_date_lock(store: dict[str, Any]) -> str | None:
+    """挪开练日会毁掉什么 —— 没有就是 None。
+
+    改 `startDate` 等于把整条模拟平移，**没有只影响未来的改法**：每一天取的还是
+    同一条流水线上的同一格，只是落在别的日期上。所以 spec §7 的裁定是「有任何一天
+    打过卡之后锁死，界面要给出理由」，理由由这里给。
+
+    判据是**打过卡**（`days[*].completed`），不是「有没有 days 记录」：只排过没练过
+    的日子没什么可毁的，新账号因此照样随便改。
+    """
+    done = sorted(d for d, rec in (store.get("days") or {}).items()
+                  if rec.get("completed"))
+    if not done:
+        return None
+    return (f"已经有 {len(done)} 天打过卡（最早 {done[0]}）。改开练日会把这些日子"
+            f"整体重算成别的课，没法只影响以后。要改的话，先把那些完成标记取消。")
+
+
+# ---------------------------------------------------------------------------
+# 路由
+# ---------------------------------------------------------------------------
+
+
+@router.patch("/api/settings")
+@store_guard
+def patch_settings(
+    patch: SettingsPatch | None = None,
+    user_id: str = Depends(require_auth),
+    token: str | None = Depends(token_from),
+):
+    """开练日 + 轨道顺序。**部分更新**，没传的字段一个都不许碰。
+
+    `trackOrder` 允许重复元素：`["A","A","B"]` = 两天 A 一天 B（spec §7.1）。
+    引擎按**位置**索引 order，本来就支持任意条，缺的一直是这个入口。
+    """
+    data = patch.model_dump(exclude_unset=True) if patch is not None else {}
+    store = load_store(user_id)
+
+    if "startDate" in data:
+        if not data["startDate"]:
+            raise ValueError("开练日不能为空")
+        reason = start_date_lock(store)
+        if reason:
+            raise HTTPException(409, {"error": reason})
+        store.setdefault("settings", {})["startDate"] = data["startDate"]
+
+    if "trackOrder" in data:
+        order = list(data["trackOrder"] or [])
+        tracks = store.get("tracks") or {}
+        for tid in order:
+            if tid not in tracks:
+                raise ValueError(f"没有这条轨道: {tid}")
+            if tracks[tid].get("archived"):
+                raise ValueError(f"「{tracks[tid].get('name') or tid}」已归档，"
+                                 "先取消归档再放回顺序里")
+        set_track_order(store, order)
+
+    return _saved(store, user_id, token)
+
+
+@router.post("/api/tracks")
+@store_guard
+def create_track(
+    body: TrackIn | None = None,
+    user_id: str = Depends(require_auth),
+    token: str | None = Depends(token_from),
+):
+    """新建一条空轨道。
+
+    走的还是 `ensure_track()` 那唯一一道门——建轨道和进 `trackOrder` 必须是同一个
+    动作，否则就是一条日历上永远不出现、却在进度条里看得见的**幽灵轨道**
+    （`app/api/library.py` 的长注释）。
+    """
+    name = ((body or TrackIn()).name or "").strip()
+    if not name:
+        raise ValueError("轨道要有名字")
+    store = load_store(user_id)
+    ensure_track(store, None, name)
+    return _saved(store, user_id, token)
+
+
+@router.patch("/api/tracks/{tid}")
+@store_guard
+def patch_track(
+    tid: str,
+    patch: TrackPatch | None = None,
+    user_id: str = Depends(require_auth),
+    token: str | None = Depends(token_from),
+):
+    """重命名、归档 / 取消归档。
+
+    **归档要把 `trackOrder` 里的全部出现位置都摘掉**，不是第一个——order 现在允许
+    重复元素，残留一个位置就是一条「已归档却还在出课」的轨道。这是 `ensure_track`
+    那条幽灵轨道不变量的镜像，`tests/test_plan_editing.py` 两头都钉了。
+
+    队列和各遍一个字节都不动：归档是「不再排期」，不是「删掉」——硬删会让历史上
+    那几天算不出课来（spec §7）。
+    """
+    data = patch.model_dump(exclude_unset=True) if patch is not None else {}
+    store = load_store(user_id)
+    track = _track_or_404(store, tid)
+
+    if "name" in data:
+        name = (data["name"] or "").strip()
+        if not name:
+            raise ValueError("轨道要有名字")
+        track["name"] = name
+
+    if "archived" in data:
+        archived = bool(data["archived"])
+        track["archived"] = archived
+        order = list((store.get("settings") or {}).get("trackOrder") or [])
+        if archived:
+            set_track_order(store, [t for t in order if t != tid])
+        elif tid not in order:
+            set_track_order(store, order + [tid])
+
+    return _saved(store, user_id, token)
+
+
+@router.delete("/api/tracks/{tid}")
+@store_guard
+def delete_track(
+    tid: str,
+    user_id: str = Depends(require_auth),
+    token: str | None = Depends(token_from),
+):
+    """真删 —— **只在这条轨道一格都没发出去过的时候**。
+
+    判据是 `consumed_total() == 0`（外加没有 `history` 那套 `startDate` 之前的
+    老记录），不是「没打过卡」：已经在日历上露过面的轨道一删，那些天就算不出课来，
+    历史被静默改写。练过的轨道走归档（spec §7）。
+
+    这条判据顺带保证了删除不会留下悬空的冻结前缀：前缀记的是**真的被取用过**的
+    轨道，一格都没发出去过的轨道不可能出现在里面。
+    """
+    store = load_store(user_id)
+    track = _track_or_404(store, tid)
+    name = track.get("name") or tid
+
+    if track.get("history") or consumed_total(store, tid):
+        raise HTTPException(409, {"error": (
+            f"「{name}」已经排进过日历，删掉的话那几天就算不出课来了。"
+            "改用「归档」：它会退出排期，已有的记录留着。")})
+
+    order = list((store.get("settings") or {}).get("trackOrder") or [])
+    set_track_order(store, [t for t in order if t != tid])
+    store["tracks"].pop(tid, None)
+    return _saved(store, user_id, token)
+
+
+@router.post("/api/tracks/{tid}/rounds")
+@store_guard
+def post_round(
+    tid: str,
+    body: RoundIn | None = None,
+    user_id: str = Depends(require_auth),
+    token: str | None = Depends(token_from),
+):
+    """把这条轨道往前推一步：开新一遍 / 跳到下一遍 / 标记为已练。
+
+    后两个是 spec §5.3 从迁移里挪出来的那个动作。迁移**故意没做**它：该退几格
+    取决于模拟今天走到哪，而那个位置每天在动，迁移的产物会随运行日期漂移；更要紧
+    的是「我这几节早练过了」是用户知情才该做的决定。
+
+    ## 为什么跳过是「删掉未来的格子」，不是「抬高 cursor」
+
+    `cursor` 是**这一遍喂给模拟的起点**，它前面的格子压根不在流水线上。抬高它
+    等于把已经发出去的课从流水线里抽走，后面所有课整体前移一格——日历上每一个
+    过去的日子都换一节课。删 `>= consumed_total` 的格子则只动未来。
+
+    ## 「当前这一遍」不是 `open_round()`
+
+    真实库轨道 A：第 1 遍 22 格、迁移时封存，模拟走到第 21 格；`open_round()` 给的
+    是第 2 遍，而用户要跳过的那一格在第 1 遍里。所以跳过用的是
+    `current_round()`——模拟此刻站着的那一遍。**封存保护的是已经发出去的那截，
+    不是整条队列**：跳过只删未来的格子，`done` 仍然挡着「往里加课」和 P4-D 的
+    队列编辑器。（这一条是 spec §5.3 与 §7「改已封存的遍 → 不提供入口」打架处的
+    裁定，见测试同名用例。）
+    """
+    body = body or RoundIn()
+    store = load_store(user_id)
+    track = _track_or_404(store, tid)
+    materialize_rounds(track)
+    eaten = consumed_total(store, tid)
+
+    if body.skipRemaining:
+        standing = current_round(track, eaten)
+        ahead = [(rnd, i) for rnd, i in upcoming_slots(track, eaten) if rnd is standing]
+        drop_slots(ahead)
+        if standing is open_round(track):
+            start_new_round(track)
+        return _saved(store, user_id, token)
+
+    if body.skipCourses:
+        drop_slots(upcoming_slots(track, eaten)[: body.skipCourses])
+        return _saved(store, user_id, token)
+
+    template: list[str] = []
+    playlist_id = body.playlistId or track.get("playlistId")
+    if playlist_id:
+        playlist = (store.get("library") or {}).get("playlists", {}).get(playlist_id)
+        if playlist is None:
+            if body.playlistId:
+                raise ValueError(f"片库里没有这个片单: {playlist_id}")
+        else:
+            template = [v for v in (playlist.get("videoIds") or [])]
+
+    current = open_round(track)
+    if current is not None and not (current.get("queue") or []):
+        # 连点两次「开新一遍」不该攒出一叠空遍：空的那一遍就地用掉。
+        fresh = current
+    else:
+        fresh = start_new_round(track)
+    if template:
+        fresh["queue"] = list(template)
+    return _saved(store, user_id, token)
