@@ -394,11 +394,10 @@ def test_progress_reports_which_round_you_are_on():
                                         "completed": True, "extras": [], "note": ""}
         d += timedelta(days=1)
 
+    # 一共 24 节（5 条历史 + 19 节前向），越过第 1 遍那 22 格落在第 2 遍第 2 节。
     p = track_progress(store)["A"]
-    assert p["completedCount"] == 24
     assert (p["roundNumber"], p["roundCompletedCount"], p["roundQueueLen"]) == (2, 2, 19)
     assert p["roundCount"] == 2
-    assert p["roundRemaining"] == 17
 
 
 def test_progress_on_a_single_round_track_is_that_round():
@@ -407,13 +406,10 @@ def test_progress_on_a_single_round_track_is_that_round():
     assert (p["roundCount"], p["roundNumber"], p["roundQueueLen"]) == (1, 1, 3)
 
 
-def test_progress_keeps_every_number_the_old_line_printed():
-    """老口径的键一个都不能少——`scripts/diff_render.py` 和迁移验收都在读它们。"""
+def test_progress_still_reports_the_whole_pipeline_length():
+    """页面按遍报进度，但「片库」页那个「共 N 节」读的还是整条流水线的 `queueLen`。"""
     store = _store("2026-07-24", A=[_round(1, ["yt:a1", "yt:a2"])])
     p = track_progress(store)["A"]
-    for key in ("queueLen", "historyCount", "forwardCompletedCount", "completedCount",
-                "placedCount", "remaining", "totalCount", "percent", "next"):
-        assert key in p, key
     assert p["queueLen"] == 2
 
 

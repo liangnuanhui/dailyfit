@@ -148,7 +148,7 @@ def test_a_track_missing_from_the_track_order_is_silently_dropped():
     assert not [v for v in scheduled if v.startswith("yt:c")], "C 竟然排出来了？"
     # 而且一声不吭：C 还在 store 里，进度条还在统计它。
     assert "C" in store["tracks"]
-    assert track_progress(store)["C"]["remaining"] == 2
+    assert track_progress(store)["C"]["queueLen"] == 2
 
 
 def test_a_second_playlist_becomes_a_second_track_and_both_reach_the_calendar():

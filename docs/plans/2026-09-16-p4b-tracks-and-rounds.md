@@ -66,6 +66,10 @@ remaining      = len(queue) - forwardCompleted
 **口径是错的**：它按设计只认得一条 41 格的长队列，于是把「23 集练两遍」报成
 「一套 46 节的课」。
 
+> **这几个字段现在不存在了（P4-F，见 §16）。** 上面这段记的是 P4-B 之前的形状，
+> 留着是为了说明问题从哪来；查代码不要照着它去 `track_progress()` 里找
+> `completedCount` / `remaining` / `historyCount`。
+
 > **数据来源的坑，写在这里免得下一个人重蹈。** 用户报的
 > 「完成 24 · 剩 22 · 含历史 5」来自**线上**（workout.251125.xyz）。本机
 > `data/forgeboard.db` 是 2026-09-11 的快照，`days` 最晚只到 2026-09-01，
@@ -843,3 +847,61 @@ P4-C/D 那一版的形状是「渲染控件 → 置灰 → 底下铺一段长错
 当「这张卡在不在」的判据，控件一消失，整张卡一个按钮都不绑，而且**不报错**
 （排课模式、顺序、队列编辑器全变成点了没反应的死按钮）。判据换成了这张卡自己
 无条件渲染的元素。下次再让任何控件按状态消失，先查一遍谁在拿它当存在性判据。
+
+---
+
+## 16. P4-F：把「含历史 N」和它身后那套死字段删掉
+
+P4-D 把那行数字改成「第 N 遍 · x/y」之后，句尾还挂着一个 `· 含历史 N`。它是**上一代
+显示的脚注**：老口径是「完成 24 · 剩 22」，`完成` 比队列进度大，必须解释多出来的
+5 节是哪来的；被解释的那个数字一消失，脚注就成了悬空的数——`26/35` 是这一遍队列的
+进度、进度条画的是 `roundPercent`，`含历史 5` 两个都不参与。用户在同一次对话里问了
+两次「含历史是什么意思」。
+
+**更糟的是它在最可能被细看的地方不准。** 轨道 A 的 5 条 history 里有 3 条
+（07-27 / 07-28 / 07-30）在日历上根本找不到：那几天晚于 `startDate`，
+`build_schedule` 的「forward wins」把它们盖成了 `kind=custom`。去日历上核对的人
+永远核不上这个 5。
+
+### 16.1 删了哪些、留了哪些
+
+页面上那句话删掉之后，`track_progress()` 的返回值逐键查了一遍消费方
+（`app/` `app/static/` `tests/` `scripts/`）。**删掉的八个**：
+
+| 键 | 删之前的消费方 |
+| --- | --- |
+| `historyCount` | 只有被删的那句显示 + 指纹 + 两条测试 |
+| `completedCount` | 无前端、无服务端；指纹 + 若干条测试 |
+| `remaining` | 同上 |
+| `totalCount` | 同上 |
+| `forwardCompletedCount` | **只有一条「键还在不在」的测试** |
+| `placedCount` | **只有同一条测试**（连带 `placed` 那个 O(n) 累加也省了） |
+| `roundRemaining` | **只有一条测试**；等价于 `roundQueueLen - roundCompletedCount` |
+| `playlistId` | **一处都没有**；前端要片单 id 时读的是 `store.tracks[tid].playlistId` |
+
+**`percent` 留着**，虽然整条流水线那套口径的其它成员都没了：`app/static/app.js`
+的 `p.roundPercent ?? p.percent ?? 0` 还在引用它。这个兜底今天射不出来
+（`roundPercent` 恒有值，`??` 不会穿透 0），但它是活引用，删它就得改渲染表达式，
+超出「只删死字段」的边界。
+
+### 16.2 指纹换了列，但没有变弱
+
+`scripts/diff_render.py` 的 `progress|…` 行原来印的正是这套旧口径——
+`tests/test_tracks_and_rounds.py` 里那条「老口径的键一个都不能少」就是为了钉住它。
+**这是「唯一的非测试消费方是验收工具本身」的情形**：那些键没有被用，只是被哈希。
+
+四列换成按遍那套（`roundCount` / `roundNumber` / `roundCompletedCount` /
+`roundQueueLen`），列数不变，指纹覆盖面反而变大（原来一列「遍」都不印）。
+
+**`percent` 必须留在指纹里**，这是这次唯一一处不能少的东西：它是
+`(history_done + forward_done) / (history_done + len(queue))`，是整张指纹里**唯一
+还看得见 `tracks[*].history` 的一列**。上面说过，历史行有一部分被前向排期盖掉、
+根本不出现在日历行里；少了 `percent`，一次悄悄吃掉历史条目的迁移能全身而退。
+
+### 16.3 验收
+
+`tracks[*].history` 一个字节没动，`STORE_VERSION` 留在 5，没有迁移。
+真实库副本（9/11 快照）上 `7d00684` 的代码树 vs 本期：**97 个日历行 + 周月统计
+逐行相等**；`progress` 那两行只在换掉的那四列上不同，`name` / `queueLen` /
+`percent` / `next.date` 逐字相等。
+

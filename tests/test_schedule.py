@@ -163,10 +163,8 @@ def test_history_counts_toward_progress_and_calendar():
     # forward plan still starts at startDate with full queue
     assert any(r["date"] == "2026-07-24" and r["main"]["id"] == "yt:b1" for r in sched)
     prog = track_progress(store, sched)
-    assert prog["B"]["historyCount"] == 1
-    assert prog["B"]["completedCount"] == 1
-    assert prog["B"]["remaining"] == 2
-    assert prog["B"]["totalCount"] == 3
+    # 验的是「history 里那条算进度」：B 前向一节都没完成，这 1 全来自 history。
+    assert (prog["B"]["roundCompletedCount"], prog["B"]["roundQueueLen"]) == (1, 2)
 
 
 def test_override_freestyle_does_not_consume_track():
@@ -195,8 +193,7 @@ def test_override_freestyle_does_not_consume_track():
     assert sched[1]["main"]["id"] == "yt:b1"
     assert sched[1]["trackId"] == "B"
     prog = track_progress(store, sched)
-    assert prog["B"]["completedCount"] == 0
-    assert prog["B"]["remaining"] == 2
+    assert (prog["B"]["roundCompletedCount"], prog["B"]["roundQueueLen"]) == (0, 2)
 
 
 def test_override_consume_track_replaces_the_queue_item():
@@ -230,8 +227,7 @@ def test_override_consume_track_replaces_the_queue_item():
     assert sched[0]["trackId"] == "B"
     assert sched[0]["consumesTrack"] is True
     prog = track_progress(store, sched)
-    assert prog["B"]["completedCount"] == 1
-    assert prog["B"]["remaining"] == 1
+    assert (prog["B"]["roundCompletedCount"], prog["B"]["roundQueueLen"]) == (1, 2)
     # the replaced slot is used up; the next B day moves on to b2
     b_rows = [r for r in sched if r.get("trackId") == "B"]
     assert b_rows[1]["main"]["id"] == "yt:b2"
