@@ -382,8 +382,8 @@ def patch_current_round(
     current = open_round(track)
     if current is None:
         raise HTTPException(409, {"error": (
-            f"「{track.get('name') or tid}」现在这一遍已经封存，不能再编排了。"
-            "先「开新一遍」，再往里排课。")})
+            f"「{track.get('name') or tid}」这份课表已经封存，不能再改了。"
+            "先点「从头再排」，再往里排课。")})
 
     queue = [str(v) for v in data["queue"]]
     videos = (store.get("library") or {}).get("videos") or {}
@@ -399,7 +399,7 @@ def patch_current_round(
     old = list(current.get("queue") or [])
     if queue[:frozen] != old[:frozen]:
         raise HTTPException(409, {"error": (
-            f"这一遍的前 {frozen} 节已经排到日历上了，改不得——那会把已经过去的"
+            f"课表的前 {frozen} 节已经排到日历上了，改不得——那会把已经过去的"
             "日子重算成别的课。刷新页面拿到最新的队列，再改后面的部分。")})
 
     current["queue"] = queue

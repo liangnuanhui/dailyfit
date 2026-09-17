@@ -45,6 +45,7 @@ from app.schedule import (
     build_schedule,
     consumed_index,
     open_round,
+    playlist_progress,
     track_progress,
     track_queue,
     track_rounds,
@@ -381,29 +382,25 @@ def test_two_playlists_both_fully_covered_stay_ambiguous():
 # ---------------------------------------------------------------------------
 
 
-def test_progress_reports_which_round_you_are_on():
-    """「完成 24 · 剩 22」是一套 46 节课的口径。按遍摊开才是「第 2 遍 · 2/19」。"""
-    store = _store("2026-07-24",
-                   A=[_round(1, [f"yt:a{i}" for i in range(1, 23)], done=True),
-                      _round(2, [f"yt:c{i}" for i in range(1, 20)])])
-    # 完成 24 节，正好越过第 1 遍那 22 格。（store v6 之前这里是 5 条 `history` +
-    # 19 节前向：v6 把 history 并成了普通的自定义主课日子，不再算进片单进度。）
-    d = date(2026, 7, 24)
-    for _ in range(24):
-        store["days"][d.isoformat()] = {"date": d.isoformat(), "status": "completed",
-                                        "completed": True, "extras": [], "note": ""}
-        d += timedelta(days=1)
-
-    # 一共 24 节，越过第 1 遍那 22 格落在第 2 遍第 2 节。
-    p = track_progress(store)["A"]
-    assert (p["roundNumber"], p["roundCompletedCount"], p["roundQueueLen"]) == (2, 2, 19)
-    assert p["roundCount"] == 2
-
-
-def test_progress_on_a_single_round_track_is_that_round():
-    store = _store("2026-07-24", A=[_round(1, ["yt:a1", "yt:a2", "yt:a3"])])
-    p = track_progress(store)["A"]
-    assert (p["roundCount"], p["roundNumber"], p["roundQueueLen"]) == (1, 1, 3)
+def test_how_the_queue_is_cut_into_segments_does_not_decide_how_many_times_you_practised():
+    """「完成 24 · 剩 22」是一套 46 节课的口径，P4-B 把它摊到课表的分段上报成
+    「第 2 遍 · 2/19」。P5-A3 起「练了几遍」不再看课表怎么分段，只看片单里每一节练过
+    几次（`playlist_progress`，`tests/test_playlist_progress.py`）。同一份练习记录，
+    课表切成两段还是一段，进度卡都一样。"""
+    videos = [f"yt:a{i}" for i in range(1, 23)]
+    two = _store("2026-07-24", A=[_round(1, videos, done=True), _round(2, videos[:19])])
+    one = _store("2026-07-24", A=[_round(1, videos + videos[:19])])
+    for store in (two, one):
+        store["library"]["playlists"]["yt:PL"] = {
+            "id": "yt:PL", "title": "A", "url": "", "videoIds": list(videos)}
+        store["tracks"]["A"]["playlistId"] = "yt:PL"
+        d = date(2026, 7, 24)
+        for _ in range(24):
+            store["days"][d.isoformat()] = {"date": d.isoformat(), "status": "completed",
+                                            "completed": True, "extras": [], "note": ""}
+            d += timedelta(days=1)
+    cards = [playlist_progress(s)[0] for s in (two, one)]
+    assert [(c["round"], c["done"], c["total"]) for c in cards] == [(2, 2, 22)] * 2
 
 
 def test_progress_still_reports_the_whole_pipeline_length():

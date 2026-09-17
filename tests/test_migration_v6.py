@@ -31,7 +31,7 @@ from datetime import date, timedelta
 
 from app import models
 from app.migrations import STORE_VERSION, migrate_history_into_days, run_migrations
-from app.schedule import build_schedule, settled_of, track_progress
+from app.schedule import build_schedule, playlist_progress, settled_of
 from app.settle import settle_past
 from tests.boot import Boot
 
@@ -314,19 +314,21 @@ def test_a_store_without_history_is_left_exactly_as_it_was():
 
 
 def test_the_migrated_past_counts_like_any_other_custom_day():
-    """一视同仁的直接后果：补录的日子不再算进片单的完成数（自定义主课从来不算）。
+    """一视同仁：补录的日子和别的自定义主课一样，**算进它那个视频所在的片单**。
 
-    老代码把 `history` 里的每一条都加进完成数，哪怕那节课根本不在这条轨道的课表里
-    （真实库 B 的 Level Up Day 1–7）。"""
+    P5-A2 时这里钉的是「补录的日子不算进片单完成数」——那时进度按轨道课表里打了卡的
+    格子数，自定义主课从来不算。P5-A3 把进度换成「片单里每一节练过几次」，练过的视频
+    不管是从哪条课表排出来的、还是自选的，都算。于是真实库 B 的 Level Up Day 1–7
+    （7 月补录、不在任何课表里）又算进了 Level Up 片单——这次算进的是**对的片单**，
+    而不是 B 的课表。"""
     before = legacy_shaped()
-    for d in [_d(S + 2), _d(S + 5)]:
-        before["days"][d] = {"date": d, "status": "completed", "completed": True}
+    lu = [f"yt:lu{i}" for i in range(1, 8)]
+    before["library"]["playlists"]["yt:LU"] = {
+        "id": "yt:LU", "title": "NEW LEVEL UP", "url": "", "videoIds": lu}
+    before["tracks"]["B"]["rounds"][0]["queue"].append("yt:lu1")
     store, _ = _migrated(before)
-    progress = track_progress(store)
-    done_b = sum(1 for r in build_schedule(store)
-                 if r.get("completed") and r.get("trackId") == "B")
-    assert progress["B"]["roundCompletedCount"] == done_b
-    assert "percent" not in progress["B"]
+    card = {c["id"]: c for c in playlist_progress(store)}["yt:LU"]
+    assert (card["round"], card["done"], card["total"]) == (2, 0, 7)
 
 
 # ---------------------------------------------------------------------------

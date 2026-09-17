@@ -9,7 +9,7 @@ from app.schedule import (
     completed_duration_by_day,
     duration_in_range,
     find_day,
-    track_progress,
+    practiced_counts,
 )
 
 from tests.test_decoupled_days import kinds, rest, shown
@@ -106,7 +106,7 @@ def test_merged_day_with_extras_counts_all_of_them():
     assert by_day["sessions"] == 3
 
 
-def test_each_merged_course_counts_toward_its_own_track():
+def test_each_merged_course_counts_as_practised():
     store = base_store()
     merge(store, "2026-07-24", 2)
     store["days"]["2026-07-24"].update(
@@ -117,12 +117,11 @@ def test_each_merged_course_counts_toward_its_own_track():
     # the two courses come off different tracks (the calendar alternates)
     assert {m["trackId"] for m in row["mains"]} == {"A", "B"}
 
-    prog = track_progress(store, sched)
-    # 并课那天两条轨道各走掉一格——各算一节，不是一天算一节。
-    assert prog["A"]["roundCompletedCount"] == 1
-    assert prog["B"]["roundCompletedCount"] == 1
-    assert prog["A"]["roundQueueLen"] == len(store["tracks"]["A"]["queue"])
-    assert prog["B"]["roundQueueLen"] == len(store["tracks"]["B"]["queue"])
+    # 并课那天两节课各算练过一次，不是一天算一节（P5-A3：进度按视频数，
+    # 算进哪个片单看视频在哪个片单里，不看它从哪条课表里排出来）。
+    counts = practiced_counts(sched)
+    assert all(counts[m["video"]["id"]] == 1 for m in row["mains"])
+    assert sum(counts.values()) == 2
 
 
 def test_merging_is_reversible():

@@ -132,8 +132,8 @@ def test_rest_without_shift_skips_queue_slot():
 
 
 def test_override_freestyle_does_not_consume_track():
-    """Pasted custom video default: no track pull, no track progress."""
-    from app.schedule import track_progress
+    """Pasted custom video default: no track pull. 练过的视频照样算练过（P5-A3）。"""
+    from app.schedule import practiced_counts
 
     store = base_store()
     store["days"]["2026-07-24"] = {
@@ -156,14 +156,14 @@ def test_override_freestyle_does_not_consume_track():
     # B queue still starts with b1 on the next track day
     assert sched[1]["main"]["id"] == "yt:b1"
     assert sched[1]["trackId"] == "B"
-    prog = track_progress(store, sched)
-    assert (prog["B"]["roundCompletedCount"], prog["B"]["roundQueueLen"]) == (0, 2)
+    # 进度按视频数：自选视频也是练过（它在哪个片单里就算哪个片单），课表一格没动。
+    assert practiced_counts(sched) == {"yt:x1": 1}
 
 
 def test_override_consume_track_replaces_the_queue_item():
     """改主课 · 推进 Track edits the program itself — the date keeps no pin."""
     from app.days_ops import normalize_day_pin
-    from app.schedule import track_progress
+    from app.schedule import practiced_counts
 
     store = base_store()
     store["days"]["2026-07-24"] = {
@@ -190,8 +190,7 @@ def test_override_consume_track_replaces_the_queue_item():
     assert sched[0]["scheduledVideoId"] == "yt:x1"
     assert sched[0]["trackId"] == "B"
     assert sched[0]["consumesTrack"] is True
-    prog = track_progress(store, sched)
-    assert (prog["B"]["roundCompletedCount"], prog["B"]["roundQueueLen"]) == (1, 2)
+    assert practiced_counts(sched) == {"yt:x1": 1}
     # the replaced slot is used up; the next B day moves on to b2
     b_rows = [r for r in sched if r.get("trackId") == "B"]
     assert b_rows[1]["main"]["id"] == "yt:b2"

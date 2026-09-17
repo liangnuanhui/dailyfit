@@ -111,3 +111,26 @@ def test_render_sees_a_rest_day_and_a_custom_day():
     assert "膝盖不舒服" in "\n".join(lines)
     custom = next(line for line in lines if line.startswith("2026-07-22|"))
     assert "|custom|" in custom and "补录" in custom
+
+
+def test_render_fingerprints_the_playlist_progress_card():
+    """P5-A3 把进度卡从「每条轨道第 N 遍」换成「每个片单第 N 遍」。指纹跟着换，
+    而且**不许变短**：少了这一行，一次悄悄改了「练过」判据的改动能全身而退。"""
+    s = _store()
+    s["library"]["playlists"]["yt:PL"] = {"id": "yt:PL", "title": "甲片单", "url": "",
+                                          "videoIds": ["yt:a1", "bili:BV1x"]}
+    s["tracks"]["A"]["playlistId"] = "yt:PL"
+    card = [line for line in render_lines(s) if line.startswith("playlist|yt:PL|")]
+    assert len(card) == 1 and "|1|0|2|" in card[0], card
+
+    s["days"]["2026-07-22"] = {"date": "2026-07-22", "status": "rest", "shiftSchedule": True,
+                               "extras": [{"videoId": "bili:BV1x"}]}
+    after = [line for line in render_lines(s) if line.startswith("playlist|yt:PL|")]
+    assert after != card and "|1|1|2|" in after[0], after
+
+
+def test_render_fingerprints_what_the_plan_page_reads_off_a_track():
+    row = next(line for line in render_lines(_store()) if line.startswith("progress|A|"))
+    # progress / id / name / queueLen / archived / consumedCount / deletable /
+    # skippableCount / editableRound / editableFrom / next.date：计划页和片库页读的全在这一行。
+    assert len(row.split("|")) == 11, row

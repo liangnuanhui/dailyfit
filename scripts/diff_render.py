@@ -14,7 +14,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.migrations import run_migrations
-from app.schedule import build_schedule, review_months, review_weeks, track_progress
+from app.schedule import (
+    build_schedule,
+    playlist_progress,
+    review_months,
+    review_weeks,
+    track_progress,
+)
 
 
 def render_lines(store: dict) -> list[str]:
@@ -45,17 +51,27 @@ def render_lines(store: dict) -> list[str]:
     for tid, prog in track_progress(store, sched).items():
         nxt = prog.get("next") or {}
         # P4-F 把整条流水线那套旧口径（historyCount / completedCount / remaining /
-        # totalCount）从 payload 里删了，指纹跟着换成按遍那套。P4-F 刻意留下的
-        # `percent` 列在 store v6 删了：它当时是这张指纹里唯一看得见
-        # `tracks[*].history` 的一列（有一部分历史被前向排期盖掉、不出现在日历行里）。
-        # v6 把 history 并成了日记录，那几天的视频、完成状态、备注都在上面的日历行里，
-        # 一条都不会被盖掉——这把尺子没有变短，那一列看的东西换到了日历行上。
-        # 进度卡页面实际显示的是 `roundPercent`（它一直在这一行里算得出来）。
+        # totalCount）从 payload 里删了，指纹跟着换成按遍那套；store v6 删了 `percent`
+        # （它看的 history 并进了上面的日历行）。
+        #
+        # P5-A3 又把按遍那套（roundCount / roundNumber / roundCompletedCount /
+        # roundQueueLen / roundPercent）删了：「练了几遍」改成按片单、按视频算，见下面的
+        # `playlist|…` 行。**这把尺子没有变短**：删掉的五列里，四列看的「练到哪了」
+        # 换到了 `playlist|…` 行上（外加「还差哪几节」）；`roundCount`（课表分了几段）
+        # 的变化由 `editableRound` 那一列看着（开新一段 = 能编辑的段号 +1）。这一行
+        # 另外补上了计划页 / 片库页真正读的那几个数，原来一列都没印。
         lines.append("|".join(str(x) for x in (
             "progress", tid, prog.get("name"), prog.get("queueLen"),
-            prog.get("roundCount"), prog.get("roundNumber"),
-            prog.get("roundCompletedCount"), prog.get("roundQueueLen"),
-            prog.get("roundPercent"), nxt.get("date"),
+            prog.get("archived"), prog.get("consumedCount"), prog.get("deletable"),
+            prog.get("skippableCount"), prog.get("editableRound"),
+            prog.get("editableFrom"), nxt.get("date"),
+        )))
+    for card in playlist_progress(store, sched):
+        lines.append("|".join(str(x) for x in (
+            "playlist", card.get("id"), card.get("name"), card.get("round"),
+            card.get("done"), card.get("total"), card.get("percent"),
+            card.get("completedRounds"),
+            ",".join(m.get("id") or "" for m in card.get("missing") or []),
         )))
     for wk in review_weeks(store, 12, sched):
         lines.append("|".join(str(x) for x in (
