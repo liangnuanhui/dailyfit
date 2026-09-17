@@ -126,3 +126,40 @@ def test_binding_the_arrange_card_does_not_depend_on_the_start_date_input():
     assert "plan-start-date" not in guard, guard
     assert "const startSave = $(\"#plan-start-save\", root);" in bind
     assert "if (startSave)" in bind, "锁住时它是 null，直接 .onclick 会抛"
+
+
+def _code_lines(text: str) -> list[str]:
+    from tests.test_playlist_progress import _js_code_lines
+
+    return [line for _no, line in _js_code_lines(text)]
+
+
+def test_the_page_no_longer_says_the_words_that_went_with_tracks():
+    """P6-A 验收 §11 第 7 条：界面上不再出现「轨道」「课表」「错过」「补回」「从头再排」「跳过」。
+
+    只查代码行（注释里讲历史可以提）和 index.html。已经固定的过去日子里，如果当年存的
+    休息理由就是「跳过」，那是用户的记录，照原样显示（P6 spec §4.4），不归这条管。"""
+    js = _js()
+    html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    for word in ("轨道", "课表", "错过", "补回", "从头再排", "跳过", "Track"):
+        offenders = [line.strip() for line in _code_lines(js) if word in line]
+        assert offenders == [], (word, offenders)
+        assert word not in html, word
+
+
+def test_every_button_that_moves_the_plan_says_what_it_does():
+    """P6 spec §4.5（用户要求）：每个会影响排课的按钮，旁边一句话说明点下去的结果。
+    文案和 spec 建议不同的地方（今天 / 这天、加练那句）见交接文档与 spec 的修订框。"""
+    drawer = _js().split("function openDrawer(")[1].split("\n  function closeDrawer")[0]
+    for button, hint in (
+        ("休息", "不练，这节课挪到${w.next}。"),
+        ("取消休息", "照常练，后面的课都提前一天。"),
+        ("改主课视频", "换个视频练，原来这节课挪到${w.next}。"),
+        ("＋ 并入下一节", "多练一节，后面的课都提前一天。"),
+        ("拆开", "只练一节，多出来的那节挪到${w.next}。"),
+        ("＋ 加练", "的课照常，另外多练一节；练过的课之后不再重复排。"),
+    ):
+        assert f">{button}</button>`" in drawer, button
+        assert hint in drawer, (button, hint)
+    assert "拖到另一天：两天的课互换" in drawer
+    assert "跳过今日课" not in drawer and "rest-skip" not in drawer
