@@ -12,6 +12,7 @@ P2b-1 第二段（下）：脚手架从 `ThreadingHTTPServer(..., server.Handler
 from __future__ import annotations
 
 import threading
+from datetime import date, timedelta
 
 from tests.boot import Boot, seed_one_video
 
@@ -53,7 +54,11 @@ def test_bad_date_rejected():
         status, _ = app.bytes("PATCH", "/api/days/x/../y", {"note": "x"})
         assert status == 405, f"x/../y accepted with {status}"
 
-        assert app.store()["days"] == {}, app.store()["days"]
+        # P5-A：开练日到昨天的日子读出来就是固定好的（只有 `date` + `settled`
+        # 两个键，P5 spec §4.1）。要守的是「没凭空造出一个日历不读的键」。
+        days = app.store()["days"]
+        invented = [d for d, rec in days.items() if set(rec) - {"date", "settled"}]
+        assert invented == [], invented
 
 
 def test_compact_date_is_normalized():
@@ -62,7 +67,8 @@ def test_compact_date_is_normalized():
         status, _ = app.bytes("PATCH", "/api/days/20260101", {"note": "compact"})
         assert status == 200, status
         days = app.store()["days"]
-        assert list(days) == ["2026-01-01"], list(days)
+        written = [d for d, rec in days.items() if set(rec) - {"date", "settled"}]
+        assert written == ["2026-01-01"], written
 
 
 def test_good_date_accepted():
@@ -73,13 +79,15 @@ def test_good_date_accepted():
 
 
 def test_course_count_is_clamped():
+    # 并课在已固定的日子上是 409（P5-A），这里测的是夹值，用一个还没到的日子。
+    day = (date.today() + timedelta(days=30)).isoformat()
     with Boot(seed=seed_one_video) as app:
-        status, _ = app.bytes("PATCH", "/api/days/2026-08-01", {"courseCount": 99999})
+        status, _ = app.bytes("PATCH", f"/api/days/{day}", {"courseCount": 99999})
         assert status == 400, f"absurd courseCount accepted: {status}"
 
-        status, _ = app.bytes("PATCH", "/api/days/2026-08-01", {"courseCount": 3})
+        status, _ = app.bytes("PATCH", f"/api/days/{day}", {"courseCount": 3})
         assert status == 200, status
-        assert app.store()["days"]["2026-08-01"]["courseCount"] == 3
+        assert app.store()["days"][day]["courseCount"] == 3
 
 
 def test_complete_rejects_bad_date():

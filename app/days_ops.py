@@ -6,6 +6,7 @@ from typing import Any
 
 from app.models import ensure_day
 from app.keywords import refine_keywords
+from app.settle import SettledDayError, is_settled
 from app.schedule import (
     build_schedule,
     extra_video_id,
@@ -171,6 +172,10 @@ def swap_days(store: dict[str, Any], date_a: str, date_b: str) -> dict[str, Any]
     """
     if date_a == date_b:
         raise ValueError("不能与自己交换")
+    # P5-A：已经过去的日子是记录，不是推导，交换就是回头改它（spec P5 §6）。
+    settled = [d for d in sorted((date_a, date_b)) if is_settled(store, d)]
+    if settled:
+        raise SettledDayError(f"{'、'.join(settled)} 已经过去了，不能再和别的日子交换")
 
     early, late = sorted((date_a, date_b))
     schedule = build_schedule(store)
@@ -212,7 +217,12 @@ def set_day_course(store: dict[str, Any], date_str: str, video_id: str) -> bool:
     Replace the course this date pulls off its track queue. False if it pulls none.
 
     On a 并课 day this targets the first course.
+
+    已固定的日子不走这里（P5-A）：那一天的课记在它自己的 ``settled`` 上，改课表里的
+    那一格改不到它，只会悄悄改掉一格已经发出去的课表。
     """
+    if is_settled(store, date_str):
+        raise SettledDayError(f"{date_str} 已经过去了，改它的课请改那一天的记录")
     schedule = build_schedule(store)
     row = find_day(schedule, date_str)
     if not _consumes_slot(row):
@@ -238,6 +248,8 @@ def normalize_day_pin(store: dict[str, Any], date_str: str) -> None:
     program itself; only 自定义主课 (which consumes nothing) stays on the date.
     """
     day = (store.get("days") or {}).get(date_str) or {}
+    if is_settled(store, date_str):
+        return
     vid = day.get("mainOverrideVideoId")
     if day.get("consumeTrack") is not True or not vid:
         return

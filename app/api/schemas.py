@@ -279,3 +279,19 @@ class DayPatch(BaseModel):
     completed: bool | None = None
     overrideVideo: VideoIn | None = None
     addExtra: ExtraIn | None = None
+
+
+class RestoreIn(BaseModel):
+    """`POST /api/days/restore`：补回哪几天错过的课（P5 spec §6.1）。
+
+    清单默认全选、可以取消勾选，所以要的是**日期列表**，不是「全部补回」一个开关：
+    「没打卡」不等于「没练」，那几天由用户自己剔掉。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    dates: list[str] = Field(default_factory=list)
+
+    @field_validator("dates")
+    @classmethod
+    def _iso(cls, v: Any) -> list[str]:
+        return [parse_iso_date(x) for x in v or []]

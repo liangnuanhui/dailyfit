@@ -5,6 +5,7 @@ from pathlib import Path
 
 from app import db, models
 from app.migrations import STORE_VERSION
+from app.settle import settle_past
 from tests.test_diff_render import _store
 
 
@@ -21,11 +22,36 @@ def sandbox():
             models.DB_PATH, models.STORE_PATH = old_db, old_store
 
 
+def _settled(store):
+    """`load_store` 在内存里多做的那一步（P5-A）：把过去固定下来。"""
+    from copy import deepcopy
+
+    out = deepcopy(store)
+    settle_past(out)
+    return out
+
+
+def test_settling_on_read_never_writes_the_db():
+    """固定发生在 `load_store` 里，**只在内存里**（P5 spec §5.1）：纯读不落库。"""
+    with sandbox():
+        store = _store()
+        models.save_store(store, models.owner_user_id())
+        loaded = models.load_store(models.owner_user_id())
+        assert any("settled" in rec for rec in loaded["days"].values()), "没固定"
+        conn = db.connect(models.DB_PATH)
+        try:
+            assert db.load_dump(conn, db.ensure_owner(conn)) == store
+        finally:
+            conn.close()
+
+
 def test_save_then_load_is_exact():
     with sandbox():
         store = _store()
         models.save_store(store, models.owner_user_id())
-        assert models.load_store(models.owner_user_id()) == store
+        # 读出来的 = 存进去的 + 在内存里固定好的过去（P5-A）。固定不写盘，所以库里
+        # 仍然逐字节是存进去的那份，见 `test_settling_on_read_never_writes_the_db`。
+        assert models.load_store(models.owner_user_id()) == _settled(store)
 
 
 def test_first_load_imports_legacy_json_and_migrates():
@@ -85,7 +111,8 @@ def test_first_load_mirror_matches_db_content():
         store = models.load_store(models.owner_user_id())                          # 首启：空库 + 遗留 JSON
         assert models.STORE_PATH.exists()
         mirrored = json.loads(models.STORE_PATH.read_text(encoding="utf-8"))
-        assert mirrored == store                              # 镜像与库拼出来的内容一致
+        # 镜像与库拼出来的内容一致；读出来的那份另外在内存里固定了过去（P5-A）
+        assert _settled(mirrored) == store
 
 
 def test_pure_read_does_not_touch_json_mtime():
@@ -95,7 +122,7 @@ def test_pure_read_does_not_touch_json_mtime():
 
         store = models.load_store(models.owner_user_id())                           # 纯读：不触发迁移、不是首启
 
-        assert store == _store()
+        assert store == _settled(_store())
         assert models.STORE_PATH.stat().st_mtime_ns == mtime_before   # 镜像文件完全没被碰
 
 

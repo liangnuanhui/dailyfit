@@ -741,8 +741,13 @@
     const mains = mainsOf(row);
     // Empty / legacy day keeps the placeholder card the old markup rendered.
     const mainCards = mains.length ? mains : [{}];
+    // 已经过去的日子（服务端固定下来的，P5-A）是记录，不是计划：休息 / 跳过 /
+    // 并课 / 拆课一律不渲染——服务端对它们回 409，界面上先邀请再惩罚更糟（P5 spec §6）。
+    // 打卡、加练、改主课视频照旧可以做：「那天实际练的是这个」只改那一天。
+    const settled = !!row.settled;
     const canMerge =
-      !isRest && mains.length > 0 && row.kind !== "custom" && row.consumesTrack !== false;
+      !settled && !isRest && mains.length > 0 && row.kind !== "custom" && row.consumesTrack !== false;
+    const canOverride = !isRest && (!settled || mains.length > 0);
     d.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
         <div>
@@ -772,6 +777,8 @@
               ? `<span class="pill sky">自定义 · 不推进 Track</span>`
               : ""
           }
+          ${row.missed ? `<span class="pill ember">错过</span>` : ""}
+          ${row.restored ? `<span class="pill">已补回</span>` : ""}
         </div>
       </section>
       <section>
@@ -819,7 +826,11 @@
         <h3>当天操作</h3>
         <div class="action-grid">
           ${
-            isRest
+            settled
+              ? canOverride
+                ? `<button class="btn" type="button" data-act="override">改主课视频</button>`
+                : ""
+              : isRest
               ? `<button class="btn danger" type="button" data-act="rest">取消休息</button>`
               : `<button class="btn danger" type="button" data-act="rest">休息 / 顺延</button>
                  <button class="btn" type="button" data-act="rest-skip">跳过今日课</button>
@@ -845,7 +856,11 @@
           }
         </div>
         ${
-          isRest
+          settled
+            ? `<p style="margin:10px 0 0;font-size:12px;color:var(--faint)">这一天已经过去，排到的课不会再变。${
+                row.missed ? "没练的话，可以在计划页「补回错过的课」。" : ""
+              }</p>`
+            : isRest
             ? `<p style="margin:10px 0 0;font-size:12px;color:var(--faint)">${
                 row.shiftSchedule === false
                   ? "跳过：已消耗当日 Track 槽位，后续计划不顺延。"
@@ -972,7 +987,7 @@
       <div class="field"><input id="link-url" type="url" placeholder="YouTube 链接（单集）" /></div>
       <div class="field"><input id="link-title" type="text" placeholder="可选：标题（解析失败时用）" /></div>
       ${
-        mode === "override"
+        mode === "override" && !dayMap()[dateStr]?.settled
           ? `<label class="field" style="display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--muted);cursor:pointer">
               <input id="link-consume" type="checkbox" style="margin-top:3px" />
               <span><b style="color:var(--text)">替换课表里的这节课</b><br/>勾选 = 改掉课表里的这一节，之后顺延/交换都跟着它走；默认不勾选 = 只记为当天的自定义训练，课表不动。</span>
@@ -1005,13 +1020,16 @@
           if (!v) throw new Error("未解析到视频");
           if (mode === "override") {
             const consumeTrack = !!$("#link-consume")?.checked;
+            const past = !!dayMap()[dateStr]?.settled;
             await patchDay(dateStr, {
               overrideVideo: v,
               mainOverrideVideoId: v.id,
               consumeTrack,
             });
             toast(
-              consumeTrack
+              past
+                ? "已记下这天实际练的课（课表不动）"
+                : consumeTrack
                 ? "课表里的这一节已替换"
                 : "已记为当天自定义训练（课表不动）"
             );
@@ -1361,6 +1379,13 @@
       .sort();
   }
 
+  /** 已经过去、并且排出过课的日子（P5-A 固定下来的）。它们也锁开练日，理由同服务端。 */
+  function settledCourseDays() {
+    return Object.keys(state.data.store.days || {})
+      .filter((d) => (state.data.store.days[d]?.settled?.slots || []).length)
+      .sort();
+  }
+
   function trackName(tid) {
     return state.data.store.tracks?.[tid]?.name || tid;
   }
@@ -1450,6 +1475,73 @@
    * （轨道 → 片单，轮转顺序 → 怎么轮着来），每个选项都带一个**用真实片单名字
    * 写出来的例子**，而不是解释规则。
    */
+  /**
+   * 「补回错过的课」（P5 spec §6.1）。替代的是「回头把那天改成休息·顺延」那个绕路：
+   * 过去的日子现在固定了，改不了；错过的课从这里插回课表最前面。
+   *
+   * **默认全选，可以取消勾选**：「没打卡」不等于「没练」，练了忘点的那几天自己剔掉，
+   * 否则会被重复排一遍。一条错过的课都没有时整张卡不渲染。
+   */
+  function missedRows() {
+    const tracks = state.data.store.tracks || {};
+    const order = currentOrder();
+    return schedule().filter(
+      (r) =>
+        r.missed &&
+        mainsOf(r).every((m) => tracks[m.trackId] && order.includes(m.trackId))
+    );
+  }
+
+  function restoreCardHtml() {
+    const rows = missedRows();
+    if (!rows.length) return "";
+    const items = rows
+      .map(
+        (r) => `
+        <label class="field" style="display:flex;gap:8px;align-items:flex-start;font-size:13px;cursor:pointer;margin:0 0 6px">
+          <input type="checkbox" data-restore-date="${r.date}" checked style="margin-top:3px" />
+          <span><b>${escapeHtml(r.date.slice(5))}</b> · ${escapeHtml(mainsHeadline(r))}</span>
+        </label>`
+      )
+      .join("");
+    return `
+      <div class="card" style="margin-bottom:16px" id="restore-card">
+        <div class="card-head"><h2>补回错过的课</h2></div>
+        <p class="note">这些日子过去了、没打卡。勾上的课会排回课表最前面，从今天起先练它们；
+          那几天的记录不变。其实练了只是忘了打卡的，取消勾选。</p>
+        <details class="note" style="margin:0 0 8px">
+          <summary style="cursor:pointer;opacity:.75">${rows.length} 天</summary>
+          <div style="margin:8px 0 0">${items}</div>
+        </details>
+        <button class="btn primary" type="button" id="restore-go">补回勾选的课</button>
+      </div>`;
+  }
+
+  function bindRestoreCard() {
+    const btn = $("#restore-go");
+    if (!btn) return;
+    btn.onclick = async () => {
+      const dates = $$("[data-restore-date]")
+        .filter((el) => el.checked)
+        .map((el) => el.dataset.restoreDate);
+      if (!dates.length) return toast("一节都没勾");
+      await runBusy("补回中…", async () => {
+        try {
+          const data = await api("/api/days/restore", {
+            method: "POST",
+            body: JSON.stringify({ dates }),
+          });
+          state.data = data;
+          render();
+          const n = data.restoreStats?.inserted ?? 0;
+          toast(n ? `已补回 ${n} 节，从今天起先练它们` : "这些课本来就排在后面，没有重复加");
+        } catch (e) {
+          toast(e.message);
+        }
+      });
+    };
+  }
+
   function arrangeCardHtml() {
     const settings = state.data.store.settings;
     const progress = state.data.progress || {};
@@ -1520,6 +1612,16 @@
    */
   function startDateStepHtml(settings, done) {
     const start = escapeHtml(settings.startDate || "");
+    const past = settledCourseDays();
+    if (!done.length && past.length) {
+      return `
+        <p class="note" style="margin:0">开练日 <b>${start}</b> · 已固定</p>
+        <details class="note" style="margin:6px 0 0">
+          <summary style="cursor:pointer;opacity:.75">为什么？</summary>
+          <div style="margin:4px 0 0">从开练日到昨天已经排过 ${past.length} 天课（最早
+            ${escapeHtml(past[0])}），那些日子排到的课已经定下来了，挪开练日会和它们对不上。</div>
+        </details>`;
+    }
     if (done.length) {
       return `
         <p class="note" style="margin:0">开练日 <b>${start}</b> · 已固定</p>
@@ -2042,9 +2144,11 @@
         if (r?.completed) cls += " done";
         if (!r) cls += " muted";
         // Desktop with fine pointer: HTML5 drag. Touch uses the 交换 button.
-        const draggable = !!r && !isCoarsePointer();
+        // 已经过去的日子不能交换（P5-A），所以不给拖。
+        const draggable = !!r && !r.settled && !isCoarsePointer();
+        if (r?.missed) cls += " missed";
         if (state.swapMode && state.swapPick === ds) cls += " swap-selected";
-        const tag = r ? calendarTag(r) : "";
+        const tag = r ? (r.missed ? `<span class="missed-tag">错过</span>` : "") + calendarTag(r) : "";
         const dots = extrasOnly
           ? `<div class="dot-row"><i class="dot extra"></i></div>`
           : r?.kind === "rest"
@@ -2136,6 +2240,7 @@
         </div>
         <p class="cal-legend">点日期看详情 · 桌面拖拽换天 · 「交换」点选换天 · 酸绿主课 · 蓝点加练 · 虚线休息</p>
       </div>
+      ${restoreCardHtml()}
       ${arrangeCardHtml()}
       <div class="card">
         <h2>排期列表 · ${year}-${String(month + 1).padStart(2, "0")}</h2>
@@ -2147,6 +2252,7 @@
 
     bindOpen($("#view-plan"));
     bindCalInteractions();
+    bindRestoreCard();
     bindArrangeCard();
     $("#cal-prev").onclick = () => {
       // keep swapPick across months so cross-month swap works on iPad
@@ -2194,6 +2300,10 @@
 
         if (!state.swapMode) {
           openDrawer(ds);
+          return;
+        }
+        if (dayMap()[ds]?.settled) {
+          toast("已经过去的日子不能交换");
           return;
         }
         if (!state.swapPick) {
@@ -2247,6 +2357,10 @@
         const from = e.dataTransfer.getData("text/plain") || state.dragDate;
         const to = el.dataset.date;
         state._ignoreNextCalClick = true;
+        if (dayMap()[to]?.settled) {
+          toast("已经过去的日子不能交换");
+          return;
+        }
         if (from && to && from !== to) swapDates(from, to);
       });
     });

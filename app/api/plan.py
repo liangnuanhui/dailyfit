@@ -60,6 +60,7 @@ from app.api.schemas import (
 )
 from app.models import load_store, save_store
 from app.payloads import state_payload
+from app.settle import settled_slot_days, unsettle_all
 from app.schedule import (
     consumed_index,
     consumed_total,
@@ -106,10 +107,18 @@ def start_date_lock(store: dict[str, Any]) -> str | None:
     """
     done = sorted(d for d, rec in (store.get("days") or {}).items()
                   if rec.get("completed"))
-    if not done:
-        return None
-    return (f"已经有 {len(done)} 天打过卡（最早 {done[0]}）。改开练日会把这些日子"
-            f"整体重算成别的课，没法只影响以后。要改的话，先把那些完成标记取消。")
+    if done:
+        return (f"已经有 {len(done)} 天打过卡（最早 {done[0]}）。改开练日会把这些日子"
+                f"整体重算成别的课，没法只影响以后。要改的话，先把那些完成标记取消。")
+    # P5-A：已经过去、并且真的排出过课的日子是**记录**（`settled`）。挪开练日会让
+    # 模拟从另一天起步，和这些记录对不上——引擎会大声报错（`SettledHistoryError`），
+    # 而不是悄悄重算。P5-B 会把开练日改成「未来从哪天开始排」，那时再解锁（P5 §7.2）。
+    # 一格课都没排出过的过去（新账号、全是空日子）没什么可毁的，照旧随便改。
+    settled = settled_slot_days(store)
+    if settled:
+        return (f"开练日之后已经过去的 {len(settled)} 天排出过课（最早 {settled[0]}），"
+                "那些日子已经固定下来了，挪开练日会和它们对不上。")
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -149,6 +158,9 @@ def patch_settings(
         reason = start_date_lock(store)
         if reason:
             raise HTTPException(409, {"error": reason})
+        # 走到这里说明固定下来的日子一格课都没有；清掉它们，让下一次读取按新的开练日
+        # 重新固定——否则新开练日之前 / 之后的固定记录会和模拟的起点对不上。
+        unsettle_all(store)
         store.setdefault("settings", {})["startDate"] = data["startDate"]
 
     if "trackOrder" in data:
