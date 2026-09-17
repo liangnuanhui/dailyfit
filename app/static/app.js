@@ -1133,8 +1133,52 @@
     if (state.view === "account") renderAccount();
   }
 
+  /**
+   * 进度卡：每个在用的片单练到第几遍（P5-A3，服务端 `playlist_progress`）。
+   *
+   * **「遍」这个字在整个页面上只出现在这里**，意思只有一个：片单里每一节都至少
+   * 练过一次，算一遍。排课那边以前也用「第 N 遍」指课表的分段，两个「第 N 遍」
+   * 同时出现，用户一定会搞混，所以那边的文案都换掉了
+   * （`tests/test_playlist_progress.py` 钉着）。
+   *
+   * 「还差哪几节」折叠着：FORGE Day 10 那种「从来没被排到过、所以一直没练」的课，
+   * 只有在这里才看得出来。
+   */
+  function playlistProgressHtml(cards) {
+    if (!cards || !cards.length)
+      return `<p class="note">还没有在练的片单。到「片库」页导入一个片单就会出现在这里。</p>`;
+    return cards
+      .map((c, i) => {
+        const pct = Math.min(100, c.percent ?? 0);
+        // 按**顺序**取色，不按 id 特判。
+        const barClass = i % 2 === 1 ? "ember" : "";
+        const missing = (c.missing || [])
+          .map((m) => `<li>${escapeHtml(m.title || m.id)}</li>`)
+          .join("");
+        return `
+        <div class="track">
+          <div class="track-top">
+            <strong title="${escapeHtml(c.title || c.name)}">${escapeHtml(c.name)}</strong>
+            <span>第 ${c.round} 遍 · ${c.done}/${c.total}</span>
+          </div>
+          <div class="bar ${barClass}"><i style="width:${pct}%"></i></div>
+          ${
+            missing
+              ? `<details class="note" style="margin:6px 0 0">
+                   <summary style="cursor:pointer;opacity:.75">这一遍还差 ${
+                     c.missing.length
+                   } 节</summary>
+                   <ul style="margin:6px 0 0;padding-left:18px">${missing}</ul>
+                 </details>`
+              : ""
+          }
+        </div>`;
+      })
+      .join("");
+  }
+
   function renderToday() {
-    const { today, todayRow, progress } = state.data;
+    const { today, todayRow, playlistProgress } = state.data;
     const row =
       todayRow ||
       schedule().find((r) => !r.completed && r.kind === "workout") ||
@@ -1147,24 +1191,7 @@
     const mainCards = mains.length ? mains : [{}];
     const multi = mainCards.length > 1;
 
-    const progHtml = Object.values(progress || {})
-      .map((p, i) => {
-        // 按**遍**报进度。「完成 24 · 剩 22」是拿一套 46 节课的口径去报「23 集
-        // 练两遍」——数字没错，口径错了（store v4 起队列分了遍）。
-        const pct = Math.min(100, p.roundPercent ?? 0);
-        // 按**顺序**取色，不再按 id 特判 A。轨道 id 现在是从片单派生的
-        // （`pl-…`），"A" 只是老账号的历史遗留，拿它当配色条件已经没有意义。
-        const barClass = i % 2 === 1 ? "ember" : "";
-        return `
-        <div class="track">
-          <div class="track-top">
-            <strong>${escapeHtml(p.name || p.id)}</strong>
-            <span>第 ${p.roundNumber} 遍 · ${p.roundCompletedCount}/${p.roundQueueLen}</span>
-          </div>
-          <div class="bar ${barClass}"><i style="width:${pct}%"></i></div>
-        </div>`;
-      })
-      .join("");
+    const progHtml = playlistProgressHtml(playlistProgress);
 
     const next = schedule()
       .filter((r) => r.date >= today)
@@ -1605,7 +1632,7 @@
           }>不改了</button>
         </div>
 
-        <h3 style="margin:18px 0 6px">③ 每个片单练到哪了</h3>
+        <h3 style="margin:18px 0 6px">③ 每个片单的课表</h3>
         ${rounds || `<p class="note">还没有参与排课的片单。</p>`}
       </div>`;
   }
@@ -1759,13 +1786,16 @@
   }
 
   /**
-   * 这一遍还差片单里的几节没排。**和队列编辑器里那个「一键补齐」数的是同一个数**
-   * ——它读的是 `state.queueDraft.queue`（从能编辑的那一遍拷出来的），这里没展开
-   * 编辑器，所以直接读同一遍的 `queue`。
+   * 片单里还有几节没排进能改的那一段课表。**和队列编辑器里那个「一键补齐」数的是
+   * 同一个数**——它读的是 `state.queueDraft.queue`（从能编辑的那一段拷出来的），这里
+   * 没展开编辑器，所以直接读同一段的 `queue`。
    *
    * 算它是为了在**折叠状态下**也能说一句「下面有东西可点」：那个按钮埋在三层
-   * 点击之下（计划页 → 找到片单 → 点「改这一遍的课」才展开），而它解决的正是
+   * 点击之下（计划页 → 找到片单 → 点「改课表」才展开），而它解决的正是
    * 用户最早提的那个问题（FORGE 片单 24 条，怎么只排了 19）。
+   *
+   * 这张卡上**不说「遍」**（P5-A3）：课表内部按段存（`rounds`），但「遍」这个字留给
+   * 今日页进度卡的「练了几遍」。这里说的是排课的事实：排出去几节、还剩几节。
    */
   function unplacedCount(p) {
     const track = state.data.store.tracks?.[p.id];
@@ -1778,7 +1808,7 @@
     return (playlist.videoIds || []).filter((v) => !queue.includes(v)).length;
   }
 
-  /** 一个片单：练到哪了 + 三个动作 + 「改这一遍的课」折叠区。 */
+  /** 一个片单的课表：排到哪了 + 三个动作 + 「改课表」折叠区。 */
   function roundBlockHtml(p) {
     const nextTitle = p.next ? mainsHeadline(p.next) : "";
     const open = state.queueDraft && state.queueDraft.trackId === p.id;
@@ -1787,9 +1817,10 @@
       <div class="track" data-track-round="${escapeHtml(p.id)}">
         <div class="track-top">
           <strong>${escapeHtml(p.name || p.id)}</strong>
-          <span>第 ${p.roundNumber} 遍 · 练到第 ${p.roundCompletedCount}/${
-            p.roundQueueLen
-          } 节</span>
+          <span>已排出 ${p.consumedCount || 0} 节 · 还有 ${Math.max(
+            0,
+            (p.queueLen || 0) - (p.consumedCount || 0)
+          )} 节没排</span>
         </div>
         <p class="note">${
           p.next ? `下一节：${escapeHtml(nextTitle)}` : "这个片单的课已经排完了"
@@ -1797,29 +1828,29 @@
         ${
           unplaced
             ? `<p class="note" style="margin:2px 0 0;opacity:.85">片单里还有
-                 <b>${unplaced}</b> 节没排进这一遍 —— 点「改这一遍的课」可以一键补齐。</p>`
+                 <b>${unplaced}</b> 节没排进去 —— 点「改课表」可以一键补齐。</p>`
             : ""
         }
         <div class="top-actions" style="flex-wrap:wrap;gap:8px;margin-top:8px">
           <button class="btn ghost" type="button" data-round-act="edit"
                   data-round-track="${escapeHtml(p.id)}">${
-            open ? "收起" : "改这一遍的课"
+            open ? "收起" : "改课表"
           }</button>
           <button class="btn ghost" type="button" data-round-act="skipOne"
                   data-round-track="${escapeHtml(p.id)}" ${p.next ? "" : "disabled"}>
             下一节我练过了，跳过</button>
           <button class="btn ghost" type="button" data-round-act="skipRound"
                   data-round-track="${escapeHtml(p.id)}" ${p.next ? "" : "disabled"}>
-            这一遍不练了</button>
+            剩下的不排了</button>
           <button class="btn" type="button" data-round-act="new"
-                  data-round-track="${escapeHtml(p.id)}">再练一遍</button>
+                  data-round-track="${escapeHtml(p.id)}">从头再排</button>
         </div>
         ${open ? queueEditorHtml(p) : ""}
       </div>`;
   }
 
   /**
-   * 队列编辑器（P4-D）：当前这一遍的课，能改的才给按钮。
+   * 队列编辑器（P4-D）：能改的那一段课表（`open_round`），能改的才给按钮。
    *
    * **已经排出去的那几节画成灰的、没有按钮**——这是 `consumed_index` 那条边界在
    * 界面上的样子。服务端也拦一次（409），两边说的是同一句话：那几天已经发生过了。
@@ -1857,24 +1888,23 @@
         </li>`;
           })
           .join("")
-      : `<li class="note">这一遍一节课都没有，下面加。</li>`;
+      : `<li class="note">这里一节课都没有，下面加。</li>`;
 
     return `
       <div class="queue-editor">
-        <p class="note"><b>在改：第 ${p.editableRound || 1} 遍，共 ${
-          queue.length
-        } 节。</b>${
-          // 「练到第 N 遍」和「能改第几遍」可以不是同一遍：真实库的 FORGE 显示
-          // 「第 1 遍 · 11/22」，而能改的是早就排在后面的第 2 遍。不说破的话，
-          // 用户会以为自己在改上面那行显示的那一遍。
-          p.editableRound && p.roundNumber && p.editableRound !== p.roundNumber
-            ? `（上面那行说的是你正练着的第 ${p.roundNumber} 遍；那一遍已经收起来了，只有第 ${p.editableRound} 遍还能改。）`
+        <p class="note"><b>在改：共 ${queue.length} 节。</b>${
+          // 能改的只是最后那一段课表（`open_round`），它前面可能还有收起来的一段
+          // 没排完：真实库的 FORGE 前一段还剩 2 节，这里改的是后面那 24 节。上面那行
+          // 「还有 26 节没排」数的是整条，不说破的话两个数对不上。数字全是服务端给的，
+          // 只做减法：整条没排的 − 这一段没排的。
+          aheadOfEditor(p) > 0
+            ? `（在这之前还有 ${aheadOfEditor(p)} 节已经排好、还没排出去的课，这里改不到。）`
             : ""
         }</p>
         <p class="note">${
           frozen
             ? `前 ${frozen} 节已经排到日历上了（灰色那几行），改它们等于改已经过去的日子，所以锁着。`
-            : "这一遍还没排出去过，随便改。"
+            : "这些课还没排出去过，随便改。"
         }</p>
         <ol class="queue-list">${items}</ol>
         <div class="top-actions" style="flex-wrap:wrap;gap:8px;margin-top:10px">
@@ -1897,10 +1927,20 @@
           <button class="btn ghost" type="button" id="queue-add-btn">加一节</button>
           <button class="btn primary" type="button" id="queue-save" ${
             draft.dirty ? "" : "disabled"
-          }>保存这一遍</button>
+          }>保存课表</button>
           <button class="btn ghost" type="button" id="queue-cancel">不改了</button>
         </div>
       </div>`;
+  }
+
+  /** 能改的那一段前面，还有几节排好了、没排出去、却改不到的课。 */
+  function aheadOfEditor(p) {
+    const rounds = state.data.store.tracks?.[p.id]?.rounds || [];
+    const open = [...rounds].reverse().find((r) => !r.done);
+    if (!open) return 0;
+    const unsentAll = (p.queueLen || 0) - (p.consumedCount || 0);
+    const unsentOpen = (open.queue || []).length - (p.editableFrom || 0);
+    return Math.max(0, unsentAll - unsentOpen);
   }
 
   function bindArrangeCard() {
@@ -2003,11 +2043,21 @@
               ? { skipRemaining: true }
               : {};
         if (act !== "skipOne") {
+          const p = state.data.progress?.[tid] || {};
+          const track = state.data.store.tracks?.[tid];
+          const playlist = state.data.store.library?.playlists?.[track?.playlistId];
+          const size = new Set(playlist?.videoIds || []).size;
           const ok = await askConfirm(
             act === "skipRound"
-              ? `「${trackName(tid)}」这一遍剩下还没排出去的课，全部去掉？已经过去的日子不受影响。`
-              : `「${trackName(tid)}」再练一遍？现在这一遍会收起来，以后只能往新的那一遍里加课。`,
-            act === "skipRound" ? "去掉" : "再练一遍"
+              ? // 只去掉**排课此刻站着的那一段**剩下的（服务端 `skippableCount`），
+                // 不是整条课表剩下的。报出数字，免得用户以为后面排着的也一起去掉。
+                `「${trackName(tid)}」接下来还没排出去的 ${
+                  p.skippableCount || 0
+                } 节课去掉？已经过去的日子不受影响。`
+              : size
+                ? `「${trackName(tid)}」从头再排？片单里的 ${size} 节课会接在现在的课表后面；现在这份课表会收起来，以后只能往新排的那份里加课。`
+                : `「${trackName(tid)}」开一份新的空课表？现在这份课表会收起来，以后只能往新的那份里加课。`,
+            act === "skipRound" ? "去掉" : "从头再排"
           );
           if (!ok) return;
         }
@@ -2017,8 +2067,8 @@
             act === "skipOne"
               ? "跳过了这一节"
               : act === "skipRound"
-                ? "这一遍收起来了"
-                : "新的一遍开好了"
+                ? "剩下的课去掉了"
+                : "排好了，接在现在的课表后面"
           );
         } catch (e) {
           toast(e.message);
@@ -2032,7 +2082,7 @@
   /**
    * 打开 / 收起某个片单的队列编辑器。
    *
-   * 草稿只活在前端（`state.queueDraft`），点「保存这一遍」才发一次 PATCH：每动
+   * 草稿只活在前端（`state.queueDraft`），点「保存课表」才发一次 PATCH：每动
    * 一下就发一次，会在服务端排出一串中间状态，而其中任何一个中间状态都可能正好
    * 越过只读边界。
    */
@@ -2045,7 +2095,7 @@
     const rounds = track?.rounds || [];
     const open = [...rounds].reverse().find((r) => !r.done);
     if (!open) {
-      return toast(`「${trackName(tid)}」这一遍已经收起来了，先「再练一遍」。`);
+      return toast(`「${trackName(tid)}」的课表已经收起来了，先点「从头再排」。`);
     }
     const p = state.data.progress?.[tid] || {};
     state.queueDraft = {
@@ -2112,7 +2162,7 @@
           "PATCH",
           { queue: draft.queue }
         );
-        toast("这一遍存好了，只改了还没排出去的部分");
+        toast("课表存好了，只改了还没排出去的部分");
       } catch (e) {
         toast(e.message);
       }
@@ -2659,12 +2709,10 @@
     const rows = tracks
       .map((t) => {
         const p = progress[t.id] || {};
-        const badge = t.archived
-          ? `<span class="pill rest">已归档</span>`
-          : `<span class="pill acid">${p.roundCount || 1} 遍</span>`;
-        // 这里的「节」是**整条流水线**（各遍相加），和计划页那行「第 N 遍 · x/y」
-        // 不是一个口径——所以徽章写的是「共几遍」，不是「第几遍」，免得
-        // 「第 1 遍 · 41 节」这种一眼看去自相矛盾的组合。
+        // 这里的「节」是**整条课表**（各段相加）。以前旁边还挂一个「N 遍」徽章，
+        // 指的是课表分了几段；P5-A3 起「遍」只表示「练了几遍」（今日页进度卡），
+        // 这个徽章就删了——它不是练了几遍，摆在那里只会让人对不上。
+        const badge = t.archived ? `<span class="pill rest">已归档</span>` : "";
         return `
         <div class="track" data-track-row="${escapeHtml(t.id)}">
           <div class="track-top">
@@ -2696,7 +2744,7 @@
       <div class="card" style="margin-top:16px">
         <div class="card-head"><h2>轨道</h2></div>
         <p class="note">轨道就是「一条按顺序练下去的课」。导入片单会自动建一条；
-          也可以先建一条空的，再用计划页的「开新一遍」从片单拉模板。</p>
+          也可以先建一条空的，再用计划页的「从头再排」从片单拉课。</p>
         <div class="import-box" style="margin-bottom:12px">
           <input id="track-new" type="text" placeholder="新轨道的名字" />
           <button class="btn primary" type="button" id="track-new-btn">新建轨道</button>

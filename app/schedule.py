@@ -989,43 +989,26 @@ def build_schedule(
     return build_forward_schedule(store, horizon_days=horizon_days, until=until)
 
 
-def locate_in_rounds(rounds: list[dict[str, Any]], done: int) -> tuple[int, int]:
-    """把「一共完成了几节」摊到各遍上：返回 ``(第几遍, 这一遍里完成了几节)``。
-
-    页面那行数字就是这么来的。用户报的「FORGE 完成 24 · 剩 22」是拿一套 46 节课的
-    口径去报 23 集练两遍；摊到 ``[22, 19]`` 上，24 就是「第 2 遍 · 2/19」——数字
-    没变，口径对了。**整条流水线那套数（完成 / 剩 / 含历史）已经没有消费方，P4-F
-    连同页面上那句「含历史 N」一起删了**，只有 ``done`` 作为中间量活下来。
-    """
-    left = done
-    for i, rnd in enumerate(rounds):
-        size = len(rnd.get("queue") or [])
-        if left < size or i == len(rounds) - 1:
-            return i + 1, max(0, min(left, size))
-        left -= size
-    return 1, 0
-
-
 def track_progress(store: dict[str, Any], schedule: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """
-    Track progress = completed courses that consumed a slot of this track.
-    Freestyle / custom days never count.
+    每条轨道（课表）的**排课**状态，给计划页的片单卡和片库页用。**不报「练了几遍」**。
 
-    报进度的那几个数按**遍**算（``round*``），因为页面显示的就是「第 N 遍 · x/y」。
-    整条流水线那套旧口径（``completedCount`` / ``remaining`` / ``totalCount`` /
-    ``historyCount`` …）P4-F 删了。``percent`` 当时留着，是因为它是
-    ``scripts/diff_render.py`` 指纹里唯一还看得见 ``tracks[*].history`` 的一列；
-    store v6 把 history 并成了日记录（日历行里本来就看得见），它也就删了——前端
-    ``roundPercent ?? percent`` 那个兜底从来走不到（``roundPercent`` 永远是数）。
-
-    **v6 之后补录的日子和别的自定义主课一样，不算进片单的完成数。** v6 之前
-    ``history`` 里每一条都直接加进 ``done``，不管那节课在不在这条轨道的课表里：
-    真实库 B 的 Level Up Day 1–7 根本不在 B 的课表里，却算成了「第 1 遍」的 7 节。
+    P4-B 到 P5-A2 这里还报过 ``roundCount`` / ``roundNumber`` / ``roundCompletedCount`` /
+    ``roundQueueLen`` / ``roundPercent``：把这条课表里打了卡的格子按「遍」切段来数，
+    页面显示成「第 N 遍 · x/y」。它默认一个片单的课表里只排这个片单的课，而用户的真实
+    数据里不是（FORGE 课表打了卡的 19 格里只有 10 格是 FORGE 视频）。P5-A3 把「练了
+    几遍」换成按片单、按视频算（``playlist_progress``），这几个键连同
+    ``locate_in_rounds`` 一起删了——留着，迟早又被哪个界面显示成「第 N 遍」。
 
     ``archived`` / ``consumedCount`` / ``deletable`` 是 P4-C 的编排界面要的：
     哪条轨道还在排期、已经发出去几格、能不能真删。``deletable`` 的判据是
     **一格都没发出去过**，不是「没打过卡」——已经在日历上露过面的轨道一删，那些天
     就算不出课来了（spec §7 的「删轨道（练过的）→ 归档」）。
+
+    ``skippableCount``：「剩下的不排了」（``POST /rounds`` 的 ``skipRemaining``）会去掉
+    几节。它只去掉**模拟此刻站着的那一段**（``current_round``）里还没排出去的课，
+    不是整条课表剩下的——真实库 FORGE 那一段只剩 2 节，后面还排着 24 节。确认框
+    报出这个数，用户才知道点下去去掉的是哪些。
     """
     schedule = schedule if schedule is not None else build_schedule(store)
     order = store.get("settings", {}).get("trackOrder", ["B", "A"])
@@ -1034,19 +1017,8 @@ def track_progress(store: dict[str, Any], schedule: list[dict[str, Any]] | None 
     build_forward_schedule(store, until=date.today(), cursors_out=eaten)
     result = {}
     for tid in tracks:
-        rounds = track_rounds(tracks[tid])
         q = track_queue(tracks[tid])
         name = tracks[tid].get("name", tid)
-        # courses that consumed a queue slot. A 并课 day holds several, so
-        # count courses rather than rows.
-        done = sum(
-            1
-            for row in schedule
-            if row.get("completed")
-            and row.get("consumesTrack", True)
-            for entry in row_mains(row)
-            if entry.get("trackId") == tid
-        )
         next_row = next(
             (
                 row
@@ -1056,25 +1028,22 @@ def track_progress(store: dict[str, Any], schedule: list[dict[str, Any]] | None 
             ),
             None,
         )
-        round_no, round_done = locate_in_rounds(rounds, done)
-        round_len = len(rounds[round_no - 1].get("queue") or []) if rounds else 0
+        consumed = int(eaten.get(tid, 0))
+        standing = current_round(tracks[tid], consumed)
         editable = open_round(tracks[tid])
-        editable_from = index_in_open_round(tracks[tid], int(eaten.get(tid, 0)))
+        editable_from = index_in_open_round(tracks[tid], consumed)
         result[tid] = {
             "id": tid,
             "name": name,
             "queueLen": len(q),
             "next": next_row,
-            "roundCount": len(rounds),
-            "roundNumber": round_no,
-            "roundQueueLen": round_len,
-            "roundCompletedCount": round_done,
-            "roundPercent": round(100 * round_done / round_len, 1) if round_len else 0,
             "archived": bool(tracks[tid].get("archived")),
-            "consumedCount": int(eaten.get(tid, 0)),
-            "deletable": not eaten.get(tid, 0),
-            # P4-D 的队列编辑器要的两个数：**哪一遍**能编、这一遍**从第几格起**
-            # 能编。前者是 `open_round`（封存的遍不提供编辑入口，spec §7），
+            "consumedCount": consumed,
+            "deletable": not consumed,
+            "skippableCount": sum(
+                1 for rnd, _ in upcoming_slots(tracks[tid], consumed) if rnd is standing),
+            # P4-D 的队列编辑器要的两个数：**哪一段**能编、这一段**从第几格起**
+            # 能编。前者是 `open_round`（封存的段不提供编辑入口，spec §7），
             # 后者是 `consumed_index`——页面得把只读的那截画成只读的，不然用户
             # 会以为自己能拖动一节早就练过的课。
             "editableRound": (editable or {}).get("n"),
@@ -1086,6 +1055,156 @@ def track_progress(store: dict[str, Any], schedule: list[dict[str, Any]] | None 
         if tid not in ordered:
             ordered[tid] = result[tid]
     return ordered
+
+
+# ---------------------------------------------------------------------------
+# 片单练了几遍（P5-A3）—— 按视频数，不按课表数
+# ---------------------------------------------------------------------------
+
+
+def practiced_counts(schedule: list[dict[str, Any]]) -> dict[str, int]:
+    """每个视频练过几次。
+
+    **「练过」= 这一天打了卡**（行上的 ``completed``），数这一天的主课和加练：
+
+    * 从课表排的训练日：那天实际发出的视频（``mains``；已固定的日子照记录出行，
+      P5-A 之后改过主课视频的，记录里就是改后的那个）；并课那天每节都算；
+    * 自选视频的日子（``kind: custom``）：那个视频；
+    * 加练：每一条，id 由 ``extra_video_id`` 解析（``videoId`` / ``id`` / ``url`` / ``title``）。
+
+    判据直接用行上的 ``completed``，**不另造一套**：休息日「加了就算」已经在
+    ``rest_row`` 里折进了 ``completed``（``is_completed(rec) or extras_only``）；训练日
+    和自选日子要点「标记完成」。周 / 月回顾（``completed_duration_by_day``）用的是
+    同一个判据，所以「回顾里算了一次训练」和「进度里算练过」永远是同一批日子。
+    """
+    counts: dict[str, int] = {}
+    for row in schedule:
+        if not row.get("completed"):
+            continue
+        for entry in row_mains(row):
+            vid = (entry.get("video") or {}).get("id")
+            if vid:
+                counts[vid] = counts.get(vid, 0) + 1
+        for extra in row.get("extras") or []:
+            vid = extra_video_id(extra)
+            if vid:
+                counts[vid] = counts.get(vid, 0) + 1
+    return counts
+
+
+def _playlist_courses(playlist: dict[str, Any]) -> list[str]:
+    return list(dict.fromkeys(str(v) for v in (playlist.get("videoIds") or []) if v))
+
+
+def active_playlist_ids(store: dict[str, Any]) -> list[str]:
+    """计划里正在用的片单，按片库里的顺序（导入顺序）。
+
+    **一个片单被计划引用 = 有一条没「不练了」（``archived``）的轨道满足下面任一条**：
+
+    1. 轨道的 ``playlistId`` 指着它；
+    2. 轨道课表的任何一段（封存的也算、排出去的也算）里有这个片单的课。
+
+    只认第 1 条不够：真实库「HIIT It Hard」那条轨道的 ``playlistId`` 是 None（P4-B
+    迁移按「覆盖率 >= 90%」判，那一刻它课表里的 HIIT 不够 90%），可它排的几乎全是
+    HIIT。第 2 条算**整条课表**、不只算还没排出去的，是为了一个片单的最后一节刚排出去、
+    却还有几节没练的时候，卡片不在最需要它的时候消失（FORGE Day 10 就是这种课）。
+
+    没有课的空片单不出卡片：它没有「一遍」可言。
+    """
+    library = store.get("library") or {}
+    playlists = library.get("playlists") or {}
+    pointed: set[str] = set()
+    queued: set[str] = set()
+    for track in (store.get("tracks") or {}).values():
+        if track.get("archived"):
+            continue
+        if track.get("playlistId"):
+            pointed.add(track["playlistId"])
+        for rnd in track_rounds(track):
+            queued.update(v for v in (rnd.get("queue") or []) if v)
+    out = []
+    for pid, playlist in playlists.items():
+        courses = _playlist_courses(playlist)
+        if not courses:
+            continue
+        if pid in pointed or any(v in queued for v in courses):
+            out.append(pid)
+    return out
+
+
+def playlist_progress(
+    store: dict[str, Any], schedule: list[dict[str, Any]] | None = None
+) -> list[dict[str, Any]]:
+    """进度卡：每个在用的片单练到第几遍（spec P5 §13）。
+
+    用户定的规则：**一遍 = 片单里每一节都至少练过一次。** 所以
+
+        completedRounds = min(每一节练过的次数)
+        round           = completedRounds + 1
+        done            = 练过次数 >= round 的节数
+        total           = 片单节数（``videoIds`` 去重）
+
+    用户的反例「day 5 连续练了 5 遍，会显示这个 list 练了 5 遍？」——不会：别的节
+    只练过一次，``min`` 是 1，显示「第 2 遍 · 1/N」。
+
+    **按视频数，不按课表数。** 一个视频从哪张课表里排出来的、是不是自选的、是不是
+    加练，都不影响它算进哪个片单：它在哪个片单的 ``videoIds`` 里就算哪个（在两个片单里
+    就两个都算）。
+
+    **每一节都练满时不换显示方式**：``done`` 正好等于 ``total`` 的那一刻，``round``
+    已经进到下一遍，所以同一个片单只有「第 N 遍 · x/y」这一种样子；刚练满时是
+    「第 N+1 遍 · 0/y」（或者更多——有几节早就多练过）。``completedRounds`` 另外给出，
+    页面不重复显示它（它恒等于 ``round - 1``）。
+
+    ``missing``：这一遍还差哪几节，带视频标题。片单的 ``videoIds`` 顺序不一定是
+    Day 1..N（真实库 FORGE 是倒的），所以有 ``dayLabel`` 的按它排，没有的保持片单顺序。
+
+    ``name``：有一条在用的轨道从这个片单来（``playlistId`` 指着它）就用轨道名——片单
+    标题往往很长，轨道名是用户自己能改的短名；没有就用片单标题。
+    """
+    schedule = schedule if schedule is not None else build_schedule(store)
+    counts = practiced_counts(schedule)
+    library = store.get("library") or {}
+    playlists = library.get("playlists") or {}
+    names = {}
+    for track in (store.get("tracks") or {}).values():
+        pid = track.get("playlistId")
+        if pid and not track.get("archived") and pid not in names:
+            names[pid] = (track.get("name") or "").strip()
+
+    cards = []
+    for pid in active_playlist_ids(store):
+        playlist = playlists[pid]
+        courses = _playlist_courses(playlist)
+        times = [counts.get(v, 0) for v in courses]
+        completed_rounds = min(times)
+        current = completed_rounds + 1
+        done = sum(1 for n in times if n >= current)
+        missing = [v for v, n in zip(courses, times) if n < current]
+        position = {v: i for i, v in enumerate(courses)}
+
+        def day_key(vid: str) -> tuple[int, int, int]:
+            label = (library.get("videos") or {}).get(vid, {}).get("dayLabel")
+            try:
+                return (0, int(label), position[vid])
+            except (TypeError, ValueError):
+                return (1, 0, position[vid])
+
+        cards.append({
+            "id": pid,
+            "name": names.get(pid) or playlist.get("title") or pid,
+            "title": playlist.get("title") or pid,
+            "round": current,
+            "done": done,
+            "total": len(courses),
+            "percent": round(100 * done / len(courses), 1),
+            "completedRounds": completed_rounds,
+            "missing": [
+                {"id": v, "title": (video_view(store, v) or {}).get("title") or v}
+                for v in sorted(missing, key=day_key)
+            ],
+        })
+    return cards
 
 
 def row_mains(row: dict[str, Any]) -> list[dict[str, Any]]:

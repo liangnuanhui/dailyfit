@@ -265,7 +265,7 @@ def restore_missed(store: dict[str, Any], dates: list[str]) -> dict[str, Any]:
         else:
             rounds = track.get("rounds") or []
             if not rounds:
-                raise SettledDayError(f"轨道 {tid} 没有可以放课的遍")
+                raise SettledDayError(f"轨道 {tid} 没有可以放课的课表")
             rnd, pos = rounds[-1], len(rounds[-1].setdefault("queue", []))
         rnd["queue"][pos:pos] = fresh
         inserted += len(fresh)
