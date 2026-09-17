@@ -556,7 +556,12 @@ def test_an_unknown_mode_is_refused_before_it_touches_the_store():
 
 def test_patching_only_the_start_date_does_not_invent_a_mode():
     """部分更新：没传的字段一个都不许碰（`SettingsPatch` 的规矩）。"""
-    with Boot(seed=_seed_api) as app:
+    # P5-A：排出过课的过去已经固定，开练日锁住（`start_date_lock`）。这条测的是
+    # 部分更新，用一个还没开始排课的账号。
+    def seed() -> None:
+        models.save_store(_ab(a=10, b=10, start_days_ago=0), models.owner_user_id())
+
+    with Boot(seed=seed) as app:
         status, _ = app.request(
             "PATCH", "/api/settings", {"startDate": "2026-07-01"})
         assert status == 200, status

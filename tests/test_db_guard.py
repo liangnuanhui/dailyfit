@@ -30,6 +30,7 @@ from pathlib import Path
 
 from app import boot, db, models
 from app.migrations import STORE_VERSION
+from app.settle import settle_past
 from scripts.import_store_to_sqlite import import_json
 from tests.test_diff_render import _store
 
@@ -118,7 +119,10 @@ def test_recovery_direction_b_really_restores_the_mirror():
         loaded = models.load_store(models.owner_user_id())
 
         assert models.STORE_PATH.exists(), "B 方向说会刷出一份新镜像，就必须真的刷"
-        assert json.loads(models.STORE_PATH.read_text(encoding="utf-8")) == loaded
+        mirrored = json.loads(models.STORE_PATH.read_text(encoding="utf-8"))
+        settle_past(mirrored)                        # 读出来的那份在内存里固定了过去（P5-A）
+        assert mirrored == loaded
+        settle_past(store)
         assert loaded == store                       # 内容来自库，不是那份脏 JSON
         models.check_mirror_freshness()               # 而且新镜像的指纹也记上了
 
@@ -298,6 +302,7 @@ def test_fingerprint_does_not_disturb_exact_roundtrip():
         assert dumped == store                       # 精确往返不受影响
         # `owner_user_id` 也是库级元数据（P3-A）：库的首个账号是谁，和某个用户无关。
         assert keys == {"version", "mirror_sha", "mirror_sha_prev", "owner_user_id"}
+        settle_past(store)                           # load_store 在内存里固定过去（P5-A）
         assert models.load_store(models.owner_user_id()) == store
 
 

@@ -41,6 +41,7 @@ from app.api.deps import unlocked
 from app.days_ops import DuplicateExtra
 from app.models import UnknownUserError
 from app.providers import ParseError
+from app.settle import SettledDayError
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -124,6 +125,15 @@ async def _parse_error(request: Request, exc: ParseError) -> Response:
 async def _duplicate_extra(request: Request, exc: DuplicateExtra) -> Response:
     # `DuplicateExtra` 是 `ValueError` 的子类，所以这条**必须**单独注册：
     # starlette 按 `type(exc).__mro__` 找处理器，注册了才轮得到 409。
+    return json_error(409, {"error": str(exc)})
+
+
+@app.exception_handler(SettledDayError)
+async def _settled_day(request: Request, exc: SettledDayError) -> Response:
+    """已经过去（固定下来）的日子上做计划类操作 → 409（P5 spec §6）。
+
+    界面对已固定的日子根本不渲染这些按钮，走到这里的是绕过界面的调用。
+    """
     return json_error(409, {"error": str(exc)})
 
 

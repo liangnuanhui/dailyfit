@@ -30,6 +30,7 @@ from typing import Any
 
 from app import db
 from app.migrations import STORE_VERSION, run_migrations
+from app.settle import settle_past
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -476,6 +477,12 @@ def load_store(user_id: str, path: Path | None = None) -> dict[str, Any]:
         conn.close()
     if mirror_data is not None:
         _write_mirror(mirror_data, sp)
+    # P5-A：把已经过去的日子固定下来。**只在内存里**，不单独写盘——哪个请求后面
+    # 保存了，固定下来的记录就跟着落盘。必须在这里而不是 `save_store`：固定要基于
+    # 改动**之前**的状态，save 时拿到的已经是 handler 改过的 store（spec P5 §5.1）。
+    # 放在库事务和镜像之后，所以上面那几次「迁移 / 种子化之后落库」写的仍然是
+    # 没固定的 store，指纹也和它对得上。
+    settle_past(store)
     return store
 
 

@@ -284,6 +284,30 @@ def is_completed(rec: dict[str, Any]) -> bool:
     return bool(rec.get("completed"))
 
 
+class SettledHistoryError(RuntimeError):
+    """已固定的日子和课表对不上 —— **这是 bug，不是用户数据的一种形状**。
+
+    spec P5 §5.2：已固定区里每条轨道的 ``index`` 必须恰好是 ``0..k-1``，而且已固定的
+    日子必须从开练日起连续。任何一条不成立，都说明有一条写路径在固定之后又动了
+    课表的已消耗部分（或者在已固定的日子前面插进了没固定的日子）。
+
+    **不许静默兜底。** 兜底的意思是「猜一个游标接着排」，猜错了，未来的每一天都会
+    排错课，而且再也没有人知道是从哪天开始错的。所以它是 ``RuntimeError``（500），
+    不是 ``ValueError``（400）：错的是服务端，不是这次请求。
+    """
+
+
+def settled_of(rec: dict[str, Any] | None) -> dict[str, Any] | None:
+    """这一天固定下来的那份记录；没固定就是 None。
+
+    形状见 spec P5 §4：``{"kind", "slots": [{trackId, trackName, videoId, index}],
+    "restored"}``。认不出来的值（不是 dict）当作没固定——那样最坏是这一天被重新
+    模拟一次，而 ``SettledHistoryError`` 会在下一个已固定的日子上把它拦下来。
+    """
+    settled = (rec or {}).get("settled")
+    return settled if isinstance(settled, dict) else None
+
+
 def is_freestyle_day(rec: dict[str, Any]) -> bool:
     """
     Custom main that does NOT pull a Track queue item.
@@ -510,6 +534,23 @@ def build_forward_schedule(
 
     换模式和换 ``trackOrder`` 一样会把过去每一天重算成别的课（前缀不存在时），
     所以它同样只有一个入口：``set_schedule_mode()``，先冻前缀再落新值。
+
+    ## 已固定的日子不模拟，照记录出行（P5-A，spec P5 §5.2）
+
+    日记录上有 ``settled`` 的日子，这一行**照记录出**：课、轨道、``kind`` 取自
+    ``settled``，打卡 / 备注 / 加练照旧取日记录上的字段。记录里的每一格被当作
+    「刚刚被取出」：对应轨道的游标 +1、``workout_i`` +1、``picks_out`` 也记一笔，
+    所以已固定区之后的模拟和不固定时走的是同一条路。
+
+    两条性质靠 ``SettledHistoryError`` 大声守着（不兜底）：
+
+    * 已固定的日子从开练日起**连续**——模拟过一个没固定的日子之后，不许再碰到
+      一个已固定的；
+    * 每条轨道在已固定区里的 ``index`` 恰好是 ``0..k-1``——「已固定了 k 格」
+      就是「游标在 k」，引擎不需要拿 ``index`` 去推算。
+
+    固定下来的课是记录，不是推导：**改计划不会再改到它们**，哪怕改动绕过了
+    ``set_track_order()`` 那几道闸。这是 P5-B 能拆闸的前提。
     """
     settings = store.get("settings", {})
     start = parse_date(settings.get("startDate", "2026-07-24"))
@@ -620,10 +661,141 @@ def build_forward_schedule(
         custom["displayLabel"] = main_display_label(custom)
         return custom
 
+    # 训练日 / 休息日的行形状各只有一份：模拟出来的和照固定记录出的必须逐键相同，
+    # 否则「固定之后日历逐行不变」就只是碰巧。
+    def workout_row(date_str: str, d: date, rec: dict[str, Any],
+                    mains: list[dict[str, Any]]) -> dict[str, Any]:
+        first = mains[0]
+        status = "completed" if is_completed(rec) else (rec.get("status") or "planned")
+        row = {
+            "date": date_str,
+            "dateLabel": fmt_date_cn(d),
+            "kind": "workout",
+            "status": status,
+            "restReason": "",
+            "trackId": first["trackId"],
+            "trackName": first["trackName"],
+            "scheduledVideoId": first["scheduledVideoId"],
+            # Courses are not attached to dates, so a day cannot be "overridden".
+            # Only a 自定义主课 row (kind "custom") carries its video on the date.
+            "overridden": False,
+            "consumesTrack": True,
+            "fromHistory": False,
+            "main": first["video"],
+            "mains": mains,
+            "coursesConsumed": len(mains),
+            "extras": extras_view(store, rec.get("extras") or []),
+            "extrasOnly": False,
+            "completed": is_completed(rec),
+            "completedAt": rec.get("completedAt"),
+            "note": rec.get("note") or "",
+            "shiftSchedule": True,
+        }
+        row["displayLabel"] = first["label"]
+        return row
+
+    def rest_row(date_str: str, d: date, rec: dict[str, Any],
+                 eaten_here: list[dict[str, Any]]) -> dict[str, Any]:
+        shift = rec.get("shiftSchedule", True)
+        # 加了就算: a rest day carrying 加练 counts as training on its own,
+        # no manual 标记完成 needed. Derived here only — the store record and
+        # the queue semantics (顺延 / 跳过) stay exactly as they were.
+        rest_extras = extras_view(store, rec.get("extras") or [])
+        extras_only = bool(rest_extras)
+        return {
+            "date": date_str,
+            "dateLabel": fmt_date_cn(d),
+            "kind": "rest",
+            "status": "rest",
+            "restReason": rec.get("restReason") or ("跳过" if shift is False else "休息"),
+            "trackId": None,
+            "trackName": None,
+            "main": None,
+            "mains": [],
+            "coursesConsumed": 1 if shift is False else 0,
+            "consumesTrack": shift is False,
+            # 顺延真的吃到了哪一格。空列表 = 什么都没吃（普通休息，或者
+            # 队列已经见底的顺延）。`coursesConsumed` 保持原样不动：
+            # 它是页面的口径，本期不改 §10 的任何行为。
+            "consumedSlots": eaten_here,
+            "extras": rest_extras,
+            "extrasOnly": extras_only,
+            "completed": is_completed(rec) or extras_only,
+            "completedAt": rec.get("completedAt"),
+            "note": rec.get("note") or "",
+            "shiftSchedule": shift is not False,
+        }
+
+    def take_settled(slot: dict[str, Any], date_str: str) -> tuple[str, str]:
+        """把已固定记录里的一格当作「刚刚被取出」。index 对不上就大声报错。"""
+        nonlocal workout_i
+        tid = slot.get("trackId")
+        idx = slot.get("index")
+        if tid not in cursors:
+            cursors[tid] = 0
+            queues[tid] = track_queue(tracks.get(tid, {}))
+        if idx != cursors[tid]:
+            raise SettledHistoryError(
+                f"{date_str} 固定下来的是轨道 {tid} 的第 {idx} 格，但已固定区里它前面"
+                f"只有 {cursors[tid]} 格——有写路径在固定之后动了课表的已消耗部分")
+        cursors[tid] += 1
+        workout_i += 1
+        if picks_out is not None:
+            picks_out.append(tid)
+        return tid, slot.get("videoId")
+
+    simulated_one = False
     while d <= end_limit and safety < horizon_days + 50:
         safety += 1
         rec = day_record(store, d)
         date_str = d.isoformat()
+
+        settled = settled_of(rec)
+        if settled is not None:
+            if simulated_one:
+                raise SettledHistoryError(
+                    f"{date_str} 已固定，但它前面有没固定的日子——已固定的日子必须"
+                    "从开练日起连续")
+            kind = settled.get("kind")
+            slots = list(settled.get("slots") or [])
+            if kind == "workout":
+                if not slots:
+                    raise SettledHistoryError(f"{date_str} 固定成训练日，却一格课都没记")
+                mains = []
+                for slot in slots:
+                    tid, vid = take_settled(slot, date_str)
+                    name = (tracks.get(tid) or {}).get("name") or slot.get("trackName") or tid
+                    mains.append(main_entry(store, vid, track_id=tid, track_name=name))
+                row = workout_row(date_str, d, rec, mains)
+            elif kind == "rest":
+                eaten = []
+                for slot in slots:
+                    tid, vid = take_settled(slot, date_str)
+                    eaten.append({"trackId": tid, "videoId": vid})
+                row = rest_row(date_str, d, rec, eaten)
+            elif kind == "custom":
+                row = emit_custom(date_str, d, rec)
+            elif kind == "empty":
+                # 这一天当初什么都没排出来：轨道全空、模拟在这里收工了。轨道还空着
+                # 就照旧收工（与不固定时逐行相同）；后来加了课，**也不许**把课补进
+                # 这些已经过去的空日子里——跳过它，从下一天接着排。
+                if tracks_exhausted():
+                    break
+                if rec.get("mainOverrideVideoId") or rec.get("extras") or rec.get("note"):
+                    row = emit_custom(date_str, d, rec)
+                else:
+                    d += timedelta(days=1)
+                    continue
+            else:
+                raise SettledHistoryError(f"{date_str} 固定记录的 kind 认不出来: {kind!r}")
+            row["settled"] = True
+            row["restored"] = bool(settled.get("restored"))
+            row["missed"] = (kind == "workout" and not row.get("completed")
+                             and not row["restored"])
+            out.append(row)
+            d += timedelta(days=1)
+            continue
+        simulated_one = True
 
         if is_rest(rec):
             # shiftSchedule True (default): rest freezes queues → later workouts push out.
@@ -648,36 +820,7 @@ def build_forward_schedule(
                 taken = take_slot()
                 if taken is not None:
                     eaten_here.append({"trackId": taken[0], "videoId": taken[1]})
-            # 加了就算: a rest day carrying 加练 counts as training on its own,
-            # no manual 标记完成 needed. Derived here only — the store record and
-            # the queue semantics (顺延 / 跳过) stay exactly as they were.
-            rest_extras = extras_view(store, rec.get("extras") or [])
-            extras_only = bool(rest_extras)
-            out.append(
-                {
-                    "date": date_str,
-                    "dateLabel": fmt_date_cn(d),
-                    "kind": "rest",
-                    "status": "rest",
-                    "restReason": rec.get("restReason") or ("跳过" if shift is False else "休息"),
-                    "trackId": None,
-                    "trackName": None,
-                    "main": None,
-                    "mains": [],
-                    "coursesConsumed": 1 if shift is False else 0,
-                    "consumesTrack": shift is False,
-                    # 顺延真的吃到了哪一格。空列表 = 什么都没吃（普通休息，或者
-                    # 队列已经见底的顺延）。`coursesConsumed` 保持原样不动：
-                    # 它是页面的口径，本期不改 §10 的任何行为。
-                    "consumedSlots": eaten_here,
-                    "extras": rest_extras,
-                    "extrasOnly": extras_only,
-                    "completed": is_completed(rec) or extras_only,
-                    "completedAt": rec.get("completedAt"),
-                    "note": rec.get("note") or "",
-                    "shiftSchedule": shift is not False,
-                }
-            )
+            out.append(rest_row(date_str, d, rec, eaten_here))
             d += timedelta(days=1)
             continue
 
@@ -717,34 +860,7 @@ def build_forward_schedule(
         if not mains:
             break
 
-        first = mains[0]
-        status = "completed" if is_completed(rec) else (rec.get("status") or "planned")
-        row = {
-            "date": date_str,
-            "dateLabel": fmt_date_cn(d),
-            "kind": "workout",
-            "status": status,
-            "restReason": "",
-            "trackId": first["trackId"],
-            "trackName": first["trackName"],
-            "scheduledVideoId": first["scheduledVideoId"],
-            # Courses are not attached to dates, so a day cannot be "overridden".
-            # Only a 自定义主课 row (kind "custom") carries its video on the date.
-            "overridden": False,
-            "consumesTrack": True,
-            "fromHistory": False,
-            "main": first["video"],
-            "mains": mains,
-            "coursesConsumed": len(mains),
-            "extras": extras_view(store, rec.get("extras") or []),
-            "extrasOnly": False,
-            "completed": is_completed(rec),
-            "completedAt": rec.get("completedAt"),
-            "note": rec.get("note") or "",
-            "shiftSchedule": True,
-        }
-        row["displayLabel"] = first["label"]
-        out.append(row)
+        out.append(workout_row(date_str, d, rec, mains))
         d += timedelta(days=1)
 
     if cursors_out is not None:
