@@ -37,7 +37,7 @@ def render_lines(store: dict) -> list[str]:
             row.get("date"), row.get("dateLabel"), row.get("kind"), row.get("status"),
             row.get("restReason"), row.get("trackId"), row.get("trackName"),
             row.get("scheduledVideoId"), row.get("overridden"), row.get("consumesTrack"),
-            row.get("fromHistory"), main.get("id"), main.get("title"), main.get("url"),
+            main.get("id"), main.get("title"), main.get("url"),
             main.get("durationSec"), mains, row.get("coursesConsumed"), extras,
             row.get("extrasOnly"), row.get("completed"), row.get("completedAt"),
             row.get("note"), row.get("shiftSchedule"), row.get("displayLabel"),
@@ -45,16 +45,17 @@ def render_lines(store: dict) -> list[str]:
     for tid, prog in track_progress(store, sched).items():
         nxt = prog.get("next") or {}
         # P4-F 把整条流水线那套旧口径（historyCount / completedCount / remaining /
-        # totalCount）从 payload 里删了，指纹跟着换成按遍那套。**`percent` 必须留在
-        # 这里**：它是 (history_done + forward_done) / (history_done + len(queue))，
-        # 是这张指纹里唯一还看得见 `tracks[*].history` 的一列——历史行里有一部分被
-        # 前向排期盖掉、根本不出现在日历行里（`build_schedule` 里 forward wins），
-        # 少了它，一次悄悄吃掉历史条目的迁移就能全身而退。
+        # totalCount）从 payload 里删了，指纹跟着换成按遍那套。P4-F 刻意留下的
+        # `percent` 列在 store v6 删了：它当时是这张指纹里唯一看得见
+        # `tracks[*].history` 的一列（有一部分历史被前向排期盖掉、不出现在日历行里）。
+        # v6 把 history 并成了日记录，那几天的视频、完成状态、备注都在上面的日历行里，
+        # 一条都不会被盖掉——这把尺子没有变短，那一列看的东西换到了日历行上。
+        # 进度卡页面实际显示的是 `roundPercent`（它一直在这一行里算得出来）。
         lines.append("|".join(str(x) for x in (
             "progress", tid, prog.get("name"), prog.get("queueLen"),
             prog.get("roundCount"), prog.get("roundNumber"),
             prog.get("roundCompletedCount"), prog.get("roundQueueLen"),
-            prog.get("percent"), nxt.get("date"),
+            prog.get("roundPercent"), nxt.get("date"),
         )))
     for wk in review_weeks(store, 12, sched):
         lines.append("|".join(str(x) for x in (

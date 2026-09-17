@@ -5,7 +5,7 @@
 | `PATCH /api/settings` | 是 | **全程锁** | `startDate`、`trackOrder`、`scheduleMode` |
 | `POST /api/tracks` | 是 | **全程锁** | 新建空轨道 |
 | `PATCH /api/tracks/{tid}` | 是 | **全程锁** | 重命名、归档 / 取消归档 |
-| `DELETE /api/tracks/{tid}` | 是 | **全程锁** | 真删（仅无历史时） |
+| `DELETE /api/tracks/{tid}` | 是 | **全程锁** | 真删（仅一格都没排出去过时） |
 | `POST /api/tracks/{tid}/rounds` | 是 | **全程锁** | 开新一遍 / 跳到下一遍 |
 | `PATCH /api/tracks/{tid}/rounds/current` | 是 | **全程锁** | 改当前这遍的队列（P4-D） |
 
@@ -60,7 +60,7 @@ from app.api.schemas import (
 )
 from app.models import load_store, save_store
 from app.payloads import state_payload
-from app.settle import settled_slot_days, unsettle_all
+from app.settle import settled_days_in_use, unsettle_all
 from app.schedule import (
     consumed_index,
     consumed_total,
@@ -96,28 +96,21 @@ def _track_or_404(store: dict[str, Any], tid: str) -> dict[str, Any]:
 
 
 def start_date_lock(store: dict[str, Any]) -> str | None:
-    """挪开练日会毁掉什么 —— 没有就是 None。
+    """挪开练日会打乱什么 —— 没有就是 None。理由只有一个，一句话，给人看。
 
-    改 `startDate` 等于把整条模拟平移，**没有只影响未来的改法**：每一天取的还是
-    同一条流水线上的同一格，只是落在别的日期上。所以 spec §7 的裁定是「有任何一天
-    打过卡之后锁死，界面要给出理由」，理由由这里给。
+    已经过去的日子是记录（P5-A 的 `settled`）：挪开练日会让模拟从另一天起步，和这些
+    记录对不上——排出过课的，引擎会大声报错（`SettledHistoryError`）；自定义主课、
+    休息这类不占课的，会被挪到开练日之前、从日历上消失。P5-B 会把开练日改成「未来从
+    哪天开始排」，那时再解锁（P5 §7.2）。过去什么都没有（新账号、全是空壳）的照旧
+    随便改。
 
-    判据是**打过卡**（`days[*].completed`），不是「有没有 days 记录」：只排过没练过
-    的日子没什么可毁的，新账号因此照样随便改。
+    **这里曾经先判「打过卡」**，理由是「先把那些完成标记取消」。P5-A 之后那句是
+    假话：开练日之后已经过去的日子，打没打卡都已经定下来了，取消打卡解不了锁，
+    照做只会抹掉真实的训练记录。「这个日期是整张日历的起点」也不对了：v6 之前，
+    开练日之前还有补录的日子。两条都删了，只留真的那一条。
     """
-    done = sorted(d for d, rec in (store.get("days") or {}).items()
-                  if rec.get("completed"))
-    if done:
-        return (f"已经有 {len(done)} 天打过卡（最早 {done[0]}）。改开练日会把这些日子"
-                f"整体重算成别的课，没法只影响以后。要改的话，先把那些完成标记取消。")
-    # P5-A：已经过去、并且真的排出过课的日子是**记录**（`settled`）。挪开练日会让
-    # 模拟从另一天起步，和这些记录对不上——引擎会大声报错（`SettledHistoryError`），
-    # 而不是悄悄重算。P5-B 会把开练日改成「未来从哪天开始排」，那时再解锁（P5 §7.2）。
-    # 一格课都没排出过的过去（新账号、全是空日子）没什么可毁的，照旧随便改。
-    settled = settled_slot_days(store)
-    if settled:
-        return (f"开练日之后已经过去的 {len(settled)} 天排出过课（最早 {settled[0]}），"
-                "那些日子已经固定下来了，挪开练日会和它们对不上。")
+    if settled_days_in_use(store):
+        return "已经过去的日子不会再变了，挪开练日会把它们打乱，所以现在改不了。"
     return None
 
 
@@ -158,7 +151,7 @@ def patch_settings(
         reason = start_date_lock(store)
         if reason:
             raise HTTPException(409, {"error": reason})
-        # 走到这里说明固定下来的日子一格课都没有；清掉它们，让下一次读取按新的开练日
+        # 走到这里说明固定下来的日子全是空壳；清掉它们，让下一次读取按新的开练日
         # 重新固定——否则新开练日之前 / 之后的固定记录会和模拟的起点对不上。
         unsettle_all(store)
         store.setdefault("settings", {})["startDate"] = data["startDate"]
@@ -251,9 +244,12 @@ def delete_track(
 ):
     """真删 —— **只在这条轨道一格都没发出去过的时候**。
 
-    判据是 `consumed_total() == 0`（外加没有 `history` 那套 `startDate` 之前的
-    老记录），不是「没打过卡」：已经在日历上露过面的轨道一删，那些天就算不出课来，
-    历史被静默改写。练过的轨道走归档（spec §7）。
+    判据是 `consumed_total() == 0`，不是「没打过卡」：已经在日历上露过面的轨道
+    一删，那些天就算不出课来，历史被静默改写。练过的轨道走归档（spec §7）。
+
+    store v6 之前还多一条「有 `history`（开练日之前补录的老记录）就不许删」：那几行
+    挂在轨道上，删了就没了。v6 把它们并成了普通的日记录（自定义主课、不占课表），
+    不再挂在任何轨道上，这一条就删了。
 
     这条判据顺带保证了删除不会留下悬空的冻结前缀：前缀记的是**真的被取用过**的
     轨道，一格都没发出去过的轨道不可能出现在里面。
@@ -262,7 +258,7 @@ def delete_track(
     track = _track_or_404(store, tid)
     name = track.get("name") or tid
 
-    if track.get("history") or consumed_total(store, tid):
+    if consumed_total(store, tid):
         raise HTTPException(409, {"error": (
             f"「{name}」已经排进过日历，删掉的话那几天就算不出课来了。"
             "改用「归档」：它会退出排期，已有的记录留着。")})

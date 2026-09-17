@@ -386,15 +386,15 @@ def test_progress_reports_which_round_you_are_on():
     store = _store("2026-07-24",
                    A=[_round(1, [f"yt:a{i}" for i in range(1, 23)], done=True),
                       _round(2, [f"yt:c{i}" for i in range(1, 20)])])
-    store["tracks"]["A"]["history"] = [{"videoId": "h1", "completed": True}] * 5
-    # 前向完成 19 节 → 加上 5 条历史 = 24，正好越过第 1 遍那 22 格。
+    # 完成 24 节，正好越过第 1 遍那 22 格。（store v6 之前这里是 5 条 `history` +
+    # 19 节前向：v6 把 history 并成了普通的自定义主课日子，不再算进片单进度。）
     d = date(2026, 7, 24)
-    for _ in range(19):
+    for _ in range(24):
         store["days"][d.isoformat()] = {"date": d.isoformat(), "status": "completed",
                                         "completed": True, "extras": [], "note": ""}
         d += timedelta(days=1)
 
-    # 一共 24 节（5 条历史 + 19 节前向），越过第 1 遍那 22 格落在第 2 遍第 2 节。
+    # 一共 24 节，越过第 1 遍那 22 格落在第 2 遍第 2 节。
     p = track_progress(store)["A"]
     assert (p["roundNumber"], p["roundCompletedCount"], p["roundQueueLen"]) == (2, 2, 19)
     assert p["roundCount"] == 2

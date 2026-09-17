@@ -253,7 +253,7 @@ def _lines(store: dict) -> dict[str, tuple]:
             r.get("coursesConsumed"), r.get("completed"), r.get("shiftSchedule"),
             tuple((x.get("trackId"), x.get("videoId")) for x in r.get("consumedSlots") or []),
         )
-        for r in build_schedule(store) if not r.get("fromHistory")
+        for r in build_schedule(store)
     }
 
 

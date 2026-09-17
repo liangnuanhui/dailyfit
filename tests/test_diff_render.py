@@ -43,8 +43,7 @@ def _store():
                               "done": False, "finishedAt": None}]},
             "B": {"id": "B", "name": "乙", "playlistId": None, "archived": False,
                   "rounds": [{"n": 1, "queue": ["bili:BV1x"], "cursor": 0,
-                              "done": False, "finishedAt": None}],
-                  "history": [{"date": "2026-07-19", "videoId": "yt:a1", "completed": True}]},
+                              "done": False, "finishedAt": None}]},
         },
         "days": {
             "2026-07-21": {"date": "2026-07-21", "status": "rest", "restReason": "膝盖不舒服",
@@ -102,7 +101,13 @@ def test_cli_db_mode_refuses_empty_db_and_never_touches_real_store():
     assert before_mtime == after_mtime
 
 
-def test_render_sees_a_rest_day_and_history():
-    lines = "\n".join(render_lines(_store()))
-    assert "膝盖不舒服" in lines
-    assert "2026-07-19" in lines
+def test_render_sees_a_rest_day_and_a_custom_day():
+    """store v6 之前这里验的是 `history` 行（开练日之前补录的日子）。v6 把它们并成了
+    普通的自定义主课日子，`history` 不再是当前版本的形状，所以换成验一个自定义主课。"""
+    s = _store()
+    s["days"]["2026-07-22"] = {"date": "2026-07-22", "mainOverrideVideoId": "yt:a1",
+                               "consumeTrack": False, "completed": True, "note": "补录"}
+    lines = render_lines(s)
+    assert "膝盖不舒服" in "\n".join(lines)
+    custom = next(line for line in lines if line.startswith("2026-07-22|"))
+    assert "|custom|" in custom and "补录" in custom
