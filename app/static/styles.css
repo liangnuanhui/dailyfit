@@ -483,12 +483,6 @@
       border-style: dashed;
     }
     .day-cell.done { background: rgba(110, 231, 168, 0.06); }
-    /* P5-A：过去没打卡的训练日。只加一个角标，不抢主课的位置。 */
-    .missed-tag {
-      display: inline-block; font-size: 9px; line-height: 1; padding: 2px 4px;
-      border-radius: 4px; margin-bottom: 2px;
-      background: var(--ember-dim); color: #ffb090;
-    }
     .day-cell.swap-selected {
       border-color: var(--acid) !important;
       box-shadow: inset 0 0 0 2px rgba(214, 243, 74, 0.65), 0 0 0 1px rgba(214, 243, 74, 0.35);
@@ -1123,50 +1117,32 @@
     .mode-card input { margin-top: 3px; accent-color: var(--acid); }
     .mode-card b { font-size: 14px; }
 
-    /* 队列编辑器：灰掉的那几行就是「已经排出去，改不了」（P4-D） */
-    .queue-editor {
-      margin-top: 10px;
-      padding-top: 10px;
-      border-top: 1px dashed var(--line-strong);
-    }
-    .queue-list {
-      list-style: none;
-      margin: 8px 0 0;
-      padding: 0;
-      max-height: 340px;
-      overflow-y: auto;
-    }
-    .queue-item {
-      display: flex;
+    /* 日详情里会影响排课的按钮：按钮 + 一句话说明点下去的结果（P6 spec §4.5） */
+    .action-list { display: flex; flex-direction: column; gap: 8px; }
+    .action-row {
+      display: grid;
+      grid-template-columns: minmax(118px, 36%) 1fr;
+      gap: 10px;
       align-items: center;
-      gap: 8px;
-      padding: 6px 8px;
-      border-radius: 10px;
-      border: 1px solid transparent;
-      font-size: 13px;
     }
-    .queue-item + .queue-item { margin-top: 2px; }
-    .queue-item:not(.fixed) { background: var(--bg-elev); border-color: var(--line); }
-    .queue-item.fixed { color: var(--faint); }
-    .queue-no {
-      min-width: 22px;
-      text-align: right;
+    .action-row .btn { border-radius: 12px; padding: 12px 10px; }
+    .action-hint { font-size: 12px; color: var(--muted); line-height: 1.45; }
+
+    /* 片库页片单卡上的「跟练」开关（P6 spec §6.1） */
+    .follow-switch {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--line-strong);
+      font-size: 12px;
       color: var(--muted);
-      font-variant-numeric: tabular-nums;
-    }
-    .queue-title {
-      flex: 1;
-      overflow: hidden;
-      text-overflow: ellipsis;
+      cursor: pointer;
       white-space: nowrap;
     }
-    .queue-acts { display: inline-flex; gap: 4px; }
-    .queue-acts .btn {
-      padding: 2px 7px;
-      font-size: 12px;
-      line-height: 1.4;
-      border-radius: 8px;
-    }
+    .follow-switch input { accent-color: var(--acid); margin: 0; }
+    .follow-switch.on { border-color: var(--acid); color: var(--acid); background: var(--acid-dim); }
 
     /* Reduce motion for accessibility */
     @media (prefers-reduced-motion: reduce) {

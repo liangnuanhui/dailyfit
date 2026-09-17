@@ -15,12 +15,11 @@ from tests.test_schedule import base_store
 EXTRA = {"title": "30 Min Low Impact", "durationSec": 1800}
 
 
-def _rest(store, date_str, extras=None, *, shift=True):
+def _rest(store, date_str, extras=None):
     store["days"][date_str] = {
         "date": date_str,
         "status": "rest",
         "restReason": "休息",
-        "shiftSchedule": shift,
         "mainOverrideVideoId": None,
         "extras": extras or [],
         "completed": False,
@@ -46,8 +45,8 @@ def test_rest_day_with_extra_counts_as_training():
     assert store["days"]["2026-07-25"]["completed"] is False
 
 
-def test_rest_day_with_extra_does_not_consume_track_queue():
-    """The most important regression guard: 顺延 must still work."""
+def test_rest_day_with_extra_does_not_take_a_course():
+    """The most important regression guard: 休息 must still move the plan on a day."""
     plain = base_store()
     _rest(plain, "2026-07-25")
     with_extra = base_store()
@@ -56,15 +55,15 @@ def test_rest_day_with_extra_does_not_consume_track_queue():
     a = build_schedule(plain)
     b = build_schedule(with_extra)
     assert [r["date"] for r in a] == [r["date"] for r in b]
-    assert [(r["kind"], r.get("trackId"), (r.get("main") or {}).get("id")) for r in a] == [
-        (r["kind"], r.get("trackId"), (r.get("main") or {}).get("id")) for r in b
+    assert [(r["kind"], r.get("playlistId"), (r.get("main") or {}).get("id")) for r in a] == [
+        (r["kind"], r.get("playlistId"), (r.get("main") or {}).get("id")) for r in b
     ]
     # explicit: the day after the rest still holds the deferred a1
     nxt = find_day(b, "2026-07-26")
     assert nxt["kind"] == "workout"
     assert nxt["main"]["id"] == "yt:a1"
-    assert nxt["trackId"] == "A"
-    assert find_day(b, "2026-07-25")["consumesTrack"] is False
+    assert nxt["playlistId"] == "yt:PLA"
+    assert find_day(b, "2026-07-25")["turns"] == 0
 
 
 def test_rest_day_without_extras_is_not_extras_only():
@@ -82,9 +81,7 @@ def test_extras_only_is_always_present_and_false_elsewhere():
     store["days"]["2026-07-24"] = {
         "date": "2026-07-24",
         "status": "completed",
-        "shiftSchedule": True,
         "mainOverrideVideoId": "yt:x1",
-        "consumeTrack": False,
         "extras": [dict(EXTRA)],
         "completed": True,
         "completedAt": "2026-07-24T12:00:00",
@@ -104,7 +101,6 @@ def test_completed_workout_with_two_extras_unchanged():
     store["days"]["2026-07-24"] = {
         "date": "2026-07-24",
         "status": "completed",
-        "shiftSchedule": True,
         "mainOverrideVideoId": None,
         "extras": [
             {"title": "core", "durationSec": 600},
@@ -141,16 +137,3 @@ def test_rest_day_with_extra_keeps_existing_completed_at():
     row = find_day(build_schedule(store), "2026-07-25")
     assert row["completed"] is True
     assert row["completedAt"] == "2026-07-25T19:30:00"
-
-
-def test_skip_rest_with_extra_still_burns_queue_slot():
-    """shiftSchedule=False semantics must be untouched by extrasOnly."""
-    store = base_store()
-    _rest(store, "2026-07-25", [dict(EXTRA)], shift=False)
-    sched = build_schedule(store)
-    row = find_day(sched, "2026-07-25")
-    assert row["extrasOnly"] is True
-    assert row["consumesTrack"] is True
-    assert find_day(sched, "2026-07-26")["main"]["id"] == "yt:b2"
-
-

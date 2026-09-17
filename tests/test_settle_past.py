@@ -1,9 +1,12 @@
 """P5-A：把过去固定下来（`docs/plans/2026-09-17-p5-settle-the-past.md`）。
 
 这个文件钉的是**引擎和固定本身**：边界（§3）、数据形状（§4）、在读取时固定
-（§5.1）、引擎读固定的日子和那条连续性断言（§5.2）、补回错过的课（§6.1）、
-回滚兼容（§4.1）。「每一条写路由都不许改到已固定的日子」那张表在
-`tests/test_settled_leak_table.py`。
+（§5.1）、引擎读固定的日子和那条连续性断言（§5.2）。「每一条写路由都不许改到已固定的
+日子」那张表在 `tests/test_settled_leak_table.py`。
+
+P6 删了轨道（`docs/plans/2026-09-17-p6-follow-playlists.md`）：固定记录里记的是片单和视频、
+这一天占了几个轮转位置；「每条轨道已固定格子从 0 连续」那条断言和「补回错过的课」一起删了
+（P6 spec §4.2、§4.4）。P6 之前固定下来的记录原样留着，照旧能读。
 
 所有日期都相对 `date.today()` 现算，不写死——「今天之前有几天」这种数每天都在变。
 """
@@ -11,78 +14,38 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import date, timedelta
+from datetime import timedelta
 
 from app import db, models
-from app.schedule import (
-    SettledHistoryError,
-    build_forward_schedule,
-    build_schedule,
-    freeze_order_prefix,
-    track_queue,
-)
-from app.settle import (
-    SettledDayError,
-    missed_days,
-    restore_missed,
-    settle_past,
-    settled_counts,
-)
+from app.schedule import SettledHistoryError, build_schedule
+from app.settle import settle_past
 from scripts.diff_render import render_lines
 from tests.boot import Boot
-
-TODAY = date.today()
-
-
-def _d(n: int) -> str:
-    """n 天之后（负数 = 之前）。"""
-    return (TODAY + timedelta(days=n)).isoformat()
-
-
-def _videos(store: dict, ids: list[str]) -> None:
-    for vid in ids:
-        store["library"]["videos"][vid] = {
-            "id": vid, "provider": "yt", "nativeId": vid.split(":", 1)[-1],
-            "title": vid.upper(), "url": f"https://youtu.be/{vid}",
-            "durationSec": 600, "keywords": [], "dayLabel": None, "sourceName": "",
-        }
-
-
-def _round(n: int, queue: list[str], done: bool = False) -> dict:
-    return {"n": n, "queue": list(queue), "cursor": 0, "done": done, "finishedAt": None}
+from tests.playlist_store import TODAY, add_playlist, d as _d, new_store, rec
 
 
 def real_shaped(start_days_ago: int = 30) -> dict:
-    """真实库的形状：B/A 轮换、A 第 1 遍已封存且第 2 遍是重练、没有冻结前缀，
-    过去撒着休息·顺延、跳过、并课、自定义主课、打卡、备注、加练。"""
-    store = models.empty_store()
+    """真实库的形状：两个跟练中的片单 B / A 轮换（A 是倒序导入的，和线上 FORGE 一样），
+    过去撒着休息、并课、自选视频、打卡、备注、加练，未来有一天休息。"""
     s = -start_days_ago
-    store["settings"]["startDate"] = _d(s)
-    store["settings"]["trackOrder"] = ["B", "A"]
-    a1 = [f"yt:a{i}" for i in range(1, 21)]
-    a2 = [f"yt:a{i}" for i in range(1, 11)]          # 第 2 遍 = 第 1 遍的重练
-    b1 = [f"yt:b{i}" for i in range(1, 41)]
-    store["tracks"] = {
-        "A": {"id": "A", "name": "FORGE", "playlistId": None, "archived": False,
-              "rounds": [_round(1, a1, done=True), _round(2, a2)]},
-        "B": {"id": "B", "name": "HIIT", "playlistId": None, "archived": False,
-              "rounds": [_round(1, b1)]},
-    }
-    _videos(store, a1 + b1 + ["yt:free", "yt:x1", "yt:new"])
-    days = store["days"]
+    store = new_store(s)
+    a = [f"yt:a{i}" for i in range(20, 0, -1)]
+    add_playlist(store, "yt:PLA", a, title="FORGE")
+    for i in range(1, 21):
+        store["library"]["videos"][f"yt:a{i}"]["dayLabel"] = i
+    add_playlist(store, "yt:PLB", [f"yt:b{i}" for i in range(1, 41)], title="HIIT", days=True)
+    add_playlist(store, "yt:PLR", ["yt:free", "yt:x1", "yt:new"], title="ROX", following=False)
+    store["settings"]["playlistOrder"] = ["yt:PLB", "yt:PLA"]
 
-    def rec(n, **kw):
-        ds = _d(n)
-        days[ds] = {"date": ds, **kw}
-
-    rec(s + 1, status="rest", restReason="休息", shiftSchedule=True)
-    rec(s + 2, status="completed", completed=True, completedAt=f"{_d(s + 2)}T09:00:00")
-    rec(s + 4, status="rest", restReason="跳过", shiftSchedule=False)
-    rec(s + 5, courseCount=2, completed=True, status="completed")
-    rec(s + 7, mainOverrideVideoId="yt:free", consumeTrack=False)
-    rec(s + 8, note="腿酸", extras=[{"videoId": "yt:x1", "id": "yt:x1", "title": "X1",
-                                    "durationSec": 300}])
-    rec(s + 11, status="completed", completed=True)
+    rec(store, s + 1, status="rest", restReason="休息")
+    rec(store, s + 2, status="completed", completed=True, completedAt=f"{_d(s + 2)}T09:00:00")
+    rec(store, s + 4, status="rest", restReason="膝盖疼")
+    rec(store, s + 5, courseCount=2, completed=True, status="completed")
+    rec(store, s + 7, mainOverrideVideoId="yt:free")
+    rec(store, s + 8, note="腿酸", extras=[{"videoId": "yt:x1", "id": "yt:x1", "title": "X1",
+                                           "durationSec": 300}])
+    rec(store, s + 11, status="completed", completed=True)
+    rec(store, 5, status="rest", restReason="休息")
     return store
 
 
@@ -107,18 +70,38 @@ def _settled(store: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def test_settling_does_not_change_a_single_rendered_line():
+def test_settling_does_not_change_a_single_past_line():
+    """过去逐行不变。
+
+    **未来会变，这是 P6 有意的**（P6 spec §4.2「没打卡的课会自动再排回来」）：没固定时，
+    推算把过去每一天排到的课都记成「练过」；固定之后，没打卡的那几天的课没练过，会重新
+    排到今天以后。周 / 月回顾只数打了卡的日子，所以逐行不变。"""
     store = real_shaped()
-    assert render_lines(_settled(store)) == render_lines(store)
+    assert _past_lines(_settled(store)) == _past_lines(store)
+    stats = [line for line in render_lines(store) if line.startswith(("week|", "month|"))]
+    assert [line for line in render_lines(_settled(store))
+            if line.startswith(("week|", "month|"))] == stats
 
 
-def test_settling_an_exhausted_plan_still_renders_the_same():
-    """轨道全空、模拟中途收工的账号：收工之后的过去日子固定成 `empty`，照样逐行相同。"""
-    store = real_shaped(start_days_ago=60)
-    store["tracks"]["B"]["rounds"][0]["queue"] = ["yt:b1", "yt:b2"]
+def test_settling_brings_unchecked_past_courses_back_into_the_future():
+    store = real_shaped()
+    unsettled = [r["main"]["id"] for r in build_schedule(store, until=TODAY + timedelta(days=3))
+                 if r["date"] >= _d(0) and r["kind"] == "workout"]
+    settled = [r["main"]["id"] for r in build_schedule(_settled(store),
+                                                        until=TODAY + timedelta(days=3))
+               if r["date"] >= _d(0) and r["kind"] == "workout"]
+    assert settled != unsettled
+    assert settled[0] == "yt:b1", settled   # 开练第一天排到、没打卡的那节
+
+
+def test_settling_a_plan_with_nothing_followed_still_renders_the_same():
+    """没有跟练中的片单：推算排到第一个训练日就收工，之后的过去日子固定成 `empty`。"""
+    store = real_shaped(start_days_ago=10)
+    for pl in store["library"]["playlists"].values():
+        pl["following"] = False
     store["days"][_d(-3)] = {"date": _d(-3), "note": "收工之后写的备注"}
     settled = _settled(store)
-    assert render_lines(settled) == render_lines(store)
+    assert _past_lines(settled) == _past_lines(store)
     kinds = {rec["settled"]["kind"] for rec in settled["days"].values() if "settled" in rec}
     assert "empty" in kinds, kinds
 
@@ -132,28 +115,21 @@ def test_every_past_day_gets_a_record_and_new_ones_carry_only_two_keys():
     fresh = [d for d in past if d not in had]
     assert fresh, "种子里每天都有记录，测不到新建"
     assert all(set(settled["days"][d]) == {"date", "settled"} for d in fresh)
-    # 已有记录的日子：原有字段一个不动，只多一个键
     for d in had:
         before, after = store["days"][d], settled["days"][d]
         assert {k: v for k, v in after.items() if k != "settled"} == before
 
 
-def test_slots_record_what_was_taken_including_skip_and_merge():
+def test_records_say_which_playlist_and_video_and_how_many_turns():
     s = -30
     settled = _settled(real_shaped())["days"]
-    skip = settled[_d(s + 4)]["settled"]
-    assert skip["kind"] == "rest" and len(skip["slots"]) == 1, skip
     merge = settled[_d(s + 5)]["settled"]
-    assert merge["kind"] == "workout" and len(merge["slots"]) == 2, merge
-    assert settled[_d(s + 1)]["settled"] == {"kind": "rest", "slots": [], "restored": False}
-    assert settled[_d(s + 7)]["settled"]["kind"] == "custom"
-    # index 是每条轨道从 0 起连续的
-    seen: dict[str, list[int]] = {}
-    for d in sorted(settled):
-        for slot in (settled[d].get("settled") or {}).get("slots") or []:
-            seen.setdefault(slot["trackId"], []).append(slot["index"])
-    for tid, idxs in seen.items():
-        assert idxs == list(range(len(idxs))), (tid, idxs)
+    assert merge["kind"] == "workout" and merge["turns"] == 2, merge
+    assert [slot["playlistId"] for slot in merge["slots"]] == ["yt:PLA", "yt:PLB"], merge
+    assert settled[_d(s)]["settled"] == {
+        "kind": "workout", "slots": [{"playlistId": "yt:PLB", "videoId": "yt:b1"}], "turns": 1}
+    assert settled[_d(s + 1)]["settled"] == {"kind": "rest", "slots": [], "turns": 0}
+    assert settled[_d(s + 7)]["settled"] == {"kind": "custom", "slots": [], "turns": 0}
 
 
 def test_settling_is_idempotent_and_leaves_settled_days_alone():
@@ -198,8 +174,7 @@ def test_a_future_day_checked_in_early_is_not_settled():
 def test_a_stale_settled_record_in_the_future_is_dropped():
     """时钟回拨才会出现。留着它，引擎会在「没固定的今天之后又碰到固定的日子」上报错。"""
     store = real_shaped()
-    store["days"][_d(3)] = {"date": _d(3), "settled": {"kind": "empty", "slots": [],
-                                                       "restored": False}}
+    store["days"][_d(3)] = {"date": _d(3), "settled": {"kind": "empty", "slots": [], "turns": 0}}
     settle_past(store)
     assert _d(3) not in store["days"]
 
@@ -210,53 +185,49 @@ def test_a_stale_settled_record_in_the_future_is_dropped():
 
 
 def test_settling_before_the_change_keeps_the_past_settling_after_does_not():
-    """这条就是「为什么放在 load 不放在 save」。
-
-    直接赋值 `trackOrder`（绕过 `set_track_order` 那道闸）：先固定再改，过去一行不变；
-    先改再固定，固定下来的正是被改写之后的过去。
-    """
+    """这条就是「为什么放在 load 不放在 save」：先固定再改排列，过去一行不变；
+    先改再固定，固定下来的正是被改写之后的过去。"""
     base = real_shaped()
     before = _past_lines(base)
 
     right = _settled(base)
-    right["settings"]["trackOrder"] = ["A", "B"]
+    right["settings"]["playlistOrder"] = ["yt:PLA", "yt:PLB"]
     settle_past(right)
     assert _past_lines(right) == before
 
     wrong = deepcopy(base)
-    wrong["settings"]["trackOrder"] = ["A", "B"]
+    wrong["settings"]["playlistOrder"] = ["yt:PLA", "yt:PLB"]
     settle_past(wrong)
     changed = [d for d in before if _past_lines(wrong)[d] != before[d]]
     assert changed, "反面没咬住：save 时固定应当会固定成被改写后的过去"
 
 
-def test_ungated_plan_changes_cannot_reach_settled_days():
-    """§1.2 那几种改计划，**不走闸**直接改 store：已固定的日子一行不变。
-
-    P5-A 不拆闸，这条证明的是 P5-B 能拆的前提——闸之外，固定本身就挡得住。
-    """
-    def reorder(s): s["settings"]["trackOrder"] = ["A", "B"]
-    def duplicate(s): s["settings"]["trackOrder"] = ["B", "A", "A"]
-    def archive(s): s["settings"]["trackOrder"] = ["B"]
-    def new_track(s):
-        s["tracks"]["C"] = {"id": "C", "name": "C", "rounds": [_round(1, ["yt:new"])]}
-        s["settings"]["trackOrder"] = ["B", "A", "C"]
+def test_plan_changes_made_straight_on_the_store_cannot_reach_settled_days():
+    """改排列、换模式、开关跟练、取消勾选、往片单里加课，以及直接改过去某天的计划字段：
+    已固定的日子一行不变（路由那一层对后几种是 409，这里证明不靠 409 也挡得住）。"""
+    def reorder(s): s["settings"]["playlistOrder"] = ["yt:PLA", "yt:PLB"]
+    def duplicate(s): s["settings"]["playlistOrder"] = ["yt:PLB", "yt:PLA", "yt:PLA"]
+    def unfollow(s):
+        s["library"]["playlists"]["yt:PLA"]["following"] = False
+        s["settings"]["playlistOrder"] = ["yt:PLB"]
+    def follow(s):
+        s["library"]["playlists"]["yt:PLR"]["following"] = True
+        s["settings"]["playlistOrder"] = ["yt:PLB", "yt:PLA", "yt:PLR"]
     def mode(s): s["settings"]["scheduleMode"] = "sequential"
-    def replace_all(s): s["tracks"]["B"]["rounds"][0]["queue"] = ["yt:new"] * 40
-    def rest_a_past_day(s):
-        s["days"][_d(-20)].update(status="rest", shiftSchedule=True)
+    def exclude(s): s["library"]["playlists"]["yt:PLB"]["excluded"] = ["yt:b1", "yt:b2"]
+    def grow(s): s["library"]["playlists"]["yt:PLB"]["videoIds"].insert(0, "yt:new")
+    def rest_a_past_day(s): s["days"][_d(-20)].update(status="rest")
     def merge_a_past_day(s): s["days"][_d(-20)]["courseCount"] = 2
     def unrest_a_past_day(s): s["days"][_d(-29)]["status"] = "planned"
-    def freestyle_a_past_day(s):
-        s["days"][_d(-20)].update(mainOverrideVideoId="yt:free", consumeTrack=False)
+    def override_a_past_day(s): s["days"][_d(-20)]["mainOverrideVideoId"] = "yt:free"
 
     def course(line: str) -> str:
         cols = line.split("|")
-        return "|".join(cols[5:8] + cols[15:17])      # 轨道、课、mains、消耗几格
+        return "|".join(cols[5:7] + cols[8:10] + cols[13:14])   # 片单、轮转、课、mains
 
-    plan_changes = (reorder, duplicate, archive, new_track, mode, replace_all)
+    plan_changes = (reorder, duplicate, unfollow, follow, mode, exclude, grow)
     day_changes = {rest_a_past_day: _d(-20), merge_a_past_day: _d(-20),
-                   unrest_a_past_day: _d(-29), freestyle_a_past_day: _d(-20)}
+                   unrest_a_past_day: _d(-29), override_a_past_day: _d(-20)}
     for change in plan_changes + tuple(day_changes):
         store = _settled(real_shaped())
         before = _past_lines(store)
@@ -264,8 +235,6 @@ def test_ungated_plan_changes_cannot_reach_settled_days():
         settle_past(store)
         after = _past_lines(store)
         target = day_changes.get(change)
-        # spec §1.3 数的是「**其他**过去日子」；被改的那一天本身，课也不许变
-        # （它的 status 列会照抄日记录上被直接改掉的字段——走 API 这一步是 409）。
         others = [d for d in before if d != target and after.get(d) != before[d]]
         assert others == [], (change.__name__, others)
         if target:
@@ -273,33 +242,16 @@ def test_ungated_plan_changes_cannot_reach_settled_days():
 
 
 # ---------------------------------------------------------------------------
-# 四、§5.2 引擎：计数对得上、断言够响
+# 四、引擎读固定的日子
 # ---------------------------------------------------------------------------
 
 
-def test_settled_days_advance_the_cursors_and_the_rotation_like_simulation():
+def test_the_rotation_after_settled_days_goes_on_where_the_records_leave_it():
+    """已固定的日子占的轮转位置照记录算：轮到哪个片单，和没固定时推算的一样。"""
     store = real_shaped()
-    plain_cursors, plain_picks = {}, []
-    build_forward_schedule(store, until=TODAY + timedelta(days=20),
-                           cursors_out=plain_cursors, picks_out=plain_picks)
-    settled = _settled(store)
-    cursors, picks = {}, []
-    build_forward_schedule(settled, until=TODAY + timedelta(days=20),
-                           cursors_out=cursors, picks_out=picks)
-    assert (cursors, picks) == (plain_cursors, plain_picks)
-    assert freeze_order_prefix(deepcopy(settled)) == freeze_order_prefix(deepcopy(store))
-
-
-def test_a_settled_index_out_of_line_is_loud():
-    store = _settled(real_shaped())
-    slot = store["days"][_d(-10)]["settled"]["slots"][0]
-    slot["index"] += 1
-    try:
-        build_schedule(store)
-    except SettledHistoryError as e:
-        assert _d(-10) in str(e)
-    else:
-        raise AssertionError("index 对不上却没报错——静默兜底了")
+    until = TODAY + timedelta(days=20)
+    assert [r["playlistId"] for r in build_schedule(_settled(store), until=until)] == \
+        [r["playlistId"] for r in build_schedule(store, until=until)]
 
 
 def test_a_settled_day_after_an_unsettled_one_is_loud():
@@ -313,161 +265,47 @@ def test_a_settled_day_after_an_unsettled_one_is_loud():
         raise AssertionError("已固定区里有缺口却没报错")
 
 
-def test_a_renamed_track_still_names_its_past_and_a_deleted_one_keeps_its_name():
+def test_a_settled_workout_without_a_course_is_loud():
     store = _settled(real_shaped())
-    store["tracks"]["A"]["name"] = "新名字"
-    names = {r["trackName"] for r in build_schedule(store)
-             if r.get("settled") and r.get("trackId") == "A"}
-    assert names == {"新名字"}, names
-    day = next(d for d, rec in store["days"].items()
-               if (rec.get("settled") or {}).get("slots")
-               and rec["settled"]["slots"][0]["trackId"] == "A")
-    assert store["days"][day]["settled"]["slots"][0]["trackName"] == "FORGE"
+    store["days"][_d(-10)]["settled"]["slots"] = []
+    try:
+        build_schedule(store)
+    except SettledHistoryError as e:
+        assert _d(-10) in str(e)
+    else:
+        raise AssertionError("固定成训练日却没有课，没报错")
 
 
-def test_rows_say_which_days_are_settled_and_missed():
+def test_a_record_settled_before_p6_keeps_its_track_name_and_its_turn():
+    """P6 spec §4.4：旧记录里的 `trackId` / `trackName` 留作快照，只用来显示。没有 `turns`
+    的旧记录每一格占一个轮转位置——旧引擎就是这么数的——而 `index` 不再被校验。"""
+    store = new_store(-2)
+    add_playlist(store, "yt:PLA", ["yt:a1", "yt:a2"], title="A 片单", days=True)
+    add_playlist(store, "yt:PLB", ["yt:b1", "yt:b2"], title="B 片单", days=True)
+    rec(store, -2, completed=True, settled={
+        "kind": "workout", "restored": False,
+        "slots": [{"trackId": "T", "trackName": "旧轨道", "videoId": "yt:b1", "index": 7}]})
+    rec(store, -1, status="rest", settled={
+        "kind": "rest", "restored": False,
+        "slots": [{"trackId": "T", "trackName": "旧轨道", "videoId": "yt:a1", "index": 8}]})
+    rows = build_schedule(store)
+    assert rows[0]["playlistName"] == "旧轨道" and rows[0]["playlistId"] is None
+    assert rows[0]["main"]["id"] == "yt:b1" and rows[0]["settled"]
+    assert rows[1]["kind"] == "rest" and rows[1]["mains"] == []
+    # 两个旧记录占了两个位置：今天轮到排列里的第 1 个（A），B 的 b1 已经练过
+    assert [r["main"]["id"] for r in rows[2:5]] == ["yt:a1", "yt:b2", "yt:a2"]
+
+
+def test_rows_say_which_days_are_settled():
     store = _settled(real_shaped())
     rows = {r["date"]: r for r in build_schedule(store)}
-    assert rows[_d(-28)]["settled"] and not rows[_d(-28)]["missed"]      # 打了卡
-    assert rows[_d(-27)]["missed"]                                       # 没打卡的训练日
-    assert not rows[_d(-26)]["missed"]                                   # 跳过不算错过
+    assert rows[_d(-28)]["settled"]
     assert "settled" not in rows[_d(0)]
+    assert not any("missed" in r or "restored" in r for r in rows.values())
 
 
 # ---------------------------------------------------------------------------
-# 五、§4.1 回滚兼容
-# ---------------------------------------------------------------------------
-
-
-def test_old_code_reading_a_settled_store_renders_the_same_calendar():
-    """P5-A 之前的引擎 = 这个引擎减去 `settled` 分支。把 `settled` 键摘掉、**新建的
-    那些只剩 `date` 的记录留着**，就是旧代码眼里的这份库。真正拿 `47f6a78` 的代码树
-    跑的那一遍在交付报告里。"""
-    settled = _settled(real_shaped())
-    # 再在固定之后做几件 P5-A 允许的事：打卡、备注、补回
-    settled["days"][_d(-27)]["completed"] = True
-    settled["days"][_d(-25)]["note"] = "补记"
-    restore_missed(settled, [missed_days(settled)[0]])
-    old_view = deepcopy(settled)
-    stubs = 0
-    for rec in old_view["days"].values():
-        rec.pop("settled", None)
-        stubs += set(rec) == {"date"}
-    assert stubs, "回滚测试没覆盖到只为固定而新建的记录"
-    assert _past_lines(old_view) == _past_lines(settled)
-
-
-# ---------------------------------------------------------------------------
-# 六、§6.1 补回错过的课
-# ---------------------------------------------------------------------------
-
-
-def test_restoring_puts_missed_courses_first_in_date_order_and_leaves_the_past():
-    store = _settled(real_shaped())
-    before = _past_lines(store)
-    missed = missed_days(store)
-    picks = [d for d in missed
-             if store["days"][d]["settled"]["slots"][0]["trackId"] == "B"][:3]
-    videos = [store["days"][d]["settled"]["slots"][0]["videoId"] for d in picks]
-    k = settled_counts(store)["B"]
-
-    stats = restore_missed(store, list(reversed(picks)))
-    assert stats["inserted"] == 3, stats
-    assert track_queue(store["tracks"]["B"])[k:k + 3] == videos
-    assert _past_lines(store) == before
-    assert all(store["days"][d]["settled"]["restored"] for d in picks)
-    assert not set(picks) & set(missed_days(store))
-
-    # 下一个 B 日（从今天起）排到的就是第一节补回的课
-    nxt = next(r for r in build_schedule(store)
-               if r["date"] >= _d(0) and r.get("trackId") == "B")
-    assert nxt["scheduledVideoId"] == videos[0]
-
-
-def test_restoring_twice_does_not_insert_twice():
-    store = _settled(real_shaped())
-    day = missed_days(store)[0]
-    restore_missed(store, [day])
-    queues = deepcopy(store["tracks"])
-    try:
-        restore_missed(store, [day])
-    except SettledDayError:
-        pass
-    else:
-        raise AssertionError("第二次补回应当被拒")
-    assert store["tracks"] == queues
-
-
-def test_a_course_already_ahead_in_its_own_round_is_not_inserted_again():
-    store = _settled(real_shaped())
-    day = next(d for d in missed_days(store)
-               if store["days"][d]["settled"]["slots"][0]["trackId"] == "B")
-    vid = store["days"][day]["settled"]["slots"][0]["videoId"]
-    store["tracks"]["B"]["rounds"][0]["queue"].append(vid)   # 同一遍里还没发出去
-    stats = restore_missed(store, [day])
-    assert stats["inserted"] == 0 and stats["skipped"], stats
-    assert store["days"][day]["settled"]["restored"]
-
-
-def test_a_rerun_in_the_next_round_does_not_swallow_the_restore():
-    """FORGE 第 2 遍是第 1 遍的重练。第 1 遍错过的课在第 2 遍里「还没发出去」，
-    但那是下一遍——补回照样要插。（spec §6.1 字面写的是跨遍去重，见交付报告。）"""
-    store = _settled(real_shaped())
-    day = next(d for d in missed_days(store)
-               if store["days"][d]["settled"]["slots"][0]["trackId"] == "A")
-    vid = store["days"][day]["settled"]["slots"][0]["videoId"]
-    k = settled_counts(store)["A"]
-    assert vid in track_queue(store["tracks"]["A"])[k:], "种子没摆出跨遍重复"
-    stats = restore_missed(store, [day])
-    assert stats["inserted"] == 1, stats
-    assert track_queue(store["tracks"]["A"])[k] == vid
-
-
-def test_restoring_into_a_sealed_round_is_allowed():
-    """P4-C §7.2：封存保护的是已经发出去的那截。A 第 1 遍封存着、还没发完。"""
-    store = _settled(real_shaped())
-    k = settled_counts(store)["A"]
-    assert k < 20, "种子里 A 第 1 遍应当还没发完"
-    day = next(d for d in missed_days(store)
-               if store["days"][d]["settled"]["slots"][0]["trackId"] == "A")
-    restore_missed(store, [day])
-    assert len(store["tracks"]["A"]["rounds"][0]["queue"]) == 21
-
-
-def test_a_merged_missed_day_restores_both_courses():
-    store = real_shaped()
-    store["days"][_d(-25)]["completed"] = False
-    settle_past(store)
-    stats = restore_missed(store, [_d(-25)])
-    assert stats["inserted"] == 2, stats
-
-
-def test_only_missed_days_can_be_restored():
-    store = _settled(real_shaped())
-    for ds in (_d(-28), _d(-26), _d(-29), _d(-23), _d(3)):   # 打了卡 / 跳过 / 休息 / 自定义 / 未来
-        try:
-            restore_missed(store, [ds])
-        except SettledDayError:
-            continue
-        raise AssertionError(f"{ds} 不是错过的课，却被补回了")
-
-
-def test_a_missed_course_of_an_archived_track_is_refused():
-    store = _settled(real_shaped())
-    day = next(d for d in missed_days(store)
-               if store["days"][d]["settled"]["slots"][0]["trackId"] == "A")
-    store["settings"]["trackOrder"] = ["B"]
-    store["tracks"]["A"]["archived"] = True
-    try:
-        restore_missed(store, [day])
-    except SettledDayError as e:
-        assert "不在排课里" in str(e)
-    else:
-        raise AssertionError("补回到一条不排课的轨道，课永远排不出来")
-
-
-# ---------------------------------------------------------------------------
-# 七、读路径：固定只在内存里
+# 五、读路径：固定只在内存里
 # ---------------------------------------------------------------------------
 
 
@@ -485,15 +323,15 @@ def _dump() -> dict:
 
 def _seed_without_extras() -> None:
     store = real_shaped()
-    for rec in store["days"].values():
-        rec.pop("extras", None)
+    for rec_ in store["days"].values():
+        rec_.pop("extras", None)
     models.save_store(store, models.owner_user_id())
 
 
 def test_a_plain_state_read_does_not_persist_but_the_next_write_does():
     """`GET /api/state` 只在 `hydrate_store_extras` 修好了 extras 时才 `save_store`
-    （`app/payloads.py`）。种子里的加练是完整的，所以这次读不落盘；随后任何一次写
-    都会把固定好的记录一起带进库。"""
+    （`app/payloads.py`）。种子里没有加练，所以这次读不落盘；随后任何一次写都会把固定好的
+    记录一起带进库。"""
     with Boot(seed=_seed_without_extras) as app:
         status, _ = app.request("GET", "/api/state")
         assert status == 200
@@ -504,12 +342,10 @@ def test_a_plain_state_read_does_not_persist_but_the_next_write_does():
 
 
 def test_a_state_read_that_repairs_extras_also_writes_the_settled_records():
-    """`app/payloads.py:44` 那次顺带的 `save_store`：读请求里补齐的固定记录跟着落盘。
-    spec §5.1 说这是对的（补出来的就是当前状态的过去）。"""
+    """`app/payloads.py` 那次顺带的 `save_store`：读请求里补齐的固定记录跟着落盘。"""
     def seed():
         store = real_shaped()
         store["days"][_d(-5)] = {"date": _d(-5), "extras": [{"url": "https://youtu.be/x1"}]}
-        store["library"]["videos"]["yt:x1"]["title"] = "X1"
         models.save_store(store, models.owner_user_id())
 
     with Boot(seed=seed) as app:
@@ -518,13 +354,13 @@ def test_a_state_read_that_repairs_extras_also_writes_the_settled_records():
 
 
 # ---------------------------------------------------------------------------
-# 八、今天：打卡后固定、取消打卡撤销（HTTP）
+# 六、今天：打卡后固定、取消打卡撤销（HTTP）
 # ---------------------------------------------------------------------------
 
 
 def _today_course(app) -> str | None:
     row = next((r for r in build_schedule(app.store()) if r["date"] == _d(0)), None)
-    return (row or {}).get("scheduledVideoId")
+    return ((row or {}).get("main") or {}).get("id")
 
 
 def test_checking_in_today_settles_it_and_reordering_leaves_it():
@@ -532,7 +368,8 @@ def test_checking_in_today_settles_it_and_reordering_leaves_it():
         app.request("PATCH", f"/api/days/{_d(0)}", {"completed": True})
         assert "settled" in _dump()["days"][_d(0)], "打了卡的今天没固定"
         course = _today_course(app)
-        status, _ = app.request("PATCH", "/api/settings", {"trackOrder": ["A", "B"]})
+        status, _ = app.request("PATCH", "/api/settings",
+                                {"playlistOrder": ["yt:PLA", "yt:PLB"]})
         assert status == 200
         assert _today_course(app) == course
 
@@ -542,9 +379,7 @@ def test_unchecking_today_removes_the_settled_record_from_the_db():
         app.request("PATCH", f"/api/days/{_d(0)}", {"completed": True})
         app.request("PATCH", f"/api/days/{_d(0)}", {"completed": False})
         assert "settled" not in _dump()["days"][_d(0)]
-        # 撤销之后今天是可以改计划的
-        status, _ = app.request("PATCH", f"/api/days/{_d(0)}",
-                                {"status": "rest", "shiftSchedule": True})
+        status, _ = app.request("PATCH", f"/api/days/{_d(0)}", {"status": "rest"})
         assert status == 200
 
 
@@ -554,29 +389,31 @@ def test_today_unchecked_can_still_be_replanned_and_its_course_changes():
         status, _ = app.request("PATCH", f"/api/days/{_d(0)}", {"courseCount": 2})
         assert status == 200
         row = next(r for r in build_schedule(app.store()) if r["date"] == _d(0))
-        assert len(row["mains"]) == 2 and row["scheduledVideoId"] == course
+        assert len(row["mains"]) == 2 and row["main"]["id"] == course
         status, _ = app.request("PATCH", f"/api/days/{_d(0)}",
-                                {"status": "rest", "shiftSchedule": True, "courseCount": 1})
+                                {"status": "rest", "courseCount": 1})
         assert status == 200
         assert _today_course(app) is None
 
 
-def test_today_unchecked_reordering_in_p5a_still_keeps_today_via_the_prefix():
-    """spec §5.3 写「今天还没打卡时调换顺序，今天那节课会变」——那是 **P5-B**（拆掉
-    `trackOrderPrefix` 之后）的行为。P5-A 里前缀照旧冻到今天（含），所以今天不变。
-    P5-B 拆闸时这条要翻过来。"""
+def test_today_unchecked_reordering_changes_todays_course():
+    """P5 spec §5.3：「今天还没打卡时调换顺序，今天那节课会变。没练的课不算历史。」
+
+    P5-A 里 `trackOrderPrefix` 把今天也冻住了，这条是反过来的（P5-A 的测试 docstring 写着
+    「P5-B 拆闸时这条要翻过来」）。P6 删了前缀，这里翻过来。"""
     with Boot(seed=_seed_real_shaped) as app:
         course = _today_course(app)
-        status, _ = app.request("PATCH", "/api/settings", {"trackOrder": ["A", "B"]})
+        status, _ = app.request("PATCH", "/api/settings",
+                                {"playlistOrder": ["yt:PLA", "yt:PLB"]})
         assert status == 200
-        assert _today_course(app) == course
+        assert _today_course(app) != course
 
 
 def test_start_date_is_locked_once_a_settled_day_holds_a_course():
     with Boot(seed=_seed_real_shaped) as app:
         s = app.store()
-        for rec in s["days"].values():
-            rec["completed"] = False
+        for rec_ in s["days"].values():
+            rec_["completed"] = False
         models.save_store(s, models.owner_user_id())
         status, body = app.request("PATCH", "/api/settings", {"startDate": _d(-10)})
         assert status == 409, (status, body)

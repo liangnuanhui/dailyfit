@@ -76,7 +76,8 @@ def test_fresh_dir_without_json_creates_empty_store():
     with sandbox():
         store = models.load_store(models.owner_user_id())
         assert store["version"] == models.DEFAULT_STORE["version"]
-        assert store["tracks"].keys() == models.DEFAULT_STORE["tracks"].keys()
+        assert store["library"] == models.DEFAULT_STORE["library"]
+        assert "tracks" not in store
 
 
 def test_save_updates_json_mirror():
@@ -95,7 +96,7 @@ def test_db_wins_over_stale_json():
         models.STORE_PATH.write_text(json.dumps({"version": 3, "tracks": {}}),
                                      encoding="utf-8")   # 弄脏 JSON
         store = models.load_store(models.owner_user_id())
-        assert store["tracks"]                       # 读到的是 DB 的内容，不是脏 JSON
+        assert store["library"]["playlists"]         # 读到的是 DB 的内容，不是脏 JSON
 
 
 def test_first_load_mirror_matches_db_content():
@@ -128,7 +129,10 @@ def test_pure_read_does_not_touch_json_mtime():
 
 def test_load_soft_merges_defaults_without_persisting_them():
     with sandbox():
-        partial = {"version": STORE_VERSION, "tracks": _store()["tracks"]}  # 缺 settings/library/days
+        # 缺 settings / library。（P6 之前这里只放了 `tracks`；轨道删了，换成一条开练日之前的
+        # 日记录——开练日之前的日子不会被固定，读出来就是原样。）
+        old_day = {"2020-01-01": {"date": "2020-01-01", "note": "很早以前"}}
+        partial = {"version": STORE_VERSION, "days": old_day}
         models.save_store(partial, models.owner_user_id())
 
         store = models.load_store(models.owner_user_id())
@@ -136,7 +140,7 @@ def test_load_soft_merges_defaults_without_persisting_them():
         # `empty_store()` 在建 store 那一刻盖上当天，常量里那个是空串。
         assert store["settings"] == models.empty_store()["settings"]
         assert store["library"] == models.DEFAULT_STORE["library"]
-        assert store["days"] == models.DEFAULT_STORE["days"]
+        assert store["days"] == old_day
 
         # 内存合并不能回写：DB 里仍是残缺版
         conn = db.connect(models.DB_PATH)
@@ -146,4 +150,4 @@ def test_load_soft_merges_defaults_without_persisting_them():
             conn.close()
         assert raw["settings"] == {}
         assert raw["library"] == {"videos": {}, "playlists": {}}
-        assert raw["days"] == {}
+        assert raw["days"] == old_day

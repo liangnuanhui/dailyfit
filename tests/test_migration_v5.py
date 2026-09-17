@@ -47,12 +47,15 @@ v6（`migrate_history_into_days`）把 `history` 并成了普通的日记录，
 比的都是 `build_history_rows` 渲染出来的行：渲染器没了，「迁移前」那一侧已经无从
 渲染；「日历骨架不变」在 v6 里也不再成立（那几天从占课表的历史行变成了自定义主课，
 这正是 v6 的本意，由 `tests/test_migration_v6.py` 钉着）。
+
+P6 删了轨道：用户看得见的结果仍然走迁移链，但只走到 v6（`run_migrations(stop_at=6)`），
+按 v6 当时的规则读日历（冻结的旧引擎 `app/legacy_tracks.py`）。
 """
 
 from copy import deepcopy
 
-from app.migrations import STORE_VERSION, migrate_history_video_ids, run_migrations
-from app.schedule import build_schedule
+from app.legacy_tracks import build_forward_schedule as build_schedule
+from app.migrations import migrate_history_video_ids, run_migrations
 
 
 def v4_store():
@@ -120,7 +123,7 @@ def _rows_by_date(store):
 
 def test_the_history_rows_stop_showing_raw_ids():
     store = v4_store()
-    run_migrations(store)
+    run_migrations(store, stop_at=6)
     assert store["days"]["2026-07-14"]["mainOverrideVideoId"] == "yt:h1", \
         "v6 抄进日记录的必须是 v5 加过前缀的 id"
     row = _rows_by_date(store)["2026-07-14"]
@@ -135,7 +138,7 @@ def test_the_history_rows_stop_showing_raw_ids():
 def test_history_extras_are_namespaced_too():
     """v3 处理了 `days[*].extras`，`history[*].extras` 是同一个漏洞的另一半。"""
     store = v4_store()
-    run_migrations(store)
+    run_migrations(store, stop_at=6)
     extras = _rows_by_date(store)["2026-07-15"]["extras"]
     assert [e["id"] for e in extras] == ["yt:e1"]
     assert extras[0]["title"] == "核心加练"
@@ -148,11 +151,11 @@ def test_history_extras_are_namespaced_too():
 
 def test_is_idempotent():
     store = v4_store()
-    run_migrations(store)
+    run_migrations(store, stop_at=6)
     once = deepcopy(store)
-    assert run_migrations(store) is None
+    assert run_migrations(store, stop_at=6) is None
     assert store == once
-    assert store["version"] == STORE_VERSION
+    assert store["version"] == 6
 
 
 def test_already_namespaced_history_ids_are_left_alone():
@@ -191,8 +194,8 @@ def test_a_v2_store_gets_the_history_fixed_on_the_way_through():
         track["cursor"] = 0
         del track["rounds"]
 
-    run_migrations(store)
-    assert store["version"] == STORE_VERSION
+    run_migrations(store, stop_at=6)
+    assert store["version"] == 6
     assert store["days"]["2026-07-14"]["mainOverrideVideoId"] == "yt:h1"
     assert _rows_by_date(store)["2026-07-14"]["main"]["title"] == "历史第一节"
 
@@ -205,7 +208,7 @@ def test_a_history_entry_without_a_video_is_left_alone():
     migrate_history_video_ids(store)
     assert store["tracks"]["A"]["history"][-1] == {"date": "2026-07-13",
                                                    "completed": True}
-    run_migrations(store)
+    run_migrations(store, stop_at=6)
     assert "2026-07-13" not in store["days"]
     kept = store["tracks"]["A"]["historyConflicts"]
     assert [{k: v for k, v in h.items() if k != "reason"} for h in kept] == \

@@ -75,7 +75,9 @@ def import_json(json_path: Path, db_path: Path, force: bool = False) -> dict:
     return {
         "videos": len(store["library"]["videos"]),
         "playlists": len(store["library"]["playlists"]),
-        "tracks": len(store["tracks"]),
+        # P6 删了轨道（迁移 v7 把它们换成了片单上的跟练开关），这一栏报跟练中的片单数。
+        "following": sum(1 for p in store["library"]["playlists"].values()
+                         if p.get("following")),
         "days": len(store["days"]),
         "version": store["version"],
     }
@@ -91,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
     stats = import_json(Path(args.store_json), Path(args.db), force=args.force)
     print(
         f"导入完成：videos={stats['videos']} playlists={stats['playlists']} "
-        f"tracks={stats['tracks']} days={stats['days']} version={stats['version']}"
+        f"following={stats['following']} days={stats['days']} version={stats['version']}"
     )
     return 0
 

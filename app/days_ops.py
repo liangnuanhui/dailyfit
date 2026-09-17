@@ -1,4 +1,4 @@
-"""Day-level operations: swap calendar days."""
+"""Day-level operations: extras, swapping two days, changing a day's course."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from app.schedule import (
     find_day,
     hydrate_extra,
     ensure_extra_duration,
-    track_slots,
 )
 
 
@@ -69,190 +68,88 @@ def _looks_like_url_title(value: Any) -> bool:
     return looks_like_url(value)
 
 
-def _default_rec(date_str: str) -> dict[str, Any]:
-    return {
-        "date": date_str,
-        "status": "planned",
-        "restReason": "",
-        "shiftSchedule": True,
-        "mainOverrideVideoId": None,
-        "consumeTrack": None,
-        "extras": [],
-        "completed": False,
-        "completedAt": None,
-        "note": "",
-    }
+# 交换时跟着「课」一起走的日记录字段：它们说的是「这一天练什么、练没练」。
+# 加练和备注属于日期，不动。
+_SWAP_KEYS = ("status", "restReason", "mainOverrideVideoId", "takesTurn",
+              "courseCount", "completed", "completedAt")
 
 
-def _consumes_slot(row: dict[str, Any] | None) -> bool:
-    """True when this day pulls one item off a track queue."""
-    if not row:
-        return False
-    return bool(row.get("trackId")) and row.get("consumesTrack", True)
+def _content(row: dict[str, Any] | None, rec: dict[str, Any]) -> dict[str, Any]:
+    """这一天此刻显示的是什么，写成一份可以原样搬到另一天的日记录字段。
 
-
-# Day-level facts. These belong to the *date* and never travel with a course.
-_DAY_MARKS = (
-    "status",
-    "restReason",
-    "shiftSchedule",
-    "mainOverrideVideoId",
-    "consumeTrack",
-    "completed",
-    "completedAt",
-)
-
-
-def _swap_day_marks(store: dict[str, Any], date_a: str, date_b: str) -> None:
-    """Move 休息 / 跳过 / 自定义主课 / 完成 between two dates. Extras and notes stay."""
-    a = ensure_day(store, date_a)
-    b = ensure_day(store, date_b)
-    blank = _default_rec("")
-    for key in _DAY_MARKS:
-        a[key], b[key] = b.get(key, blank[key]), a.get(key, blank[key])
-
-
-def _slots(schedule: list[dict[str, Any]]) -> list[tuple[str, str, int]]:
-    from app.migrations import consuming_slots
-
-    return consuming_slots(schedule)
-
-
-def _queue_slot(store: dict[str, Any], tid: str, idx: int) -> tuple[list[Any], int] | None:
-    """第 ``idx`` 格课落在哪一遍的哪个位置：``(那一遍的 queue, 下标)``。
-
-    ``idx`` 数的是**模拟吃掉的第几格**，而队列现在分了遍（store v4），所以这里要
-    把它翻译成「某一遍的 queue 里的某个下标」。轨道只有一遍时，就是老的 ``queue[idx]``。
+    * 休息：休息本身（和它的理由）；
+    * 有主课（排出来的、改过主课视频的）：**把那节课写成改主课视频**；
+    * 什么都没有（日历在这之前就收工了）：一个普通的日子。
     """
-    slots = track_slots((store.get("tracks", {}).get(tid) or {}))
-    return slots[idx] if 0 <= idx < len(slots) else None
+    moved = {"completed": bool(rec.get("completed")), "completedAt": rec.get("completedAt")}
+    if row and row.get("kind") == "rest":
+        return {**moved, "status": "rest", "restReason": rec.get("restReason") or "休息"}
+    video = (row or {}).get("main") or {}
+    if video.get("id"):
+        return {**moved, "status": "completed" if moved["completed"] else "planned",
+                "mainOverrideVideoId": video["id"]}
+    return {**moved, "status": "completed" if moved["completed"] else "planned"}
 
 
-def _videos_in_range(
-    store: dict[str, Any], schedule: list[dict[str, Any]], start: str, end: str
-) -> list[str]:
-    out = []
-    for date_str, tid, idx in _slots(schedule):
-        if start <= date_str <= end:
-            slot = _queue_slot(store, tid, idx)
-            if slot is not None:
-                queue, pos = slot
-                out.append(queue[pos])
-    return out
-
-
-def _write_videos_in_range(
-    store: dict[str, Any],
-    schedule: list[dict[str, Any]],
-    start: str,
-    end: str,
-    videos: list[str],
-) -> None:
-    targets = [t for t in _slots(schedule) if start <= t[0] <= end]
-    for (date_str, tid, idx), vid in zip(targets, videos):
-        slot = _queue_slot(store, tid, idx)
-        if slot is not None:
-            queue, pos = slot
-            queue[pos] = vid
+def _put(store: dict[str, Any], date_str: str, content: dict[str, Any],
+         takes_turn: bool) -> None:
+    day = ensure_day(store, date_str)
+    for key in _SWAP_KEYS:
+        day.pop(key, None)
+    day.setdefault("restReason", "")
+    day.setdefault("mainOverrideVideoId", None)
+    day.update(content)
+    if takes_turn and (content.get("status") == "rest" or content.get("mainOverrideVideoId")):
+        day["takesTurn"] = True
 
 
 def swap_days(store: dict[str, Any], date_a: str, date_b: str) -> dict[str, Any]:
-    """
-    Exchange what two dates show.
+    """两天的课互换（P6 spec §4.5：「等于给两天各『改主课视频』一次」）。
 
-    A course lives in a track queue, not on a date, so swapping two training days
-    swaps the two *queue entries*. Nothing is pinned to a date, which is what lets
-    休息/顺延 keep working afterwards: it still just skips one slot and everything
-    slides intact.
+    每一天此刻显示的东西（一节课，或者休息）原样写到另一天去：课写成那一天的改主课视频，
+    所以它在别的日子上不会再被排到；休息就是休息。
 
-    When one side is a 休息 / 跳过 / 自定义主课 day, that day-level marker moves to
-    the other date and the courses between the two dates rotate by one, so only the
-    two chosen dates change and every course in between stays put. 加练 and notes
-    belong to the date and never move.
+    **和「改主课视频」按钮有一处不同：每一天在轮转里占不占位置，交换前后不变**
+    （``takesTurn``）。spec 那句「等于给两天各改主课视频一次」照字面做，两天都不占位置：
+    实测 ``[A, B]`` 里交换 A 隔一天的两节课，中间那天的 B 会变成 A，之后每一天都错开两位。
+    位置留在日子上，两天之间、之后的每一天都一节不变（``tests/test_follow_playlists.py``）。
+    一个排了课的日子换来休息，就是一个「占着轮转位置的休息」——课没有丢（下一节只看练过的
+    记录），丢的只是这一天的轮次，和交换之前一样。
+
+    并了课的日子不许换（「两节换一节」没有唯一的意思，先拆开）；已固定的日子不许换（P5 §6）。
     """
     if date_a == date_b:
         raise ValueError("不能与自己交换")
-    # P5-A：已经过去的日子是记录，不是推导，交换就是回头改它（spec P5 §6）。
     settled = [d for d in sorted((date_a, date_b)) if is_settled(store, d)]
     if settled:
         raise SettledDayError(f"{'、'.join(settled)} 已经过去了，不能再和别的日子交换")
 
-    early, late = sorted((date_a, date_b))
     schedule = build_schedule(store)
-    row_early = find_day(schedule, early)
-    row_late = find_day(schedule, late)
-    # "swap 2 courses with 1" has no single sensible meaning — ask rather than guess.
-    for row in (row_early, row_late):
-        if (row or {}).get("coursesConsumed", 0) > 1:
-            raise ValueError(f"{row['date']} 并了课，先拆开再交换")
-    early_consumed = _consumes_slot(row_early)
-    late_consumed = _consumes_slot(row_late)
-
-    if early_consumed and late_consumed:
-        slots = {d: (tid, idx) for d, tid, idx in _slots(schedule)}
-        tid_a, idx_a = slots[early]
-        tid_b, idx_b = slots[late]
-        slot_a = _queue_slot(store, tid_a, idx_a)
-        slot_b = _queue_slot(store, tid_b, idx_b)
-        if slot_a is None or slot_b is None:
-            raise ValueError("这一天的课不在队列里，无法交换")
-        (qa, pos_a), (qb, pos_b) = slot_a, slot_b
-        qa[pos_a], qb[pos_b] = qb[pos_b], qa[pos_a]
-        return store
-
-    before = _videos_in_range(store, schedule, early, late)
-    _swap_day_marks(store, early, late)
-
-    if early_consumed != late_consumed and before:
-        # The rest marker moved across the window: rotate the courses to match, so
-        # only the two chosen dates change and the days between keep their course.
-        rotated = before[1:] + before[:1] if early_consumed else before[-1:] + before[:-1]
-        _write_videos_in_range(store, build_schedule(store), early, late, rotated)
-
+    rows = {d: find_day(schedule, d) for d in (date_a, date_b)}
+    for d, row in rows.items():
+        if len((row or {}).get("mains") or []) > 1:
+            raise ValueError(f"{d} 并了课，先拆开再交换")
+    days = store.get("days") or {}
+    content_a = _content(rows[date_a], days.get(date_a) or {})
+    content_b = _content(rows[date_b], days.get(date_b) or {})
+    _put(store, date_a, content_b, bool((rows[date_a] or {}).get("turns")))
+    _put(store, date_b, content_a, bool((rows[date_b] or {}).get("turns")))
     return store
 
 
-def set_day_course(store: dict[str, Any], date_str: str, video_id: str) -> bool:
-    """
-    Replace the course this date pulls off its track queue. False if it pulls none.
+def override_day_course(store: dict[str, Any], date_str: str, video_id: str) -> None:
+    """还没固定的日子改主课视频：这天练 ``video_id``，**不占轮转**（P6 spec §4.5）。
 
-    On a 并课 day this targets the first course.
+    原来排在这天的那节课没练，下一天推算时还是它（「原来这节课挪到明天」）。这个视频如果
+    属于跟练中的片单，在这一天过去之前，其他日子不会再排它（引擎在进入推算时就把它记成
+    练过一次）。这天过去了还没打卡，固定记录里它没练过，它会重新被排到。
 
-    已固定的日子不走这里（P5-A）：那一天的课记在它自己的 ``settled`` 上，改课表里的
-    那一格改不到它，只会悄悄改掉一格已经发出去的课表。
+    并课在这里失效：这天只练指定的这一个视频，``courseCount`` 一起清掉，免得它藏在记录里、
+    哪天改回普通日子时又冒出来。交换留下的 ``takesTurn`` 也清掉：改主课视频就是不占位置。
     """
     if is_settled(store, date_str):
         raise SettledDayError(f"{date_str} 已经过去了，改它的课请改那一天的记录")
-    schedule = build_schedule(store)
-    row = find_day(schedule, date_str)
-    if not _consumes_slot(row):
-        return False
-    for d, tid, idx in _slots(schedule):
-        if d != date_str:
-            continue
-        slot = _queue_slot(store, tid, idx)
-        if slot is None:
-            return False
-        queue, pos = slot
-        queue[pos] = video_id
-        return True
-    return False
-
-
-def normalize_day_pin(store: dict[str, Any], date_str: str) -> None:
-    """
-    Enforce the invariant: a date never pins a course that also eats a queue slot.
-
-    Such a pin is what used to break 休息/顺延 — the queue slid but the pinned video
-    stayed behind on its date and was dropped. 改主课 · 推进 Track now edits the
-    program itself; only 自定义主课 (which consumes nothing) stays on the date.
-    """
-    day = (store.get("days") or {}).get(date_str) or {}
-    if is_settled(store, date_str):
-        return
-    vid = day.get("mainOverrideVideoId")
-    if day.get("consumeTrack") is not True or not vid:
-        return
-    day["mainOverrideVideoId"] = None
-    day["consumeTrack"] = None
-    set_day_course(store, date_str, vid)
+    day = ensure_day(store, date_str)
+    day["mainOverrideVideoId"] = video_id
+    day.pop("takesTurn", None)
+    day.pop("courseCount", None)

@@ -1,193 +1,94 @@
-"""天是天、视频是视频：a course lives in a track queue, never pinned to a date."""
+"""v1 → v2：交换不再钉在日期上，写进课表（`migrate_date_pins_to_queue`）。
+
+P6 之前这个文件还钉着轨道模型下的交换、改课表里这一节。P6 删了轨道：交换改成两天各写
+一次改主课视频（`tests/test_swap.py`、`tests/test_follow_playlists.py`），「改课表里这一节」
+没有了。剩下的是 v1 → v2 这一步迁移本身——它仍在迁移链上，按 v1 / v2 的规则读日历
+（冻结的旧引擎 `app/legacy_tracks.py`），只迁到 v6。
+"""
 
 from copy import deepcopy
 
-from app.days_ops import set_day_course, swap_days
-from app.migrations import STORE_VERSION, consuming_slots, run_migrations
-from app.schedule import build_schedule, find_day, track_queue
+from app.legacy_tracks import build_forward_schedule, consuming_slots, track_queue
+from app.migrations import run_migrations
+from app.schedule import find_day
 
-from tests.test_schedule import base_store
+
+def v1_store():
+    def video(vid, title, duration, day, source):
+        return {"id": vid, "title": title, "url": f"https://youtu.be/{vid[3:]}",
+                "durationSec": duration, "keywords": [], "dayLabel": day, "sourceName": source}
+
+    return {
+        "version": 1,
+        "settings": {"startDate": "2026-07-24", "trackOrder": ["B", "A"]},
+        "library": {
+            "videos": {
+                "yt:b1": video("yt:b1", "B1", 600, 1, "B"),
+                "yt:b2": video("yt:b2", "B2", 700, 2, "B"),
+                "yt:a1": video("yt:a1", "A1", 800, 1, "A"),
+                "yt:a2": video("yt:a2", "A2", 900, 2, "A"),
+            },
+            "playlists": {},
+        },
+        "tracks": {
+            "A": {"id": "A", "name": "A", "queue": ["yt:a1", "yt:a2"], "cursor": 0},
+            "B": {"id": "B", "name": "B", "queue": ["yt:b1", "yt:b2"], "cursor": 0},
+        },
+        "days": {},
+    }
 
 
 def shown(store, date_str):
-    row = find_day(build_schedule(store), date_str)
+    row = find_day(build_forward_schedule(store), date_str)
     return (row.get("main") or {}).get("id") if row else None
 
 
-def kinds(store):
-    return {r["date"]: r["kind"] for r in build_schedule(store)}
-
-
 def course_sequence(store):
-    return [
-        (r.get("main") or {}).get("id")
-        for r in build_schedule(store)
-        if r["kind"] == "workout"
-    ]
+    return [(r.get("main") or {}).get("id")
+            for r in build_forward_schedule(store) if r["kind"] == "workout"]
 
 
-def rest(store, date_str, *, shift=True):
+def rest(store, date_str):
     store["days"][date_str] = {
-        "date": date_str,
-        "status": "rest",
-        "restReason": "休息",
-        "shiftSchedule": shift,
-        "mainOverrideVideoId": None,
-        "consumeTrack": None,
-        "extras": [],
-        "completed": False,
-        "completedAt": None,
-        "note": "",
+        "date": date_str, "status": "rest", "restReason": "休息", "shiftSchedule": True,
+        "mainOverrideVideoId": None, "consumeTrack": None, "extras": [],
+        "completed": False, "completedAt": None, "note": "",
     }
-
-
-def test_swap_reorders_the_queue_and_pins_nothing():
-    store = base_store()
-    assert (shown(store, "2026-07-24"), shown(store, "2026-07-25")) == ("yt:b1", "yt:a1")
-
-    swap_days(store, "2026-07-24", "2026-07-25")
-
-    assert (shown(store, "2026-07-24"), shown(store, "2026-07-25")) == ("yt:a1", "yt:b1")
-    # the swap lives in the queues, not on the dates
-    assert track_queue(store["tracks"]["B"])[0] == "yt:a1"
-    assert track_queue(store["tracks"]["A"])[0] == "yt:b1"
-    for rec in store["days"].values():
-        assert rec.get("mainOverrideVideoId") is None
-
-
-def test_rest_after_swap_defers_the_swapped_course():
-    """The bug this model exists to kill: a swapped day could not be deferred."""
-    store = base_store()
-    swap_days(store, "2026-07-25", "2026-07-26")
-    before = course_sequence(store)
-    swapped_in = shown(store, "2026-07-25")
-
-    rest(store, "2026-07-25")
-
-    assert kinds(store)["2026-07-25"] == "rest"
-    # the course that sat on the 25th moved to the 26th — not dropped, not duplicated
-    assert shown(store, "2026-07-26") == swapped_in
-    assert course_sequence(store) == before
-    assert len(set(before)) == len(before)
-
-
-def test_swap_after_rest_still_swaps_the_right_two_days():
-    store = base_store()
-    rest(store, "2026-07-25")
-    a, b = shown(store, "2026-07-26"), shown(store, "2026-07-27")
-
-    swap_days(store, "2026-07-26", "2026-07-27")
-
-    assert shown(store, "2026-07-26") == b
-    assert shown(store, "2026-07-27") == a
-    assert kinds(store)["2026-07-25"] == "rest"
-
-
-def test_swapping_a_workout_with_a_rest_moves_only_those_two_days():
-    store = base_store()
-    rest(store, "2026-07-27")
-    before = {d: shown(store, d) for d in ("2026-07-24", "2026-07-25", "2026-07-26")}
-
-    swap_days(store, "2026-07-24", "2026-07-27")
-
-    k = kinds(store)
-    assert k["2026-07-24"] == "rest"
-    assert k["2026-07-27"] == "workout"
-    # the course from the 24th lands on the 27th
-    assert shown(store, "2026-07-27") == before["2026-07-24"]
-    # the days in between keep exactly the course they already had
-    assert shown(store, "2026-07-25") == before["2026-07-25"]
-    assert shown(store, "2026-07-26") == before["2026-07-26"]
-
-
-def test_swap_is_reversible():
-    store = base_store()
-    before = course_sequence(store)
-    swap_days(store, "2026-07-24", "2026-07-27")
-    swap_days(store, "2026-07-24", "2026-07-27")
-    assert course_sequence(store) == before
-
-
-def test_set_day_course_edits_the_queue_slot():
-    store = base_store()
-    store["library"]["videos"]["yt:x9"] = {
-        "id": "yt:x9",
-        "title": "X9",
-        "url": "https://youtu.be/x9",
-        "durationSec": 900,
-        "keywords": [],
-        "dayLabel": None,
-        "sourceName": "",
-    }
-    assert set_day_course(store, "2026-07-25", "yt:x9") is True
-    assert track_queue(store["tracks"]["A"])[0] == "yt:x9"
-    assert shown(store, "2026-07-25") == "yt:x9"
-
-    rest(store, "2026-07-25")
-    assert set_day_course(store, "2026-07-25", "yt:x9") is False
-
-
-def test_swapped_in_course_keeps_its_own_series_on_the_label():
-    store = base_store()
-    swap_days(store, "2026-07-24", "2026-07-25")
-    row = find_day(build_schedule(store), "2026-07-24")
-    # a1 belongs to series A but now sits in a B-track slot — the label follows the
-    # video, not the slot it was drawn from
-    assert row["trackId"] == "B"
-    assert row["main"]["id"] == "yt:a1"
-    assert row["displayLabel"] == "A Day1"
-
-
-# --- v1 → v2 migration -------------------------------------------------------
 
 
 def pinned_store():
     """A v1 store where 7/24 and 7/25 were swapped the old way: pinned to dates."""
-    store = base_store()
-    store["version"] = 1
+    store = v1_store()
     for date_str, vid in (("2026-07-24", "yt:a1"), ("2026-07-25", "yt:b1")):
         store["days"][date_str] = {
-            "date": date_str,
-            "status": "planned",
-            "restReason": "",
-            "shiftSchedule": True,
-            "mainOverrideVideoId": vid,
-            "consumeTrack": True,
-            "extras": [],
-            "completed": False,
-            "completedAt": None,
-            "note": "",
+            "date": date_str, "status": "planned", "restReason": "", "shiftSchedule": True,
+            "mainOverrideVideoId": vid, "consumeTrack": True, "extras": [],
+            "completed": False, "completedAt": None, "note": "",
         }
     return store
 
 
 def test_migration_shows_what_v1_showed():
-    """
-    The invariant: every date keeps the video it displayed under v1.
-
-    v1 rendered a pinned day as ``mainOverrideVideoId``; v2 has no pins, so the
-    migration must have moved that video into the slot the date consumes.
-    """
+    """The invariant: every date keeps the video it displayed under v1."""
     store = pinned_store()
     pinned = {
         d: rec["mainOverrideVideoId"]
         for d, rec in store["days"].items()
         if rec.get("consumeTrack") is True and rec.get("mainOverrideVideoId")
     }
-    assert pinned  # fixture really is pinned
+    assert pinned
 
-    stats = run_migrations(store)
+    stats = run_migrations(store, stop_at=6)
 
-    assert stats["from"] == 1 and stats["to"] == STORE_VERSION
+    assert stats["from"] == 1 and stats["to"] == 6
     for date_str, vid in pinned.items():
         assert shown(store, date_str) == vid
 
 
 def test_migration_drops_pins_and_bakes_them_into_the_queues():
     store = pinned_store()
-    run_migrations(store)
+    run_migrations(store, stop_at=6)
 
-    assert store["version"] == STORE_VERSION
     for rec in store["days"].values():
         assert rec["mainOverrideVideoId"] is None
         assert rec["consumeTrack"] is None
@@ -198,7 +99,7 @@ def test_migration_drops_pins_and_bakes_them_into_the_queues():
 def test_migration_makes_a_previously_pinned_day_deferrable():
     """Before v2, resting a pinned day dropped its course and duplicated another."""
     store = pinned_store()
-    run_migrations(store)
+    run_migrations(store, stop_at=6)
     parked = shown(store, "2026-07-25")
 
     rest(store, "2026-07-25")
@@ -210,54 +111,49 @@ def test_migration_makes_a_previously_pinned_day_deferrable():
 
 def test_migration_is_idempotent():
     store = pinned_store()
-    run_migrations(store)
+    run_migrations(store, stop_at=6)
     once = deepcopy(store)
-    assert run_migrations(store) is None
+    assert run_migrations(store, stop_at=6) is None
     assert store == once
 
 
 def test_freestyle_days_keep_their_date_bound_video():
     """自定义主课 consumes no slot, so it genuinely belongs to the date."""
-    store = base_store()
-    store["version"] = 1
+    store = v1_store()
     store["library"]["videos"]["yt:x1"] = {
-        "id": "yt:x1",
-        "title": "X1",
-        "url": "https://youtu.be/x1",
-        "durationSec": 500,
-        "keywords": [],
-        "dayLabel": None,
-        "sourceName": "",
+        "id": "yt:x1", "title": "X1", "url": "https://youtu.be/x1", "durationSec": 500,
+        "keywords": [], "dayLabel": None, "sourceName": "",
     }
     store["days"]["2026-07-24"] = {
-        "date": "2026-07-24",
-        "status": "planned",
-        "restReason": "",
-        "shiftSchedule": True,
-        "mainOverrideVideoId": "yt:x1",
-        "consumeTrack": False,
-        "extras": [],
-        "completed": False,
-        "completedAt": None,
-        "note": "",
+        "date": "2026-07-24", "status": "planned", "restReason": "", "shiftSchedule": True,
+        "mainOverrideVideoId": "yt:x1", "consumeTrack": False, "extras": [],
+        "completed": False, "completedAt": None, "note": "",
     }
-    run_migrations(store)
+    run_migrations(store, stop_at=6)
 
     assert store["days"]["2026-07-24"]["mainOverrideVideoId"] == "yt:x1"
     assert store["days"]["2026-07-24"]["consumeTrack"] is False
-    row = find_day(build_schedule(store), "2026-07-24")
+    row = find_day(build_forward_schedule(store), "2026-07-24")
     assert row["kind"] == "custom"
     assert row["consumesTrack"] is False
 
 
+def test_a_v1_store_goes_all_the_way_to_followed_playlists():
+    """整条链走到 v7：两条轨道没有来源片单（v1 的库里没有片单），不猜，记进统计。"""
+    store = pinned_store()
+    stats = run_migrations(store)
+    assert store["version"] == 7 and "tracks" not in store
+    assert store["settings"]["playlistOrder"] == []
+    assert {t["id"] for t in stats["tracksIntoPlaylists"]["unlinkedTracks"]} == {"A", "B"}
+
+
 def test_consuming_slots_index_each_track_in_order():
-    store = base_store()
-    slots = consuming_slots(build_schedule(store))
+    store = v1_store()
+    slots = consuming_slots(build_forward_schedule(store))
     per_track = {}
     for _date, tid, idx in slots:
         assert idx == per_track.get(tid, 0)
         per_track[tid] = idx + 1
-    # rest days consume nothing
     rest(store, "2026-07-25")
-    dates = [d for d, _t, _i in consuming_slots(build_schedule(store))]
+    dates = [d for d, _t, _i in consuming_slots(build_forward_schedule(store))]
     assert "2026-07-25" not in dates

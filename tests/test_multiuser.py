@@ -3,7 +3,7 @@
 这一期**只做数据层**，不加任何新登录方式：线上仍然是一个用户、同一个环境变量
 口令，只是底下变成了「有一个用户的多用户系统」。所以这套测试守两件事：
 
-1. **隔离**：两个用户互相看不见对方的 videos / days / tracks / settings；
+1. **隔离**：两个用户互相看不见对方的 videos / playlists / days / settings；
 2. **迁移**：单用户老库升到复合主键时，一行不丢、payload 逐字节不变、可重入、
    失败整体回滚。
 
@@ -100,8 +100,10 @@ def _two_users():
 
     a = models.empty_store()
     a["library"]["videos"]["yt:only-a"] = {"id": "yt:only-a", "title": "A 的视频"}
-    a["tracks"]["A"] = {"id": "A", "name": "A 的轨道", "queue": ["yt:only-a"], "cursor": 0}
-    a["settings"]["trackOrder"] = ["A"]
+    a["library"]["playlists"]["yt:PL"] = {"id": "yt:PL", "title": "A 的片单",
+                                          "videoIds": ["yt:only-a"], "following": True,
+                                          "excluded": []}
+    a["settings"]["playlistOrder"] = ["yt:PL"]
     a["settings"]["startDate"] = "2026-07-24"
     a["days"]["2026-09-01"] = {"date": "2026-09-01", "status": "completed",
                                "note": "A 的记录", "extras": [], "completed": True}
@@ -109,8 +111,10 @@ def _two_users():
 
     b = models.empty_store()
     b["library"]["videos"]["yt:only-b"] = {"id": "yt:only-b", "title": "B 的视频"}
-    b["tracks"]["A"] = {"id": "A", "name": "B 的轨道", "queue": ["yt:only-b"], "cursor": 0}
-    b["settings"]["trackOrder"] = ["A"]
+    b["library"]["playlists"]["yt:PL"] = {"id": "yt:PL", "title": "B 的片单",
+                                          "videoIds": ["yt:only-b"], "following": True,
+                                          "excluded": []}
+    b["settings"]["playlistOrder"] = ["yt:PL"]
     b["settings"]["startDate"] = "2026-01-01"
     b["days"]["2026-09-01"] = {"date": "2026-09-01", "status": "rest",
                                "note": "B 的记录", "extras": [], "completed": False}
@@ -128,8 +132,8 @@ def test_two_users_do_not_see_each_others_store():
 
         assert set(a["library"]["videos"]) == {"yt:only-a"}
         assert set(b["library"]["videos"]) == {"yt:only-b"}
-        assert a["tracks"]["A"]["queue"] == ["yt:only-a"]
-        assert b["tracks"]["A"]["queue"] == ["yt:only-b"]
+        assert a["library"]["playlists"]["yt:PL"]["videoIds"] == ["yt:only-a"]
+        assert b["library"]["playlists"]["yt:PL"]["videoIds"] == ["yt:only-b"]
         assert a["settings"]["startDate"] == "2026-07-24"
         assert b["settings"]["startDate"] == "2026-01-01"
         # 同一个日期键，两份互不相干的记录
@@ -170,7 +174,8 @@ def test_a_new_user_does_not_inherit_the_legacy_json_seed():
         fresh = models.load_store(other)
         assert fresh["library"]["videos"] == {}
         assert fresh["days"] == {}
-        assert fresh["tracks"] == models.empty_store()["tracks"]
+        assert fresh["library"]["playlists"] == {}
+        assert fresh["settings"]["playlistOrder"] == []
 
 
 def test_a_non_owner_save_leaves_the_legacy_mirror_alone():
@@ -221,10 +226,11 @@ def test_patching_someone_elses_day_never_reveals_it():
     with Boot(password="hunter2") as srv:
         owner = models.owner_user_id()
         a = models.load_store(owner)
-        a["days"]["2026-09-01"] = {"date": "2026-09-01", "status": "completed",
-                                   "note": "A 的私密备注", "extras": [],
-                                   "completed": True, "completedAt": "2026-09-01T08:00:00",
-                                   "shiftSchedule": True, "mainOverrideVideoId": None}
+        # `update`，不是整条换掉：那天已经固定了（P5-A），换掉会把 `settled` 也抹了。
+        a["days"].setdefault("2026-09-01", {"date": "2026-09-01"}).update(
+            {"status": "completed", "note": "A 的私密备注", "extras": [],
+             "completed": True, "completedAt": "2026-09-01T08:00:00",
+             "mainOverrideVideoId": None})
         models.save_store(a, owner)
         a_day_before = copy.deepcopy(models.load_store(owner)["days"]["2026-09-01"])
 
@@ -294,7 +300,7 @@ def _legacy_db(path: Path, store: dict | None = None) -> Path:
                              (k, pos, json.dumps(v, ensure_ascii=False)))
             for table, entries in (("videos", store["library"]["videos"]),
                                    ("playlists", store["library"]["playlists"]),
-                                   ("tracks", store["tracks"])):
+                                   ("tracks", store.get("tracks") or {})):
                 for pos, (k, v) in enumerate(entries.items()):
                     conn.execute(
                         f"INSERT INTO {table}(id, pos, payload) VALUES(?,?,?)",
@@ -446,7 +452,12 @@ def test_migrated_db_renders_the_same_calendar():
     with tempfile.TemporaryDirectory() as tmp:
         store = _store()
         path = _legacy_db(Path(tmp) / "fb.db", store)
-        before = render_lines(copy.deepcopy(store))
+        # 读出来的 store 会在内存里固定过去（P5-A），而 P6 起没打卡的过去会让未来的课
+        # 重新排（P6 spec §4.2）——所以「迁移前」那一侧也先固定，比的是同一件事。
+        from app.settle import settle_past
+        before_store = copy.deepcopy(store)
+        settle_past(before_store)
+        before = render_lines(before_store)
 
         after = render_lines(models.load_store(models.owner_user_id(path), path))
         assert after == before

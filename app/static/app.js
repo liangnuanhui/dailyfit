@@ -19,8 +19,8 @@
     /** True while a day mutation is in flight — blocks double submit. */
     busy: false,
     /**
-     * 轮转顺序的草稿（P4-C）。null = 没在改，跟着服务端走。
-     * 每点一下 ↑ ↓ ＋ ✕ 只改这个数组，「保存顺序」才发一次 PATCH ——
+     * 片单排列的草稿（P4-C 起，P6 起元素是片单 id）。null = 没在改，跟着服务端走。
+     * 每点一下 ← → ＋ ✕ 只改这个数组，「保存」才发一次 PATCH ——
      * 每次点击都发一次请求会让「把 A 挪到最后」在服务端排成三四个中间状态。
      */
     orderDraft: null,
@@ -32,12 +32,6 @@
     modeDraft: null,
     /** 「自己排」那一档展开着没有（P4-D 的界面简化）。 */
     planManual: false,
-    /**
-     * 队列编辑器的草稿（P4-D）：`{trackId, queue, frozen, dirty}`。
-     * null = 没在改。`frozen` 来自服务端的 `progress[tid].editableFrom`，
-     * 前端不自己推——推错了用户会以为能拖动一节早就练过的课。
-     */
-    queueDraft: null,
     /** Review page duration unit: "min" (default) or "h". */
     reviewUnit: "min",
     reviewRangeStart: "",
@@ -498,9 +492,9 @@
     return `加练 ×${list.length}${secs ? ` · ${fmtMin(secs)}` : ""}`;
   }
 
-  // 跳过 keeps its own wording: only 顺延 rows push the main course forward.
-  function extrasOnlyNote(row) {
-    return row?.shiftSchedule === false ? "主课已跳过" : "主课顺延";
+  // P6 起只有一种休息（「跳过」删了）：这天不排课，主课挪到下一天。
+  function extrasOnlyNote() {
+    return "休息";
   }
 
   function durationInRange(startStr, endStr) {
@@ -616,9 +610,8 @@
           {
             video: row.main,
             label: row.displayLabel,
-            trackId: row.trackId,
-            trackName: row.trackName,
-            scheduledVideoId: row.scheduledVideoId,
+            playlistId: row.playlistId,
+            playlistName: row.playlistName,
           },
         ]
       : [];
@@ -631,14 +624,14 @@
   function mainEntryLabel(entry, row) {
     const main = entry?.video;
     if (!main) return "—";
-    // Backend precomputes the label so override never keeps old track branding
+    // Backend precomputes the label from the video's own series
     if (entry.label) return entry.label;
     const day = main.dayLabel != null ? ` Day${main.dayLabel}` : "";
     const src = shortSourceName(main.sourceName);
     if (src) return `${src}${day}`.trim();
-    const track = entry.trackName || row?.trackName || "";
-    if (day && track) return `${track}${day}`.trim();
-    return (main.title || "").slice(0, 72) || track || "—";
+    const name = entry.playlistName || row?.playlistName || "";
+    if (day && name) return `${name}${day}`.trim();
+    return (main.title || "").slice(0, 72) || name || "—";
   }
 
   function mainLabel(row) {
@@ -684,33 +677,31 @@
     );
   }
 
-  /** Short playlist/series name for calendar cells (not Track A/B). */
+  /** Short playlist/series name for calendar cells. */
   function calendarSeriesHead(row, entry) {
     const main = (entry ? entry.video : row?.main) || {};
-    const trackName = (entry ? entry.trackName : row?.trackName) || "";
+    const listName = (entry ? entry.playlistName : row?.playlistName) || "";
     const day = main.dayLabel != null ? ` D${main.dayLabel}` : "";
     const src = shortSourceName(main.sourceName);
     if (src) return `${src}${day}`;
 
-    // Freestyle / pasted video without playlist
-    if (row.kind === "custom" || row.consumesTrack === false) {
+    // A day with its video changed (改主课视频)
+    if (row.kind === "custom") {
       const title = (main.title || "").trim();
       if (!title) return "自定义";
       // keep cell readable
       return title.length > 14 ? title.slice(0, 12) + "…" : title;
     }
 
-    // Fallback: infer from title, then track name
-    const t = `${main.title || ""} ${trackName}`.toUpperCase();
+    // Fallback: infer from title, then playlist name
+    const t = `${main.title || ""} ${listName}`.toUpperCase();
     if (t.includes("FORGE")) return `FORGE${day}`;
     if (t.includes("HIIT IT HARD") || t.includes("HIIT HARD") || t.includes("COMEBACK"))
       return `HIIT Hard${day}`;
     if (t.includes("LEVEL UP")) return `Level Up${day}`;
-    if (trackName) {
-      const shortTrack = trackName.includes("→")
-        ? trackName.split("→")[0].trim()
-        : trackName;
-      return `${shortTrack}${day}`;
+    if (listName) {
+      const shortName = listName.includes("→") ? listName.split("→")[0].trim() : listName;
+      return `${shortName}${day}`;
     }
     return day ? day.trim() : "训练";
   }
@@ -725,7 +716,6 @@
           .join(" ");
         return `<b>加练</b>${exKws ? `<br/>${escapeHtml(exKws)}` : ""}`;
       }
-      if (row.shiftSchedule === false) return escapeHtml(row.restReason || "跳过");
       return escapeHtml(row.restReason || "休息");
     }
     const list = mainsOf(row);
@@ -743,6 +733,27 @@
     return `<b>${escapeHtml(head)}</b>${kws ? `<br/>${escapeHtml(kws)}` : ""}`;
   }
 
+  /**
+   * 「今天 / 明天」还是「这天 / 第二天」。按钮说明（P6 spec §4.5）写的是今天和明天，
+   * 抽屉却能对任何一天打开：点开 9/25 看到「今天不练，这节课挪到明天」是错话。
+   */
+  function dayWords(dateStr) {
+    return dateStr === state.data?.today
+      ? { day: "今天", next: "明天" }
+      : { day: "这天", next: "第二天" };
+  }
+
+  /**
+   * 一个会影响排课的按钮 + 一句话说明点下去的结果（P6 spec §4.5，用户要求）。
+   * **只写结果，不写原理**：不出现「顺延」「课表」「轨道」这类要解释的词。
+   * 每一句都按真实行为核对过（`tests/test_follow_playlists.py` 第四节逐条钉着）。
+   */
+  function actionRow(button, hint) {
+    return `<div class="action-row">${button}<span class="action-hint">${escapeHtml(
+      hint
+    )}</span></div>`;
+  }
+
   function openDrawer(dateStr) {
     state.drawerDate = dateStr;
     const row = dayMap()[dateStr] || { date: dateStr, kind: "empty" };
@@ -752,18 +763,51 @@
     const mains = mainsOf(row);
     // Empty / legacy day keeps the placeholder card the old markup rendered.
     const mainCards = mains.length ? mains : [{}];
-    // 已经过去的日子（服务端固定下来的，P5-A）是记录，不是计划：休息 / 跳过 /
-    // 并课 / 拆课一律不渲染——服务端对它们回 409，界面上先邀请再惩罚更糟（P5 spec §6）。
+    // 已经过去的日子（服务端固定下来的，P5-A）是记录，不是计划：休息 / 并课 / 拆课一律
+    // 不渲染——服务端对它们回 409，界面上先邀请再惩罚更糟（P5 spec §6）。
     // 打卡、加练、改主课视频照旧可以做：「那天实际练的是这个」只改那一天。
     const settled = isSettledDate(dateStr);
-    const canMerge =
-      !settled && !isRest && mains.length > 0 && row.kind !== "custom" && row.consumesTrack !== false;
+    const canMerge = !settled && !isRest && mains.length > 0 && row.kind !== "custom";
     const canOverride = !isRest && (!settled || mains.length > 0);
+    const w = dayWords(dateStr);
+    const planActions = settled
+      ? canOverride
+        ? `<div class="action-grid"><button class="btn" type="button" data-act="override">改主课视频</button></div>`
+        : ""
+      : isRest
+      ? actionRow(
+          `<button class="btn danger" type="button" data-act="rest">取消休息</button>`,
+          `${w.day}照常练，后面的课都提前一天。`
+        )
+      : [
+          actionRow(
+            `<button class="btn danger" type="button" data-act="rest">休息</button>`,
+            `${w.day}不练，这节课挪到${w.next}。`
+          ),
+          actionRow(
+            `<button class="btn" type="button" data-act="override">改主课视频</button>`,
+            `${w.day}换个视频练，原来这节课挪到${w.next}。`
+          ),
+          canMerge
+            ? actionRow(
+                `<button class="btn" type="button" data-act="merge-next">＋ 并入下一节</button>`,
+                `${w.day}多练一节，后面的课都提前一天。`
+              )
+            : "",
+          canMerge && mains.length > 1
+            ? actionRow(
+                `<button class="btn" type="button" data-act="split-last">拆开</button>`,
+                `${w.day}只练一节，多出来的那节挪到${w.next}。`
+              )
+            : "",
+        ].join("");
     d.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
         <div>
           <h2>${escapeHtml(row.dateLabel || dateStr)}</h2>
-          <div class="sub">${escapeHtml(dateStr)} · 当天操作 · 可拖拽日历换天</div>
+          <div class="sub">${escapeHtml(dateStr)} · 当天操作${
+            settled ? "" : " · 拖到另一天：两天的课互换"
+          }</div>
         </div>
         <button class="btn ghost" type="button" data-close>关闭</button>
       </div>
@@ -776,20 +820,18 @@
             extrasOnly ? "加练日" : isRest ? "休息" : row.completed ? "已完成" : "计划中"
           }</span>
           ${
-            // A 并课 day draws from both queues, so one pill would mislead.
-            // 显示的是**片单的名字**，不是轨道 id：id 现在是 `pl-…` 这种派生出来
-            // 的内部串，印在卡片上对用户没有任何意义。
-            row.trackId && mains.length <= 1
-              ? `<span class="pill">${escapeHtml(row.trackName || row.trackId)}</span>`
+            // A 并课 day draws from two playlists, so one pill would mislead.
+            row.playlistName && mains.length <= 1
+              ? `<span class="pill" title="${escapeHtml(row.playlistName)}">${escapeHtml(
+                  shortSourceName(row.playlistName)
+                )}</span>`
               : ""
           }
           ${
-            !isRest && (row.kind === "custom" || row.consumesTrack === false)
-              ? `<span class="pill sky">自定义 · 不推进 Track</span>`
+            !isRest && row.kind === "custom"
+              ? `<span class="pill sky">自选视频</span>`
               : ""
           }
-          ${row.missed ? `<span class="pill ember">错过</span>` : ""}
-          ${row.restored ? `<span class="pill">已补回</span>` : ""}
         </div>
       </section>
       <section>
@@ -797,11 +839,7 @@
         ${
           isRest
             ? `<p style="color:var(--muted);font-size:13px">${
-                extrasOnly
-                  ? row.shiftSchedule === false
-                    ? "主课已跳过；这天只有加练。"
-                    : "主课已顺延到后面，没有丢；这天只有加练。"
-                  : escapeHtml(row.restReason || "休息")
+                extrasOnly ? "这天休息，只做了加练。" : escapeHtml(row.restReason || "休息")
               }</p>`
             : mainCards
                 .map(
@@ -835,53 +873,24 @@
       </section>
       <section>
         <h3>当天操作</h3>
-        <div class="action-grid">
-          ${
-            settled
-              ? canOverride
-                ? `<button class="btn" type="button" data-act="override">改主课视频</button>`
-                : ""
-              : isRest
-              ? `<button class="btn danger" type="button" data-act="rest">取消休息</button>`
-              : `<button class="btn danger" type="button" data-act="rest">休息 / 顺延</button>
-                 <button class="btn" type="button" data-act="rest-skip">跳过今日课</button>
-                 <button class="btn" type="button" data-act="override">改主课视频</button>${
-                   canMerge
-                     ? `
-                 <button class="btn" type="button" data-act="merge-next">＋ 并入下一节</button>`
-                     : ""
-                 }${
-                   canMerge && mains.length > 1
-                     ? `
-                 <button class="btn" type="button" data-act="split-last">拆开（第 ${mains.length} 节移回下一天）</button>`
-                     : ""
-                 }`
-          }
-          <button class="btn" type="button" data-act="extra">＋ 加练</button>
-          ${
-            isRest
-              ? ""
-              : `<button class="btn primary" type="button" data-act="complete">${
-                  row.completed ? "取消完成" : "标记完成"
-                }</button>`
-          }
+        <div class="action-list">
+          ${planActions}
+          ${actionRow(
+            `<button class="btn" type="button" data-act="extra">＋ 加练</button>`,
+            `${w.day}的课照常，另外多练一节；练过的课之后不再重复排。`
+          )}
         </div>
         ${
+          isRest
+            ? ""
+            : `<div class="action-grid" style="margin-top:8px"><button class="btn primary" type="button" data-act="complete">${
+                row.completed ? "取消完成" : "标记完成"
+              }</button></div>`
+        }
+        ${
           settled
-            ? `<p style="margin:10px 0 0;font-size:12px;color:var(--faint)">这一天已经过去，排到的课不会再变。${
-                row.missed ? "没练的话，可以在计划页「补回错过的课」。" : ""
-              }</p>`
-            : isRest
-            ? `<p style="margin:10px 0 0;font-size:12px;color:var(--faint)">${
-                row.shiftSchedule === false
-                  ? "跳过：已消耗当日 Track 槽位，后续计划不顺延。"
-                  : "休息顺延：不消耗 Track，后面的课整体后移。"
-              } 可取消休息或加练。${
-                extrasOnly ? "当天加练已计入次数与时长。" : ""
-              }</p>`
-            : `<p style="margin:10px 0 0;font-size:12px;color:var(--faint)">休息/顺延：后面的课后移。跳过今日课：丢掉当天计划，后续日期不变。${
-                canMerge ? "并入下一节：当天多做一节，后面整体提前一天。" : ""
-              }</p>`
+            ? `<p style="margin:10px 0 0;font-size:12px;color:var(--faint)">这一天已经过去，排到的课不会再变。</p>`
+            : ""
         }
       </section>
       <section>
@@ -934,24 +943,14 @@
   async function onDayAction(act, row) {
     const dateStr = row.date;
     try {
-      if (act === "rest" || act === "rest-skip") {
+      if (act === "rest") {
         await runBusy("保存中…", async () => {
           if (row.kind === "rest" || row.status === "rest") {
-            await patchDay(dateStr, {
-              status: "planned",
-              restReason: "",
-              shiftSchedule: true,
-            });
+            await patchDay(dateStr, { status: "planned", restReason: "" });
             toast("已取消休息");
           } else {
-            const skip = act === "rest-skip";
-            await patchDay(dateStr, {
-              status: "rest",
-              restReason: skip ? "跳过" : "休息",
-              shiftSchedule: !skip,
-              completed: false,
-            });
-            toast(skip ? "已跳过今日课（不顺延）" : "已设为休息（顺延）");
+            await patchDay(dateStr, { status: "rest", restReason: "休息", completed: false });
+            toast("已设为休息");
           }
         });
         return;
@@ -997,14 +996,6 @@
       <h3>${mode === "override" ? "改主课视频" : "添加加练"}</h3>
       <div class="field"><input id="link-url" type="url" placeholder="YouTube 链接（单集）" /></div>
       <div class="field"><input id="link-title" type="text" placeholder="可选：标题（解析失败时用）" /></div>
-      ${
-        mode === "override" && !isSettledDate(dateStr)
-          ? `<label class="field" style="display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--muted);cursor:pointer">
-              <input id="link-consume" type="checkbox" style="margin-top:3px" />
-              <span><b style="color:var(--text)">替换课表里的这节课</b><br/>勾选 = 改掉课表里的这一节，之后顺延/交换都跟着它走；默认不勾选 = 只记为当天的自定义训练，课表不动。</span>
-            </label>`
-          : ""
-      }
       <button class="btn primary" type="button" id="link-go">解析并应用</button>
     `;
     $("#link-go").onclick = async () => {
@@ -1030,19 +1021,12 @@
           const v = parsed.videos?.[0];
           if (!v) throw new Error("未解析到视频");
           if (mode === "override") {
-            const consumeTrack = !!$("#link-consume")?.checked;
             const past = isSettledDate(dateStr);
-            await patchDay(dateStr, {
-              overrideVideo: v,
-              mainOverrideVideoId: v.id,
-              consumeTrack,
-            });
+            await patchDay(dateStr, { overrideVideo: v, mainOverrideVideoId: v.id });
             toast(
               past
-                ? "已记下这天实际练的课（课表不动）"
-                : consumeTrack
-                ? "课表里的这一节已替换"
-                : "已记为当天自定义训练（课表不动）"
+                ? "已记下这天实际练的课"
+                : `已换成这个视频，原来这节课挪到${dayWords(dateStr).next}`
             );
           } else {
             await patchDay(dateStr, {
@@ -1134,20 +1118,26 @@
   }
 
   /**
-   * 进度卡：每个在用的片单练到第几遍（P5-A3，服务端 `playlist_progress`）。
+   * 「第 N 遍 · x/y」——**「遍」这个字在整个页面上只从这里拼出来**（P5-A3），意思只有一个：
+   * 片单里每一节都至少练过一次，算一遍。排课那边以前也用「第 N 遍」指课表的分段，两个
+   * 「第 N 遍」同时出现，用户一定会搞混（`tests/test_playlist_progress.py` 钉着）。
+   * 首页进度卡和片库的片单卡（P6 spec §6.1）都调它。
+   */
+  function roundText(card) {
+    return `第 ${card.round} 遍 · ${card.done}/${card.total}`;
+  }
+
+  /**
+   * 首页「跟练中的片单进度」（P6 spec §6.2）：只显示开着跟练的片单。
    *
-   * **「遍」这个字在整个页面上只出现在这里**，意思只有一个：片单里每一节都至少
-   * 练过一次，算一遍。排课那边以前也用「第 N 遍」指课表的分段，两个「第 N 遍」
-   * 同时出现，用户一定会搞混，所以那边的文案都换掉了
-   * （`tests/test_playlist_progress.py` 钉着）。
-   *
-   * 「还差哪几节」折叠着：FORGE Day 10 那种「从来没被排到过、所以一直没练」的课，
+   * 「还差哪几节」折叠着，按排课顺序（Day 数字）列：从来没被排到过、所以一直没练的课，
    * 只有在这里才看得出来。
    */
   function playlistProgressHtml(cards) {
-    if (!cards || !cards.length)
-      return `<p class="note">还没有在练的片单。到「片库」页导入一个片单就会出现在这里。</p>`;
-    return cards
+    const followed = (cards || []).filter((c) => c.following);
+    if (!followed.length)
+      return `<p class="note">去片库打开跟练，就能开始排课。</p>`;
+    return followed
       .map((c, i) => {
         const pct = Math.min(100, c.percent ?? 0);
         // 按**顺序**取色，不按 id 特判。
@@ -1159,7 +1149,7 @@
         <div class="track">
           <div class="track-top">
             <strong title="${escapeHtml(c.title || c.name)}">${escapeHtml(c.name)}</strong>
-            <span>第 ${c.round} 遍 · ${c.done}/${c.total}</span>
+            <span>${roundText(c)}</span>
           </div>
           <div class="bar ${barClass}"><i style="width:${pct}%"></i></div>
           ${
@@ -1215,7 +1205,7 @@
             r.extrasOnly
               ? escapeHtml(extrasSummary(r))
               : r.kind === "rest"
-                ? "不消耗队列"
+                ? "这天不排课"
                 : mainsOf(r).length > 1
                   ? `${mainsCountLabel(mainsOf(r).length)} · 合计 ${fmtMin(mainsDurationSec(r))}`
                   : escapeHtml(mainsKeywords(r).join(" · "))
@@ -1269,10 +1259,10 @@
                   ? "加练日"
                   : isRest
                     ? "休息"
-                    : row?.trackId
-                      ? escapeHtml(row.trackName || row.trackId)
-                      : row?.kind === "custom" || row?.consumesTrack === false
-                        ? "自定义"
+                    : row?.playlistName
+                      ? escapeHtml(shortSourceName(row.playlistName))
+                      : row?.kind === "custom"
+                        ? "自选视频"
                         : "—"
               }</span>${multi ? `<span class="pill sky">${mainsCountLabel(mainCards.length)}</span>` : ""}
             </div>
@@ -1360,7 +1350,7 @@
           </div>
           <div class="stack">
             <div class="card">
-              <div class="card-head"><h3>片单进度</h3></div>
+              <div class="card-head"><h3>跟练中的片单进度</h3></div>
               ${progHtml}
             </div>
             <div class="card">
@@ -1396,17 +1386,14 @@
   /**
    * 编排相关的写请求都走这里：发一次、换掉整份 state、重画。
    *
-   * 五条路由（`PATCH /api/settings`、`POST|PATCH|DELETE /api/tracks…`）返回的都是
-   * 完整的 state payload，和 `/api/days/*` 一样，所以前端不需要自己算结果。
+   * `PATCH /api/settings`、`PATCH /api/playlists/{pid}` 返回的都是完整的 state payload，
+   * 和 `/api/days/*` 一样，所以前端不需要自己算结果。
    */
   async function planApi(path, method, body) {
-    // DELETE 不带请求体：路由上没有 body 参数，带一个只是多一份让代理犯迷糊的机会。
-    const opts = method === "DELETE" ? { method } : { method, body: JSON.stringify(body || {}) };
-    state.data = await api(path, opts);
+    state.data = await api(path, { method, body: JSON.stringify(body || {}) });
     state.orderDraft = null;
     state.modeDraft = null;
     state.planManual = false;
-    state.queueDraft = null;
     render();
   }
 
@@ -1429,34 +1416,32 @@
       .sort();
   }
 
-  function trackName(tid) {
-    return state.data.store.tracks?.[tid]?.name || tid;
+  function playlists() {
+    return state.data.store.library?.playlists || {};
+  }
+
+  /** 片单在排课卡上的名字：短名优先（FORGE / HIIT Hard 这种），没有就用标题。 */
+  function playlistName(pid) {
+    const title = playlists()[pid]?.title || pid;
+    return shortSourceName(title) || title;
   }
 
   function currentOrder() {
-    return state.orderDraft || state.data.store.settings.trackOrder || [];
+    return state.orderDraft || state.data.store.settings.playlistOrder || [];
   }
 
-  function activeTracks() {
-    return Object.values(state.data.store.tracks || {}).filter((t) => !t.archived);
-  }
-
-  function videoTitle(id) {
-    return state.data.store.library?.videos?.[id]?.title || id;
+  /** 跟练中的片单（P6）：排课卡上能摆进排列的只有它们。 */
+  function followedPlaylists() {
+    return Object.values(playlists()).filter((p) => p.following);
   }
 
   /**
    * 现在选的是哪一档排课模式。
    *
-   * **前四档是从 `trackOrder` 认出来的，第五档是存下来的**，这不是自相矛盾：
-   * 「轮流来 / 偏重一个 / 只练一个 / 自己排」全是同一个字段 `trackOrder` 的不同
-   * 摆法，认一次是纯函数，多存一份就会对不上（P4-D 这么裁的，理由仍然成立）。
-   * 而「一个练完再练下一个」换的是**取课规则本身**（`build_forward_schedule`
-   * 取 `order` 里第一条还有课的，而不是按位置取模），`trackOrder` 里根本没有
-   * 能编码它的位置——硬编码进去的那种写法（把轨道重复到队列长度）会在用户改
-   * 队列长度的那一刻散架，spec §14.6 记着实测。所以它是 `settings.scheduleMode`。
-   *
-   * 两份事实并不重叠：模式管「怎么取」，顺序管「有哪些、谁先谁后」。
+   * **前四档是从 `playlistOrder` 认出来的，第五档是存下来的**：「轮流来 / 偏重一个 /
+   * 只练一个 / 自己排」全是同一个排列的不同摆法，认一次是纯函数，多存一份就会对不上。
+   * 「一个练完再练下一个」换的是**取课规则本身**，排列里没有能编码它的位置，所以它是
+   * `settings.scheduleMode`。
    */
   function scheduleMode() {
     return state.modeDraft || state.data.store.settings.scheduleMode || "rotate";
@@ -1471,147 +1456,64 @@
     return "weighted";
   }
 
-  /** 把一份顺序念出来：FORGE 第1节 → HIIT 第1节 → FORGE 第2节 … */
+  /** 把一份排列念出来：FORGE 第1节 → HIIT 第1节 → FORGE 第2节 … */
   function orderExample(order) {
     if (!order.length) return "";
     const nth = {};
     return (
       order
         .slice(0, 5)
-        .map((tid) => {
-          nth[tid] = (nth[tid] || 0) + 1;
-          return `${trackName(tid)} 第${nth[tid]}节`;
+        .map((pid) => {
+          nth[pid] = (nth[pid] || 0) + 1;
+          return `${playlistName(pid)} 第${nth[pid]}节`;
         })
         .join(" → ") + " → …"
     );
   }
 
   /**
-   * 顺序执行的例子。念法和上面那个不一样是**故意的**。
-   *
-   * 逐格轮转的例子能靠「前 5 格」念出来，因为它就是按格重复的；顺序执行的重点
-   * 恰恰在于**那一截有多长不是固定的**（用户随时能加课删课）。照前 5 格念会念成
-   * 「FORGE 第1节 → 第2节 → 第3节 …」，看着像「只练 FORGE」。所以这里念的是
-   * 「整个练完，再换下一个」。
+   * 「一个练完再练下一个」的例子。片单练完会自动从头再来（P6 spec §9 第 3 条），所以
+   * 念的是「每节练一次，轮着来」，而不是「前 5 格」。
    */
   function sequentialExample(order) {
     const uniq = [...new Set(order)];
     if (!uniq.length) return "";
-    if (uniq.length === 1) return `${trackName(uniq[0])} 从头练到尾`;
+    if (uniq.length === 1) return `${playlistName(uniq[0])} 从头练到尾，再从头来`;
     return (
       uniq
         .slice(0, 3)
-        .map((tid) => `${trackName(tid)} 整个练完`)
-        .join(" → ") + (uniq.length > 3 ? " → …" : "")
+        .map((pid) => `${playlistName(pid)} 每节练一次`)
+        .join(" → ") + " → …"
     );
   }
 
   /**
-   * 「排课」卡：从哪天开始 + 怎么轮着来 + 每个片单练到哪了 + 改这一遍的课。
-   *
-   * spec §8.2：排课长在**计划页**，不新开页签——这里本来就是展示轮转结果的地方。
-   * 片单的新建 / 改名 / 归档仍在片库页。
+   * 「排课」卡：从哪天开始 + 怎么轮着来。
    *
    * **这张卡的措辞是它的功能的一部分。** P4-C 那一版用的是数据模型里的词
    * （「编排」「轮转顺序」「遍」「轨道」），用户的原话是「即使是我，我都没看懂
-   * 你的备注及应该如何操作，从一个小白的角度更是无法理解」。所以这里一律说人话
-   * （轨道 → 片单，轮转顺序 → 怎么轮着来），每个选项都带一个**用真实片单名字
-   * 写出来的例子**，而不是解释规则。
+   * 你的备注及应该如何操作」。所以这里一律说人话，每个选项都带一个**用真实片单名字
+   * 写出来的例子**。P6 删了轨道和课表：参与排课的是片库里开着跟练的片单。
    */
-  /**
-   * 「补回错过的课」（P5 spec §6.1）。替代的是「回头把那天改成休息·顺延」那个绕路：
-   * 过去的日子现在固定了，改不了；错过的课从这里插回课表最前面。
-   *
-   * **默认全选，可以取消勾选**：「没打卡」不等于「没练」，练了忘点的那几天自己剔掉，
-   * 否则会被重复排一遍。一条错过的课都没有时整张卡不渲染。
-   */
-  function missedRows() {
-    const tracks = state.data.store.tracks || {};
-    const order = currentOrder();
-    return schedule().filter(
-      (r) =>
-        r.missed &&
-        mainsOf(r).every((m) => tracks[m.trackId] && order.includes(m.trackId))
-    );
-  }
-
-  function restoreCardHtml() {
-    const rows = missedRows();
-    if (!rows.length) return "";
-    const items = rows
-      .map(
-        (r) => `
-        <label class="field" style="display:flex;gap:8px;align-items:flex-start;font-size:13px;cursor:pointer;margin:0 0 6px">
-          <input type="checkbox" data-restore-date="${r.date}" checked style="margin-top:3px" />
-          <span><b>${escapeHtml(r.date.slice(5))}</b> · ${escapeHtml(mainsHeadline(r))}</span>
-        </label>`
-      )
-      .join("");
-    return `
-      <div class="card" style="margin-bottom:16px" id="restore-card">
-        <div class="card-head"><h2>补回错过的课</h2></div>
-        <p class="note">这些日子过去了、没打卡。勾上的课会排回课表最前面，从今天起先练它们；
-          那几天的记录不变。其实练了只是忘了打卡的，取消勾选。</p>
-        <details class="note" style="margin:0 0 8px">
-          <summary style="cursor:pointer;opacity:.75">${rows.length} 天</summary>
-          <div style="margin:8px 0 0">${items}</div>
-        </details>
-        <button class="btn primary" type="button" id="restore-go">补回勾选的课</button>
-      </div>`;
-  }
-
-  function bindRestoreCard() {
-    const btn = $("#restore-go");
-    if (!btn) return;
-    btn.onclick = async () => {
-      const dates = $$("[data-restore-date]")
-        .filter((el) => el.checked)
-        .map((el) => el.dataset.restoreDate);
-      if (!dates.length) return toast("一节都没勾");
-      await runBusy("补回中…", async () => {
-        try {
-          const data = await api("/api/days/restore", {
-            method: "POST",
-            body: JSON.stringify({ dates }),
-          });
-          state.data = data;
-          render();
-          const n = data.restoreStats?.inserted ?? 0;
-          toast(n ? `已补回 ${n} 节，从今天起先练它们` : "这些课本来就排在后面，没有重复加");
-        } catch (e) {
-          toast(e.message);
-        }
-      });
-    };
-  }
-
   function arrangeCardHtml() {
     const settings = state.data.store.settings;
-    const progress = state.data.progress || {};
     const order = currentOrder();
-    // 只换模式、一格顺序都没动，也得让「保存」亮起来——第五档和第一档的
-    // `trackOrder` 恰好是同一份，只看 `orderDraft` 会把它当成「没改」。
+    // 只换模式、一格排列都没动，也得让「保存」亮起来——第五档和第一档的排列恰好是
+    // 同一份，只看 `orderDraft` 会把它当成「没改」。
     const dirty =
       !!state.orderDraft ||
-      (!!state.modeDraft &&
-        state.modeDraft !== (settings.scheduleMode || "rotate"));
+      (!!state.modeDraft && state.modeDraft !== (settings.scheduleMode || "rotate"));
 
-    const addable = activeTracks();
+    const addable = followedPlaylists();
     const mode = orderMode(order);
     const modes = modeOptionsHtml(order, mode, addable);
-    const now =
-      mode === "sequential" ? sequentialExample(order) : orderExample(order);
-
-    const rounds = Object.values(progress)
-      .filter((p) => !p.archived)
-      .map((p) => roundBlockHtml(p))
-      .join("");
+    const now = mode === "sequential" ? sequentialExample(order) : orderExample(order);
 
     return `
       <div class="card" style="margin-bottom:16px">
         <div class="card-head"><h2>排课</h2></div>
-        <p class="note">你导入的每个片单就是一份课表。这里决定<b>哪天练哪个片单的第几节</b>。
-          动这里<b>只影响今天以后</b>，已经过去的日子一天都不会变。</p>
+        <p class="note">片库里打开跟练的片单会排进日历。这里决定<b>哪天练哪个片单</b>；
+          已经过去的日子一天都不会变。</p>
 
         <h3 style="margin:16px 0 6px">① 从哪天开始</h3>
         ${startDateStepHtml(settings)}
@@ -1620,20 +1522,17 @@
         ${
           order.length
             ? `<p class="note">现在是：<b>${escapeHtml(now)}</b></p>`
-            : `<p class="note">还没有片单参与排课。到「片库」页导入一个片单就会自动加进来。</p>`
+            : `<p class="note">还没有片单参与排课。去片库打开跟练，就能开始排课。</p>`
         }
         ${modes}
         <div class="top-actions" style="flex-wrap:wrap;gap:8px;margin-top:10px">
           <button class="btn primary" type="button" id="order-save" ${
             dirty ? "" : "disabled"
-          }>保存，明天开始按这个走</button>
+          }>保存，按这个排</button>
           <button class="btn ghost" type="button" id="order-reset" ${
             dirty ? "" : "hidden"
           }>不改了</button>
         </div>
-
-        <h3 style="margin:18px 0 6px">③ 每个片单的课表</h3>
-        ${rounds || `<p class="note">还没有参与排课的片单。</p>`}
       </div>`;
   }
 
@@ -1676,17 +1575,9 @@
   /**
    * 五种排课模式，每种都用**当前真实的片单名字**举个例子。
    *
-   * 前四种是同一个字段 `trackOrder` 的不同摆法，引擎按**位置**取 order，本来就
-   * 支持。这里只是把「摆法」翻译成用户听得懂的四句话，省掉「同一条轨道可以出现
-   * 多次」这种要人自己推的规则。
-   *
-   * 第五种「一个练完再练下一个」是 P4-E 加的，它**不是**第五种摆法，而是
-   * `settings.scheduleMode` 换成了 `"sequential"`：引擎从「按位置轮转」改成
-   * 「取 order 里第一条还有课的」。P4-D 那一版这里写着「引擎做不到，所以不摆
-   * 这个选项」，那句话是错的——把一条轨道重复到它的队列长度就是顺序执行（`["A"]*5+["B"]*5`
-   * 配 5 节的队列 → `AAAAABBBBB`）。真正的问题是**那种写法把队列长度硬编码进了
-   * 顺序**，而 P4-D 刚让用户随时能改队列长度：改成 3 节就变成 `AAABBBAABB`，
-   * 不报错、不留痕。所以本期换的是规则，不是摆法。
+   * 前四种是同一个排列（`playlistOrder`）的不同摆法，引擎按**位置**轮转。第五种「一个
+   * 练完再练下一个」换的是取课规则（`settings.scheduleMode = "sequential"`）：先练当前
+   * 这一遍最少的那个片单，一遍练完再换下一个（`app/schedule.py` 的 `build_forward_schedule`）。
    */
   function modeOptionsHtml(order, mode, addable) {
     if (!addable.length) return "";
@@ -1721,7 +1612,7 @@
                orderExample(rotate))}
         ${
           ids.length > 1
-            ? card("weighted", "偏重一个", `主要练「${trackName(lead)}」，其它的穿插着来。`,
+            ? card("weighted", "偏重一个", `主要练「${playlistName(lead)}」，其它的穿插着来。`,
                    orderExample(weighted))
             : ""
         }
@@ -1730,14 +1621,14 @@
             ? card(
                 "sequential",
                 "一个练完再练下一个",
-                `先把「${trackName(lead)}」从头到尾练完，再开始「${trackName(
+                `先把「${playlistName(lead)}」每一节练一次，再换「${playlistName(
                   rest[0]
-                )}」。中途加课、删课都不用回来改这里。`,
+                )}」，轮着来。`,
                 sequentialExample([lead, ...rest])
               )
             : ""
         }
-        ${card("single", "只练一个", `这阵子只排「${trackName(lead)}」，其它的先放着。`,
+        ${card("single", "只练一个", `这阵子只排「${playlistName(lead)}」，其它的先放着。`,
                orderExample(single))}
         ${card("manual", "自己排", "手动摆每一格。同一个片单摆几次，它就多练几天。", "")}
       </div>
@@ -1752,7 +1643,7 @@
             .map(
               (t) =>
                 `<option value="${escapeHtml(t.id)}">${escapeHtml(
-                  t.name || t.id
+                  playlistName(t.id)
                 )}</option>`
             )
             .join("")}
@@ -1769,9 +1660,9 @@
     if (!order.length) return `<p class="note">一格都没有，下面加一天。</p>`;
     return order
       .map(
-        (tid, i) => `
+        (pid, i) => `
         <span class="order-chip" data-chip="${i}">
-          <b>${escapeHtml(trackName(tid))}</b>
+          <b>${escapeHtml(playlistName(pid))}</b>
           <button class="btn ghost" type="button" data-chip-act="left" data-chip-i="${i}"
                   title="往前挪" ${i === 0 ? "disabled" : ""}>←</button>
           <button class="btn ghost" type="button" data-chip-act="right" data-chip-i="${i}"
@@ -1783,164 +1674,6 @@
         </span>`
       )
       .join("");
-  }
-
-  /**
-   * 片单里还有几节没排进能改的那一段课表。**和队列编辑器里那个「一键补齐」数的是
-   * 同一个数**——它读的是 `state.queueDraft.queue`（从能编辑的那一段拷出来的），这里
-   * 没展开编辑器，所以直接读同一段的 `queue`。
-   *
-   * 算它是为了在**折叠状态下**也能说一句「下面有东西可点」：那个按钮埋在三层
-   * 点击之下（计划页 → 找到片单 → 点「改课表」才展开），而它解决的正是
-   * 用户最早提的那个问题（FORGE 片单 24 条，怎么只排了 19）。
-   *
-   * 这张卡上**不说「遍」**（P5-A3）：课表内部按段存（`rounds`），但「遍」这个字留给
-   * 今日页进度卡的「练了几遍」。这里说的是排课的事实：排出去几节、还剩几节。
-   */
-  function unplacedCount(p) {
-    const track = state.data.store.tracks?.[p.id];
-    const playlist = state.data.store.library?.playlists?.[track?.playlistId];
-    if (!playlist) return 0;
-    const rounds = track?.rounds || [];
-    const open = [...rounds].reverse().find((r) => !r.done);
-    if (!open) return 0;
-    const queue = open.queue || [];
-    return (playlist.videoIds || []).filter((v) => !queue.includes(v)).length;
-  }
-
-  /** 一个片单的课表：排到哪了 + 三个动作 + 「改课表」折叠区。 */
-  function roundBlockHtml(p) {
-    const nextTitle = p.next ? mainsHeadline(p.next) : "";
-    const open = state.queueDraft && state.queueDraft.trackId === p.id;
-    const unplaced = open ? 0 : unplacedCount(p);
-    return `
-      <div class="track" data-track-round="${escapeHtml(p.id)}">
-        <div class="track-top">
-          <strong>${escapeHtml(p.name || p.id)}</strong>
-          <span>已排出 ${p.consumedCount || 0} 节 · 还有 ${Math.max(
-            0,
-            (p.queueLen || 0) - (p.consumedCount || 0)
-          )} 节没排</span>
-        </div>
-        <p class="note">${
-          p.next ? `下一节：${escapeHtml(nextTitle)}` : "这个片单的课已经排完了"
-        }</p>
-        ${
-          unplaced
-            ? `<p class="note" style="margin:2px 0 0;opacity:.85">片单里还有
-                 <b>${unplaced}</b> 节没排进去 —— 点「改课表」可以一键补齐。</p>`
-            : ""
-        }
-        <div class="top-actions" style="flex-wrap:wrap;gap:8px;margin-top:8px">
-          <button class="btn ghost" type="button" data-round-act="edit"
-                  data-round-track="${escapeHtml(p.id)}">${
-            open ? "收起" : "改课表"
-          }</button>
-          <button class="btn ghost" type="button" data-round-act="skipOne"
-                  data-round-track="${escapeHtml(p.id)}" ${p.next ? "" : "disabled"}>
-            下一节我练过了，跳过</button>
-          <button class="btn ghost" type="button" data-round-act="skipRound"
-                  data-round-track="${escapeHtml(p.id)}" ${p.next ? "" : "disabled"}>
-            剩下的不排了</button>
-          <button class="btn" type="button" data-round-act="new"
-                  data-round-track="${escapeHtml(p.id)}">从头再排</button>
-        </div>
-        ${open ? queueEditorHtml(p) : ""}
-      </div>`;
-  }
-
-  /**
-   * 队列编辑器（P4-D）：能改的那一段课表（`open_round`），能改的才给按钮。
-   *
-   * **已经排出去的那几节画成灰的、没有按钮**——这是 `consumed_index` 那条边界在
-   * 界面上的样子。服务端也拦一次（409），两边说的是同一句话：那几天已经发生过了。
-   */
-  function queueEditorHtml(p) {
-    const draft = state.queueDraft;
-    const queue = draft.queue;
-    const frozen = draft.frozen;
-    const playlist =
-      state.data.store.library?.playlists?.[
-        state.data.store.tracks?.[p.id]?.playlistId
-      ];
-    const missing = (playlist?.videoIds || []).filter((v) => !queue.includes(v));
-    const pool = Object.values(state.data.store.library?.videos || {});
-
-    const items = queue.length
-      ? queue
-          .map((vid, i) => {
-            const fixed = i < frozen;
-            return `
-        <li class="queue-item${fixed ? " fixed" : ""}">
-          <span class="queue-no">${i + 1}</span>
-          <span class="queue-title">${escapeHtml(videoTitle(vid))}</span>
-          ${
-            fixed
-              ? `<span class="note">已排出，改不了</span>`
-              : `<span class="queue-acts">
-                   <button class="btn ghost" type="button" data-q-act="up" data-q-i="${i}"
-                           ${i <= frozen ? "disabled" : ""}>↑</button>
-                   <button class="btn ghost" type="button" data-q-act="down" data-q-i="${i}"
-                           ${i === queue.length - 1 ? "disabled" : ""}>↓</button>
-                   <button class="btn ghost" type="button" data-q-act="del" data-q-i="${i}">✕</button>
-                 </span>`
-          }
-        </li>`;
-          })
-          .join("")
-      : `<li class="note">这里一节课都没有，下面加。</li>`;
-
-    return `
-      <div class="queue-editor">
-        <p class="note"><b>在改：共 ${queue.length} 节。</b>${
-          // 能改的只是最后那一段课表（`open_round`），它前面可能还有收起来的一段
-          // 没排完：真实库的 FORGE 前一段还剩 2 节，这里改的是后面那 24 节。上面那行
-          // 「还有 26 节没排」数的是整条，不说破的话两个数对不上。数字全是服务端给的，
-          // 只做减法：整条没排的 − 这一段没排的。
-          aheadOfEditor(p) > 0
-            ? `（在这之前还有 ${aheadOfEditor(p)} 节已经排好、还没排出去的课，这里改不到。）`
-            : ""
-        }</p>
-        <p class="note">${
-          frozen
-            ? `前 ${frozen} 节已经排到日历上了（灰色那几行），改它们等于改已经过去的日子，所以锁着。`
-            : "这些课还没排出去过，随便改。"
-        }</p>
-        <ol class="queue-list">${items}</ol>
-        <div class="top-actions" style="flex-wrap:wrap;gap:8px;margin-top:10px">
-          ${
-            missing.length
-              ? `<button class="btn ghost" type="button" id="queue-fill">
-                   一键补齐：片单里还有 ${missing.length} 节没排</button>`
-              : ""
-          }
-          <select id="queue-add" class="btn" style="padding:8px 10px;max-width:260px">
-            ${pool
-              .map(
-                (v) =>
-                  `<option value="${escapeHtml(v.id)}">${escapeHtml(
-                    v.title || v.id
-                  )}</option>`
-              )
-              .join("")}
-          </select>
-          <button class="btn ghost" type="button" id="queue-add-btn">加一节</button>
-          <button class="btn primary" type="button" id="queue-save" ${
-            draft.dirty ? "" : "disabled"
-          }>保存课表</button>
-          <button class="btn ghost" type="button" id="queue-cancel">不改了</button>
-        </div>
-      </div>`;
-  }
-
-  /** 能改的那一段前面，还有几节排好了、没排出去、却改不到的课。 */
-  function aheadOfEditor(p) {
-    const rounds = state.data.store.tracks?.[p.id]?.rounds || [];
-    const open = [...rounds].reverse().find((r) => !r.done);
-    if (!open) return 0;
-    const unsentAll = (p.queueLen || 0) - (p.consumedCount || 0);
-    const unsentOpen = (open.queue || []).length - (p.editableFrom || 0);
-    return Math.max(0, unsentAll - unsentOpen);
   }
 
   function bindArrangeCard() {
@@ -1965,12 +1698,12 @@
 
     $$("input[name=plan-mode]", root).forEach((radio) => {
       radio.onchange = () => {
-        const ids = activeTracks().map((t) => t.id);
+        const ids = followedPlaylists().map((p) => p.id);
         const order = currentOrder();
         const lead = order[0] && ids.includes(order[0]) ? order[0] : ids[0];
         const pick = radio.value;
         state.planManual = pick === "manual";
-        // 前四档改的是 `trackOrder`，第五档改的是 `scheduleMode`。两个字段都得
+        // 前四档改的是排列，第五档改的是 `scheduleMode`。两个字段都得
         // 有个确定的值：从顺序执行切回别的档时不把模式拨回 rotate，引擎还按
         // 「第一条还有课的」取课，界面却在给「轮流来」打勾。
         state.modeDraft = pick === "sequential" ? "sequential" : "rotate";
@@ -2016,10 +1749,10 @@
         // 顺序和模式一起发：它们是同一个屏幕上的同一个决定，分两次发的话中间
         // 那一瞬间存下来的是用户从没选过的组合（比如新顺序 + 旧模式）。
         await planApi("/api/settings", "PATCH", {
-          trackOrder: currentOrder(),
+          playlistOrder: currentOrder(),
           scheduleMode: scheduleMode(),
         });
-        toast("排好了，明天开始按这个走");
+        toast("排好了");
       } catch (e) {
         toast(e.message);
       }
@@ -2029,143 +1762,6 @@
       state.modeDraft = null;
       state.planManual = false;
       renderPlan();
-    };
-
-    $$("[data-round-act]", root).forEach((btn) => {
-      btn.onclick = async () => {
-        const tid = btn.dataset.roundTrack;
-        const act = btn.dataset.roundAct;
-        if (act === "edit") return toggleQueueEditor(tid);
-        const body =
-          act === "skipOne"
-            ? { skipCourses: 1 }
-            : act === "skipRound"
-              ? { skipRemaining: true }
-              : {};
-        if (act !== "skipOne") {
-          const p = state.data.progress?.[tid] || {};
-          const track = state.data.store.tracks?.[tid];
-          const playlist = state.data.store.library?.playlists?.[track?.playlistId];
-          const size = new Set(playlist?.videoIds || []).size;
-          const ok = await askConfirm(
-            act === "skipRound"
-              ? // 只去掉**排课此刻站着的那一段**剩下的（服务端 `skippableCount`），
-                // 不是整条课表剩下的。报出数字，免得用户以为后面排着的也一起去掉。
-                `「${trackName(tid)}」接下来还没排出去的 ${
-                  p.skippableCount || 0
-                } 节课去掉？已经过去的日子不受影响。`
-              : size
-                ? `「${trackName(tid)}」从头再排？片单里的 ${size} 节课会接在现在的课表后面；现在这份课表会收起来，以后只能往新排的那份里加课。`
-                : `「${trackName(tid)}」开一份新的空课表？现在这份课表会收起来，以后只能往新的那份里加课。`,
-            act === "skipRound" ? "去掉" : "从头再排"
-          );
-          if (!ok) return;
-        }
-        try {
-          await planApi(`/api/tracks/${encodeURIComponent(tid)}/rounds`, "POST", body);
-          toast(
-            act === "skipOne"
-              ? "跳过了这一节"
-              : act === "skipRound"
-                ? "剩下的课去掉了"
-                : "排好了，接在现在的课表后面"
-          );
-        } catch (e) {
-          toast(e.message);
-        }
-      };
-    });
-
-    bindQueueEditor(root);
-  }
-
-  /**
-   * 打开 / 收起某个片单的队列编辑器。
-   *
-   * 草稿只活在前端（`state.queueDraft`），点「保存课表」才发一次 PATCH：每动
-   * 一下就发一次，会在服务端排出一串中间状态，而其中任何一个中间状态都可能正好
-   * 越过只读边界。
-   */
-  function toggleQueueEditor(tid) {
-    if (state.queueDraft && state.queueDraft.trackId === tid) {
-      state.queueDraft = null;
-      return renderPlan();
-    }
-    const track = state.data.store.tracks?.[tid];
-    const rounds = track?.rounds || [];
-    const open = [...rounds].reverse().find((r) => !r.done);
-    if (!open) {
-      return toast(`「${trackName(tid)}」的课表已经收起来了，先点「从头再排」。`);
-    }
-    const p = state.data.progress?.[tid] || {};
-    state.queueDraft = {
-      trackId: tid,
-      queue: [...(open.queue || [])],
-      // 只读边界由服务端算好放在 payload 里（`editableFrom` = consumed_index）。
-      // 前端不自己推：推错了用户会以为能拖动一节早就练过的课，点保存才被 409 打脸。
-      frozen: p.editableFrom || 0,
-      dirty: false,
-    };
-    renderPlan();
-  }
-
-  function bindQueueEditor(root) {
-    const draft = state.queueDraft;
-    if (!draft || !$("#queue-save", root)) return;
-    const redraw = () => {
-      draft.dirty = true;
-      renderPlan();
-    };
-
-    $$("[data-q-act]", root).forEach((btn) => {
-      btn.onclick = () => {
-        const i = +btn.dataset.qI;
-        const act = btn.dataset.qAct;
-        if (i < draft.frozen) return;
-        if (act === "up" && i > draft.frozen)
-          draft.queue.splice(i - 1, 0, draft.queue.splice(i, 1)[0]);
-        if (act === "down" && i < draft.queue.length - 1)
-          draft.queue.splice(i + 1, 0, draft.queue.splice(i, 1)[0]);
-        if (act === "del") draft.queue.splice(i, 1);
-        redraw();
-      };
-    });
-
-    const fill = $("#queue-fill", root);
-    if (fill)
-      fill.onclick = () => {
-        const pl =
-          state.data.store.library?.playlists?.[
-            state.data.store.tracks?.[draft.trackId]?.playlistId
-          ];
-        const missing = (pl?.videoIds || []).filter((v) => !draft.queue.includes(v));
-        draft.queue = [...draft.queue, ...missing];
-        redraw();
-      };
-
-    $("#queue-add-btn", root).onclick = () => {
-      const vid = $("#queue-add", root).value;
-      if (!vid) return;
-      draft.queue = [...draft.queue, vid];
-      redraw();
-    };
-
-    $("#queue-cancel", root).onclick = () => {
-      state.queueDraft = null;
-      renderPlan();
-    };
-
-    $("#queue-save", root).onclick = async () => {
-      try {
-        await planApi(
-          `/api/tracks/${encodeURIComponent(draft.trackId)}/rounds/current`,
-          "PATCH",
-          { queue: draft.queue }
-        );
-        toast("课表存好了，只改了还没排出去的部分");
-      } catch (e) {
-        toast(e.message);
-      }
     };
   }
 
@@ -2201,9 +1797,8 @@
         // Desktop with fine pointer: HTML5 drag. Touch uses the 交换 button.
         // 已经过去的日子不能交换（P5-A），所以不给拖。
         const draggable = !!r && !r.settled && !isCoarsePointer();
-        if (r?.missed) cls += " missed";
         if (state.swapMode && state.swapPick === ds) cls += " swap-selected";
-        const tag = r ? (r.missed ? `<span class="missed-tag">错过</span>` : "") + calendarTag(r) : "";
+        const tag = r ? calendarTag(r) : "";
         const dots = extrasOnly
           ? `<div class="dot-row"><i class="dot extra"></i></div>`
           : r?.kind === "rest"
@@ -2247,7 +1842,7 @@
             r.extrasOnly
               ? `${extrasOnlyNote(r)} · ${escapeHtml(extrasSummary(r))}`
               : (r.kind === "rest"
-                  ? "顺延"
+                  ? "这天不排课"
                   : escapeHtml(mainsTitles(r)).slice(0, 80) +
                     (mainsDurationLabel(r) != null ? ` · ${mainsDurationLabel(r)}` : "")) +
                 ((r.extras || []).length ? ` · +加练×${r.extras.length}` : "")
@@ -2258,8 +1853,8 @@
       .join("");
 
     const touchHelp = isCoarsePointer()
-      ? "点一天打开详情。要换天：点「交换」，再点两天并确认。"
-      : "点一天打开详情；拖拽可换天。也可点「交换」后点选两天。";
+      ? "点一天打开详情。要换天：点「交换」，再点两天并确认，两天的课互换。"
+      : "点一天打开详情；拖到另一天：两天的课互换。也可点「交换」后点选两天。";
 
     $("#view-plan").innerHTML = `
       <div class="topbar">
@@ -2293,9 +1888,8 @@
           <div class="cal-dow">四</div><div class="cal-dow">五</div><div class="cal-dow">六</div><div class="cal-dow">日</div>
           ${calHtml}
         </div>
-        <p class="cal-legend">点日期看详情 · 桌面拖拽换天 · 「交换」点选换天 · 酸绿主课 · 蓝点加练 · 虚线休息</p>
+        <p class="cal-legend">点日期看详情 · 拖到另一天：两天的课互换 · 酸绿主课 · 蓝点加练 · 虚线休息</p>
       </div>
-      ${restoreCardHtml()}
       ${arrangeCardHtml()}
       <div class="card">
         <h2>排期列表 · ${year}-${String(month + 1).padStart(2, "0")}</h2>
@@ -2307,7 +1901,6 @@
 
     bindOpen($("#view-plan"));
     bindCalInteractions();
-    bindRestoreCard();
     bindArrangeCard();
     $("#cal-prev").onclick = () => {
       // keep swapPick across months so cross-month swap works on iPad
@@ -2433,9 +2026,7 @@
         const pills = r.extrasOnly
           ? `<span class="pill sky">加练日</span>`
           : r.kind === "rest"
-            ? `<span class="pill rest">${
-                r.shiftSchedule === false ? "跳过" : "休息"
-              }</span>`
+            ? `<span class="pill rest">休息</span>`
             : r.completed
               ? `<span class="pill ok">已完成</span>`
               : `<span class="pill acid">计划中</span>`;
@@ -2463,9 +2054,7 @@
               r.extrasOnly
                 ? `${extrasOnlyNote(r)} · ${escapeHtml(extrasSummary(r))} 已计入`
                 : r.kind === "rest"
-                  ? r.shiftSchedule === false
-                    ? "已跳过当日课 · 计划不顺延"
-                    : "休息顺延 · 队列未推进"
+                  ? "这天不排课"
                   : escapeHtml(mainsTitles(r)) +
                     (mainsDurationSec(r) ? ` · ${fmtMin(mainsDurationSec(r))}` : "")
             }</p>
@@ -2689,137 +2278,62 @@
     };
   }
 
-  // 「导入为新片单」不带 id：服务端按 playlistId 找回同一条轨道，找不到才新建。
-  // 「接到这个片单」要现读下拉框选了哪条。
-  function trackIdOf(btn) {
-    const sel = btn.dataset.trackSelect && $("#" + btn.dataset.trackSelect);
-    return sel ? sel.value : btn.dataset.track;
-  }
-
   /**
-   * 「轨道」卡：新建 / 改名 / 归档 / 删除（spec §8.2 —— 这些留在片库页）。
+   * 片库页的片单卡（P6 spec §6.1）：每个片单一张，「跟练」开关打开才排进日历。
    *
-   * 「删」和「归档」是两个按钮而不是一个，因为它们是两件事：练过的轨道只能归档，
-   * 硬删会让它发过课的那些天算不出内容来。哪一条能真删由服务端说了算
-   * （`progress[tid].deletable`），前端只是不去显示一个注定 409 的按钮。
+   * 没开跟练的片单也显示「第 N 遍 · x/y」：关掉跟练，练过的记录不会消失。
+   * 空片单（一节课都没有）没有「一遍」可言，只显示节数。
    */
-  function tracksCardHtml() {
-    const progress = state.data.progress || {};
-    const tracks = Object.values(state.data.store.tracks || {});
-    const rows = tracks
-      .map((t) => {
-        const p = progress[t.id] || {};
-        // 这里的「节」是**整条课表**（各段相加）。以前旁边还挂一个「N 遍」徽章，
-        // 指的是课表分了几段；P5-A3 起「遍」只表示「练了几遍」（今日页进度卡），
-        // 这个徽章就删了——它不是练了几遍，摆在那里只会让人对不上。
-        const badge = t.archived ? `<span class="pill rest">已归档</span>` : "";
+  function libraryPlaylistsHtml() {
+    const cards = Object.fromEntries(
+      (state.data.playlistProgress || []).map((c) => [c.id, c])
+    );
+    const list = Object.values(playlists());
+    if (!list.length) return "<p style='color:var(--muted)'>暂无</p>";
+    return list
+      .map((p) => {
+        const card = cards[p.id];
+        const on = !!p.following;
         return `
-        <div class="track" data-track-row="${escapeHtml(t.id)}">
-          <div class="track-top">
-            <strong>${escapeHtml(t.name || t.id)}</strong>
-            <span>${badge} 共 ${p.queueLen || 0} 节 · 已排出 ${p.consumedCount || 0}</span>
-          </div>
-          <div class="top-actions" style="flex-wrap:wrap;gap:8px;margin-top:8px">
-            <button class="btn ghost" type="button" data-track-rename="${escapeHtml(
-              t.id
-            )}">改名</button>
-            <button class="btn ghost" type="button" data-track-archive="${escapeHtml(
-              t.id
-            )}" data-archived="${t.archived ? "1" : "0"}">${
-              t.archived ? "取消归档" : "归档"
-            }</button>
-            ${
-              p.deletable
-                ? `<button class="btn danger" type="button" data-track-delete="${escapeHtml(
-                    t.id
-                  )}">删除</button>`
-                : `<span class="note">练过的轨道只能归档</span>`
-            }
-          </div>
-        </div>`;
+      <div class="track">
+        <div class="track-top">
+          <strong>${escapeHtml(p.title || p.id)}</strong>
+          <label class="follow-switch${on ? " on" : ""}">
+            <input type="checkbox" data-follow="${escapeHtml(p.id)}" ${on ? "checked" : ""} />
+            <span>跟练</span>
+          </label>
+        </div>
+        <div class="track-top" style="margin-top:6px">
+          <span>${card ? roundText(card) : "还没有课"}</span>
+          <span>${new Set(p.videoIds || []).size} 节</span>
+        </div>
+      </div>`;
       })
       .join("");
-
-    return `
-      <div class="card" style="margin-top:16px">
-        <div class="card-head"><h2>轨道</h2></div>
-        <p class="note">轨道就是「一条按顺序练下去的课」。导入片单会自动建一条；
-          也可以先建一条空的，再用计划页的「从头再排」从片单拉课。</p>
-        <div class="import-box" style="margin-bottom:12px">
-          <input id="track-new" type="text" placeholder="新轨道的名字" />
-          <button class="btn primary" type="button" id="track-new-btn">新建轨道</button>
-        </div>
-        ${rows || "<p style='color:var(--muted)'>暂无轨道</p>"}
-      </div>`;
   }
 
-  function bindTracksCard() {
-    const root = $("#view-library");
-    const input = $("#track-new", root);
-    if (!input) return;
-
-    $("#track-new-btn", root).onclick = async () => {
-      const name = input.value.trim();
-      if (!name) return toast("给它起个名字");
-      try {
-        await planApi("/api/tracks", "POST", { name });
-        toast(`已新建「${name}」`);
-      } catch (e) {
-        toast(e.message);
-      }
-    };
-
-    $$("[data-track-rename]", root).forEach((btn) => {
-      btn.onclick = async () => {
-        const tid = btn.dataset.trackRename;
-        const name = prompt("轨道新名字", trackName(tid));
-        if (name === null) return;
-        if (!name.trim()) return toast("名字不能为空");
+  function bindLibraryPlaylists(root) {
+    $$("[data-follow]", root).forEach((box) => {
+      box.onchange = async () => {
+        const pid = box.dataset.follow;
+        const on = box.checked;
+        box.disabled = true;
         try {
-          await planApi(`/api/tracks/${encodeURIComponent(tid)}`, "PATCH", {
-            name: name.trim(),
+          await planApi(`/api/playlists/${encodeURIComponent(pid)}`, "PATCH", {
+            following: on,
           });
-          toast("已改名");
-        } catch (e) {
-          toast(e.message);
-        }
-      };
-    });
-
-    $$("[data-track-archive]", root).forEach((btn) => {
-      btn.onclick = async () => {
-        const tid = btn.dataset.trackArchive;
-        const archived = btn.dataset.archived === "1";
-        if (!archived) {
-          const ok = await askConfirm(
-            `把「${trackName(tid)}」归档？它会退出排期，已经排过去的日子一天都不会变。`,
-            "归档"
+          if (!on) return toast(`「${playlistName(pid)}」不再排课，练过的记录都在`);
+          const others = followedPlaylists()
+            .map((pl) => pl.id)
+            .filter((id) => id !== pid);
+          toast(
+            others.length
+              ? `已加入排课，和 ${others.map(playlistName).join("、")} 轮流练。去计划页调整`
+              : "已加入排课，从下一个没练的日子开始排"
           );
-          if (!ok) return;
-        }
-        try {
-          await planApi(`/api/tracks/${encodeURIComponent(tid)}`, "PATCH", {
-            archived: !archived,
-          });
-          toast(archived ? "已取消归档" : "已归档");
         } catch (e) {
-          toast(e.message);
-        }
-      };
-    });
-
-    $$("[data-track-delete]", root).forEach((btn) => {
-      btn.onclick = async () => {
-        const tid = btn.dataset.trackDelete;
-        const ok = await askConfirm(
-          `删除「${trackName(tid)}」？它一节课都还没排出去，所以删了不会动到任何记录。`,
-          "删除"
-        );
-        if (!ok) return;
-        try {
-          await planApi(`/api/tracks/${encodeURIComponent(tid)}`, "DELETE", null);
-          toast("已删除");
-        } catch (e) {
+          box.checked = !on;
+          box.disabled = false;
           toast(e.message);
         }
       };
@@ -2827,38 +2341,7 @@
   }
 
   function renderLibrary() {
-    const playlists = Object.values(state.data.store.library?.playlists || {});
-    const plHtml = playlists
-      .map(
-        (p) => `
-      <div class="track">
-        <div class="track-top">
-          <strong>${escapeHtml(p.title || p.id)}</strong>
-          <span>${(p.videoIds || []).length} 节</span>
-        </div>
-        <div class="bar"><i style="width:100%"></i></div>
-      </div>`
-      )
-      .join("");
-
     const parsed = state.parseResult;
-    // 已有的轨道拿来当「接到现有的…」的选项。**一条都没有就整个不显示**——
-    // 新用户第一次导入时，界面上只有「仅入库」和「导入为新片单」两个选择。
-    const tracks = Object.values(state.data.store.tracks || {});
-    const intoExisting = tracks.length
-      ? `<span style="display:flex;gap:8px;align-items:center">
-           <select id="import-into-track" class="btn" style="padding:8px 10px">
-             ${tracks
-               .map(
-                 (t) =>
-                   `<option value="${escapeHtml(t.id)}">${escapeHtml(t.name || t.id)}</option>`
-               )
-               .join("")}
-           </select>
-           <button class="btn" type="button" data-import="append_track"
-                   data-track-select="import-into-track">接到这个片单</button>
-         </span>`
-      : "";
     let preview = `<p style="color:var(--faint);font-size:13px">解析后在此勾选并导入（默认批量补全 duration）</p>`;
     if (parsed?.videos?.length) {
       const withD = parsed.videos.filter((v) => v.durationSec != null).length;
@@ -2886,10 +2369,9 @@
             .join("")}
         </div>
         <div class="top-actions" style="margin-top:14px;flex-wrap:wrap;gap:10px">
-          <button class="btn" type="button" data-import="library_only">仅入库</button>
-          ${intoExisting}
-          <button class="btn primary" type="button" data-import="append_track">导入为新片单</button>
-        </div>`;
+          <button class="btn primary" type="button" data-import>放进片库</button>
+        </div>
+        <p class="note" style="margin-top:10px">放进片库之后，在右边打开「跟练」才会排进日历。</p>`;
     }
 
     $("#view-library").innerHTML = `
@@ -2912,11 +2394,10 @@
           <div id="parse-preview">${preview}</div>
         </div>
         <div class="card">
-          <h2>已入库 Playlist</h2>
-          ${plHtml || "<p style='color:var(--muted)'>暂无</p>"}
+          <h2>片单</h2>
+          ${libraryPlaylistsHtml()}
         </div>
-      </div>
-      ${tracksCardHtml()}`;
+      </div>`;
 
     $("#parse-btn").onclick = async () => {
       const url = $("#parse-url").value.trim();
@@ -2947,8 +2428,6 @@
           state.data = await api("/api/library/import", {
             method: "POST",
             body: JSON.stringify({
-              action: btn.dataset.import,
-              trackId: trackIdOf(btn),
               enrichDurations: true,
               videos,
               playlist:
@@ -2970,7 +2449,7 @@
       };
     });
 
-    bindTracksCard();
+    bindLibraryPlaylists($("#view-library"));
   }
 
   function renderAccount() {

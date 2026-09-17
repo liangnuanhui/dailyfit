@@ -130,7 +130,7 @@ def test_recovery_direction_b_really_restores_the_mirror():
 def test_missing_mirror_is_refilled_without_rewriting_the_db():
     """补镜像不许把读时软合并出来的默认值回写进库。"""
     with _sandbox():
-        partial = {"version": STORE_VERSION, "tracks": _store()["tracks"]}  # 缺 settings/library/days
+        partial = {"version": STORE_VERSION, "library": _store()["library"]}  # 缺 settings/days
         models.save_store(partial, models.owner_user_id())
         models.STORE_PATH.unlink()
 
@@ -252,7 +252,7 @@ def test_empty_db_starts_normally():
         _old_code_writes_json(_store())              # 只有 JSON，库还没建
         models.check_mirror_freshness()              # 不抛
         store = models.load_store(models.owner_user_id())                  # 从 JSON 种子化
-        assert store["tracks"]
+        assert store["library"]["playlists"]
         models.check_mirror_freshness()              # 种子化之后依然自洽
         assert _read_shas()[0] is not None            # 而且指纹当场就记上了
 

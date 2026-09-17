@@ -1,4 +1,4 @@
-"""Derive calendar from tracks + day overrides."""
+"""Derive the calendar: settled days from their records, the future from followed playlists."""
 
 from __future__ import annotations
 
@@ -197,6 +197,7 @@ def video_view(store: dict[str, Any], video_id: str | None) -> dict[str, Any] | 
     return v
 
 
+
 def short_source_name(source_name: str) -> str:
     """Map long playlist titles to short series labels."""
     s = (source_name or "").strip()
@@ -216,10 +217,10 @@ def main_display_label(row: dict[str, Any]) -> str:
     """
     Human label for a schedule row's main session.
 
-    The video's own series wins. A track is only the slot a course was drawn from —
-    after a 交换 it may well hold a course from the other series, and Track B is two
-    playlists glued together ("Level Up → HIIT Hard"), so its name says less than the
-    video does. Fall back to the track only when the video carries no series.
+    The video's own series wins: a day's course is named after the playlist the *video*
+    belongs to, not after where it was drawn from. Fall back to the playlist name
+    (for days settled before P6 that is the old track name, kept as a snapshot) only
+    when the video carries no series.
     """
     main = row.get("main") or {}
     day = main.get("dayLabel")
@@ -229,43 +230,36 @@ def main_display_label(row: dict[str, Any]) -> str:
     if src:
         return f"{src}{day_s}"
 
-    track = (row.get("trackName") or "").strip()
-    if day is not None and track:
-        return f"{track}{day_s}"
+    name = (row.get("playlistName") or "").strip()
+    if day is not None and name:
+        return f"{name}{day_s}"
 
     title = (main.get("title") or "").strip()
     if title:
         return title[:72]
-    return track or "—"
+    return name or "—"
 
 
 def main_entry(
     store: dict[str, Any],
     video_id: str | None,
     *,
-    track_id: str | None = None,
-    track_name: str | None = None,
+    playlist_id: str | None = None,
+    playlist_name: str | None = None,
 ) -> dict[str, Any]:
     """One main session on a day. A day holds a list of these — usually just one."""
     video = video_view(store, video_id)
     entry = {
-        "trackId": track_id,
-        "trackName": track_name,
-        "scheduledVideoId": video_id if track_id else None,
+        "playlistId": playlist_id,
+        "playlistName": playlist_name,
         "video": video,
     }
-    entry["label"] = main_display_label({"main": video, "trackName": track_name})
+    entry["label"] = main_display_label({"main": video, "playlistName": playlist_name})
     return entry
 
 
 def course_count(rec: dict[str, Any]) -> int:
-    """
-    How many courses this date pulls off the queues. 1 unless 并课 raised it.
-
-    Reads the *store* field ``courseCount``. Schedule rows report what was actually
-    taken as ``coursesConsumed``, which differs at the end of the program and is 0
-    for 休息 and 自定义主课 days.
-    """
+    """How many courses this date takes. 1 unless 并课 raised it."""
     try:
         return max(1, int(rec.get("courseCount") or 1))
     except (TypeError, ValueError):
@@ -285,926 +279,489 @@ def is_completed(rec: dict[str, Any]) -> bool:
 
 
 class SettledHistoryError(RuntimeError):
-    """已固定的日子和课表对不上 —— **这是 bug，不是用户数据的一种形状**。
+    """已固定的日子形状不对 —— **这是 bug，不是用户数据的一种形状**。
 
-    spec P5 §5.2：已固定区里每条轨道的 ``index`` 必须恰好是 ``0..k-1``，而且已固定的
-    日子必须从开练日起连续。任何一条不成立，都说明有一条写路径在固定之后又动了
-    课表的已消耗部分（或者在已固定的日子前面插进了没固定的日子）。
+    P5 §5.2 的两条里，P6 只剩一条还有意义：已固定的日子必须从开练日起**连续**。
+    另一条「每条轨道已固定的格子从 0 连续」随轨道一起删了（P6 spec §4.4）：排课不再
+    有游标，下一节只看练过的记录，已固定区里记着哪一格也就无从校验。
 
-    **不许静默兜底。** 兜底的意思是「猜一个游标接着排」，猜错了，未来的每一天都会
-    排错课，而且再也没有人知道是从哪天开始错的。所以它是 ``RuntimeError``（500），
-    不是 ``ValueError``（400）：错的是服务端，不是这次请求。
+    **不许静默兜底**，所以是 ``RuntimeError``（500），不是 ``ValueError``（400）。
     """
 
 
 def settled_of(rec: dict[str, Any] | None) -> dict[str, Any] | None:
     """这一天固定下来的那份记录；没固定就是 None。
 
-    形状见 spec P5 §4：``{"kind", "slots": [{trackId, trackName, videoId, index}],
-    "restored"}``。认不出来的值（不是 dict）当作没固定——那样最坏是这一天被重新
-    模拟一次，而 ``SettledHistoryError`` 会在下一个已固定的日子上把它拦下来。
+    P6 之后新固定的记录是 ``{"kind", "slots": [{playlistId, videoId}], "turns"}``。
+    P6 之前固定的记录 ``slots`` 里是 ``{trackId, trackName, videoId, index}``、没有
+    ``turns``：原样保留，``trackName`` 只用来显示那天的名字（P6 spec §4.4）。
     """
     settled = (rec or {}).get("settled")
     return settled if isinstance(settled, dict) else None
 
 
-def is_freestyle_day(rec: dict[str, Any]) -> bool:
-    """
-    Custom main that does NOT pull a Track queue item.
-
-    Explicit consumeTrack=False → freestyle.
-    Explicit consumeTrack=True  → still a track slot (swap / skip-and-advance).
-    Missing consumeTrack + override → freestyle (safe default for pasted URLs).
-    """
-    override = rec.get("mainOverrideVideoId")
-    if not override:
-        return False
-    flag = rec.get("consumeTrack")
-    if flag is True:
-        return False
-    if flag is False:
-        return True
-    # unset: freestyle (do not burn the program just because the video was swapped)
-    return True
+def settled_turns(settled: dict[str, Any]) -> int:
+    """这一天占了轮转里的几个位置。旧记录没有 ``turns``：每一格占一个（和旧引擎一样）。"""
+    turns = settled.get("turns")
+    if isinstance(turns, int) and turns >= 0:
+        return turns
+    return len(settled.get("slots") or [])
 
 
 # ---------------------------------------------------------------------------
-# 「遍」—— 一条轨道是一叠遍，不是一条扁平队列（P4-B，store v4）
+# 片单：排课顺序、跟练、下一节（P6 spec §4）
 # ---------------------------------------------------------------------------
 
 
-def track_rounds(track: dict[str, Any]) -> list[dict[str, Any]]:
-    """这条轨道的各「遍」，按顺序。
+def playlist_courses(playlist: dict[str, Any]) -> list[str]:
+    """片单里的节：``videoIds`` 去重，导入顺序。"""
+    return list(dict.fromkeys(str(v) for v in (playlist.get("videoIds") or []) if v))
 
-    没有 ``rounds`` 的轨道（v3 及更早）当场合成一遍。**这个兜底不是为了让老形状
-    永远能用**，是因为迁移链本身要用：``migrate_date_pins_to_queue``（v1→v2）就在
-    一个还没分遍的 store 上跑 ``build_forward_schedule``。合成的那一遍持有
-    ``track["queue"]`` **本身**（不是副本），所以 ``days_ops`` 的写入照样落回去。
+
+def _day_number(store: dict[str, Any], vid: str) -> int | None:
+    label = ((store.get("library") or {}).get("videos") or {}).get(vid, {}).get("dayLabel")
+    if isinstance(label, bool):
+        return None
+    try:
+        return int(label)
+    except (TypeError, ValueError):
+        return None
+
+
+def playlist_sequence(store: dict[str, Any], pid: str) -> list[str]:
+    """一个片单**排课的顺序**（P6 spec §4.1）：取消勾选的不算，按标题里的 Day 数字排。
+
+    **不按导入时存的顺序**：YouTube 返回的片单很多是倒序的（线上 FORGE 存的就是
+    Day 24 → Day 1），而拿不到真实顺序（``playlistIndex`` 全是 None，交接文档 §8）。
+
+    1. 有 Day 数字的按数字从小到大，数字相同的保持导入顺序；
+    2. 没有 Day 数字的排在后面，彼此保持导入顺序；
+    3. 一个数字都没有的片单，完全是导入顺序（2 的特例）。
     """
-    rounds = track.get("rounds")
-    if isinstance(rounds, list) and rounds:
-        return rounds
-    queue = track.get("queue")
-    return [{
-        "n": 1,
-        "queue": queue if isinstance(queue, list) else [],
-        "cursor": int(track.get("cursor") or 0),
-        "done": False,
-    }]
+    playlist = ((store.get("library") or {}).get("playlists") or {}).get(pid) or {}
+    excluded = set(playlist.get("excluded") or [])
+    courses = [v for v in playlist_courses(playlist) if v not in excluded]
+
+    def key(item: tuple[int, str]) -> tuple[int, int, int]:
+        i, vid = item
+        n = _day_number(store, vid)
+        return (0, n, i) if n is not None else (1, 0, i)
+
+    return [vid for _i, vid in sorted(enumerate(courses), key=key)]
 
 
-def materialize_rounds(track: dict[str, Any]) -> list[dict[str, Any]]:
-    """写路径专用：就地把老形状转成 ``rounds``，扁平的两个键随之退场。"""
-    if not (isinstance(track.get("rounds"), list) and track["rounds"]):
-        track["rounds"] = track_rounds(track)
-        track.pop("queue", None)
-        track.pop("cursor", None)
-    return track["rounds"]
+def is_following(playlist: dict[str, Any] | None) -> bool:
+    return bool((playlist or {}).get("following"))
 
 
-def open_round(track: dict[str, Any]) -> dict[str, Any] | None:
-    """还能往里加课的那一遍 —— ``rounds`` 里最后一个 ``done`` 为假的。
+def playlist_order(store: dict[str, Any]) -> list[str]:
+    """参与排课的轮转：``settings.playlistOrder`` 里**跟练中、有课**的那些位置，
+    保留重复和先后（``[FORGE, FORGE, HIIT]`` = 两天 FORGE 一天 HIIT）。
 
-    ``done`` 的含义是**封存：不许再编排**（spec §7 「改已封存的遍 → 不提供入口」），
-    **不是**「模拟看不见它」。两者的区别在真实数据上是一整本训练记录：轨道 A 第 1 遍
-    22 格，模拟今天才走到第 21 格，而第 2 遍早就被用户排在队列后面了。封存的遍要是
-    退出模拟，7 月 24 日以来每一个 A 日都会换成另一个视频，不报错、无声无息。
-    所以 ``track_slots`` 照样把每一遍首尾相接地走完。
+    关掉跟练的路由会把它从排列里摘掉；这里再过滤一次，是给手改过的库、半截的写入兜底：
+    一个不跟练的片单留在排列里，也不该排出课来。
     """
-    for rnd in reversed(track_rounds(track)):
-        if not rnd.get("done"):
-            return rnd
-    return None
-
-
-def track_slots(track: dict[str, Any]) -> list[tuple[list[Any], int]]:
-    """模拟会取到的每一格，按顺序，表示成 ``(那一遍的 queue, 下标)``。
-
-    返回的是 queue **列表本身**，所以调用方可以顺手改写它（``days_ops`` 的交换 /
-    改主课就是这么用的）。每遍的 ``cursor`` 还是老意思：模拟从这一遍的第几格开始。
-    """
-    out: list[tuple[list[Any], int]] = []
-    for rnd in track_rounds(track):
-        queue = rnd.get("queue")
-        if not isinstance(queue, list):
-            continue
-        start = max(0, min(int(rnd.get("cursor") or 0), len(queue)))
-        out.extend((queue, i) for i in range(start, len(queue)))
-    return out
-
-
-def track_queue(track: dict[str, Any]) -> list[Any]:
-    """各遍首尾相接的那条流水线 —— 模拟真正吃的东西。"""
-    return [queue[i] for queue, i in track_slots(track)]
-
-
-def order_prefix(store: dict[str, Any]) -> list[str]:
-    """已经发出去的那截轮转：第 i 个训练槽位当初取的是哪条轨道。
-
-    见 ``freeze_order_prefix`` —— 这个键是「改 ``trackOrder`` 从明天生效」唯一的
-    实现手段。没有这个键（P4-C 之前的每一份 store）就是空列表，模拟的行为与
-    今天逐字节相同。
-    """
-    prefix = (store.get("settings") or {}).get("trackOrderPrefix")
-    return list(prefix) if isinstance(prefix, list) else []
+    playlists = (store.get("library") or {}).get("playlists") or {}
+    order = (store.get("settings") or {}).get("playlistOrder") or []
+    return [pid for pid in order
+            if is_following(playlists.get(pid)) and playlist_sequence(store, pid)]
 
 
 SCHEDULE_MODES = ("rotate", "sequential")
 
 
 def schedule_mode(store: dict[str, Any]) -> str:
-    """这份计划怎么取课：``"rotate"`` 逐格轮流，``"sequential"`` 一条练完再下一条。
-
-    **缺席即 ``"rotate"``**，和 ``trackOrderPrefix`` 同一个规矩：没有这个键的
-    store（P4-E 之前的每一份）行为与 P4-D 逐字节相同，所以**这个键不需要迁移**。
-    这个键因此**不进 ``DEFAULT_STORE``**——写进去
-    等于给每一份老 store 悄悄补一个字段，而它唯一的作用是把「没设过」和
-    「设成了默认值」两件事混成一件。
-
-    认不出来的值也当 ``"rotate"``：手改过的库、旧备份、别的分支写进去的实验值
-    都可能出现在这里，而日历不该因为一个字符串停摆。
-    """
+    """``"rotate"`` 轮流来（缺席或认不出来都是它），``"sequential"`` 一个练完再练下一个。"""
     mode = (store.get("settings") or {}).get("scheduleMode")
     return mode if mode in SCHEDULE_MODES else "rotate"
+
+
+def round_of(sequence: list[str], counts: dict[str, int]) -> tuple[int, int]:
+    """``(当前这一遍, 这一遍已经练过的节数)``，按 P5-A3 的定义：
+    当前这一遍 = min(每一节练过的次数) + 1。"""
+    if not sequence:
+        return 1, 0
+    current = min(counts.get(v, 0) for v in sequence) + 1
+    return current, sum(1 for v in sequence if counts.get(v, 0) >= current)
+
+
+def next_course(sequence: list[str], counts: dict[str, int]) -> str | None:
+    """下一节 = 按排课顺序，这一遍还没练过的第一节（P6 spec §4.2）。
+
+    这一遍的最后一节练完，``min`` 就 +1，下一次调用自然从第 1 节开始——
+    自动进入下一遍（§9 第 3 条）。
+    """
+    if not sequence:
+        return None
+    current, _done = round_of(sequence, counts)
+    return next(v for v in sequence if counts.get(v, 0) < current)
+
+
+def count_practised_row(counts: dict[str, int], row: dict[str, Any]) -> None:
+    """一行打了卡：它的每一节主课、每一条加练各练过一次（P5-A3 §13.1 的口径）。"""
+    if not row.get("completed"):
+        return
+    for entry in row_mains(row):
+        vid = (entry.get("video") or {}).get("id")
+        if vid:
+            counts[vid] = counts.get(vid, 0) + 1
+    for extra in row.get("extras") or []:
+        vid = extra_video_id(extra)
+        if vid:
+            counts[vid] = counts.get(vid, 0) + 1
+
+
+# 没给 `until` 时，从第一个没固定的日子起往后排多少天。
+FUTURE_DAYS = 120
 
 
 def build_forward_schedule(
     store: dict[str, Any],
     *,
-    horizon_days: int = 400,
+    horizon_days: int = FUTURE_DAYS,
     until: date | None = None,
-    cursors_out: dict[str, int] | None = None,
-    picks_out: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """
-    Simulate calendar from startDate.
-    Rest days do not consume track queues.
-    Freestyle days (override with consumeTrack=False) do not consume track queues
-    and do not count toward Track progress — only toward the training log.
-    Work days pull next item from alternating tracks in settings.trackOrder.
+    """整张日历：从开练日起逐日往后走。
 
-    ``cursors_out``：模拟结束时每条轨道吃到第几格，写进调用方给的 dict。
-    ``consumed_index()`` 要的就是这个数，而它**只能**从这一次模拟里拿——顺延
-    （``shiftSchedule: False``）吃掉一格却不出任何一行课，照着返回的日历行数一遍
-    的推算法会在那里少算一格。
+    ## 过去：读固定记录，不重算（P5）
 
-    ``picks_out``：每个被吃掉的槽位当初取的是哪条轨道，按槽位顺序。顺延吃掉的
-    那一格**也记**（它不出行，所以同样数不出来）。``freeze_order_prefix()`` 要
-    的就是这个序列。
+    带 ``settled`` 的日子**照记录出行**：课、片单名、``kind`` 取自记录，打卡 / 备注 /
+    加练取日记录上的字段。它在轮转里占几个位置（``turns``）也照记录走。已固定的日子
+    必须从开练日起连续，否则 ``SettledHistoryError``。
 
-    ## 轨道轮转分两截：已经发出去的（``trackOrderPrefix``）和之后的（``trackOrder``）
+    ## 未来：从第一个没固定的日子开始推（P6 spec §4）
 
-    没有前缀时 ``preferred = order[workout_i % len(order)]``，与 P4-B 逐字相同。
-    有前缀时，前 ``len(prefix)`` 个槽位照前缀走，之后才按 ``trackOrder`` 轮转。
+    进入推算那一刻，「每个视频练过几次」= 已固定的那些日子里打了卡的主课和加练
+    （和进度卡同一套，``practiced_counts``）。然后逐日：
 
-    **这是「改顺序从明天生效」唯一能兑现的方式。** 日历每次都从 ``startDate``
-    重算、没有任何东西钉在日期上（``days_ops.normalize_day_pin``），所以把
-    ``["B","A"]`` 改成 ``["A","B"]`` 会让**过去每一天**换一条轨道：真实库实测
-    64 个已过去的日子里 43 天的主课变了，无声无息。归档一条轨道（42/64）、
-    新导入一个片单让 ``trackOrder`` 长一格（39/64）都是同一个坑——后者在
-    P4-A 就已经存在了，本期一并堵上。
+    * **休息**：这天不排课，什么都不动——这节课没练，下一天还是它；
+    * **改主课视频**（``mainOverrideVideoId``）：这天练指定的视频，**不占轮转**。这个视频
+      在进入推算时就先记一次「练过」，所以在这一天之前、之后，其他日子都不会再排它；
+      这天过去了还没打卡，它的固定记录里没有「练过」，第二天重新推算时它会再被排到；
+    * 交换出来的日子（休息或改主课视频）可能带着 ``takesTurn``：它**占着**交换之前那天
+      的轮转位置，别的日子轮到谁不变（``days_ops.swap_days``）；
+    * **普通日子**（``courseCount`` 节，默认 1）：每一节先按轮转决定片单，再取
+      ``next_course``，然后把它在模拟里记一次「练过」。
 
-    前缀钉的是**槽位**，不是日期：休息/顺延照样整体滑动，槽位跟着走。§10 那条
-    「休息/顺延/并课一行不动」因此仍然成立。
+    ### 轮到哪个片单
 
-    ## 前缀之后取哪条，由 ``settings.scheduleMode`` 决定（P4-E）
+    轮转序号 ``turn`` = 这之前占过的位置数（已固定的日子按记录，推算的日子每排一节 +1）。
 
-    * ``"rotate"``（默认，缺席即此）：``order[workout_i % len(order)]``，逐格轮流；
-    * ``"sequential"``：``order`` 里**第一条还有课的**——一条练完再换下一条。
+    * ``"rotate"``：``order[turn % len(order)]``；
+    * ``"sequential"``（一个练完再练下一个）：当前这一遍最小的那个片单；一样小的，先练
+      这一遍已经开了头的；再一样，按排列里的先后。
 
-    模式只管「这一格取哪条轨道」，**不管哪天出不出课、出几节**：休息 / 顺延 /
-    并课 / 自定义主课走的还是下面同一段代码，一行没动。
-
-    换模式和换 ``trackOrder`` 一样会把过去每一天重算成别的课（前缀不存在时），
-    所以它同样只有一个入口：``set_schedule_mode()``，先冻前缀再落新值。
-
-    ## 已固定的日子不模拟，照记录出行（P5-A，spec P5 §5.2）
-
-    日记录上有 ``settled`` 的日子，这一行**照记录出**：课、轨道、``kind`` 取自
-    ``settled``，打卡 / 备注 / 加练照旧取日记录上的字段。记录里的每一格被当作
-    「刚刚被取出」：对应轨道的游标 +1、``workout_i`` +1、``picks_out`` 也记一笔，
-    所以已固定区之后的模拟和不固定时走的是同一条路。
-
-    两条性质靠 ``SettledHistoryError`` 大声守着（不兜底）：
-
-    * 已固定的日子从开练日起**连续**——模拟过一个没固定的日子之后，不许再碰到
-      一个已固定的；
-    * 每条轨道在已固定区里的 ``index`` 恰好是 ``0..k-1``——「已固定了 k 格」
-      就是「游标在 k」，引擎不需要拿 ``index`` 去推算。
-
-    固定下来的课是记录，不是推导：**改计划不会再改到它们**，哪怕改动绕过了
-    ``set_track_order()`` 那几道闸。这是 P5-B 能拆闸的前提。
+    没有跟练中的片单时，排到第一个普通日子就收工（日记录上有改主课 / 加练 / 备注的照样出行）。
     """
     settings = store.get("settings", {})
-    start = parse_date(settings.get("startDate", "2026-07-24"))
-    order: list[str] = list(settings.get("trackOrder", ["B", "A"]))
-    prefix: list[str] = order_prefix(store)
-    mode: str = schedule_mode(store)
-    tracks = store.get("tracks", {})
+    start = parse_date(settings.get("startDate") or date.today().isoformat())
+    order = playlist_order(store)
+    mode = schedule_mode(store)
+    playlists = (store.get("library") or {}).get("playlists") or {}
+    sequences = {pid: playlist_sequence(store, pid) for pid in dict.fromkeys(order)}
 
-    # working cursors (index into the round-by-round stream). 每遍的 cursor 已经在
-    # `track_queue` 里吃掉了，所以这里从 0 起算。
-    # 前缀里的轨道也要备好队列：归档之后它已经不在 `order` 里了，但它发出去的
-    # 那些日子还得渲染得出来。
-    involved = list(dict.fromkeys(order + prefix))
-    cursors = {tid: 0 for tid in involved}
-    queues = {tid: track_queue(tracks.get(tid, {})) for tid in involved}
-
+    counts: dict[str, int] = {}
+    turn = 0
     out: list[dict[str, Any]] = []
     d = start
-    workout_i = 0
-    end_limit = until or (start + timedelta(days=horizon_days))
-    safety = 0
+    end_limit = until
+    simulating = False
 
-    def candidates() -> list[str]:
-        """这一格优先取哪条轨道，取不到再顺着 `trackOrder` 找。
+    def title_of(pid: str | None) -> str | None:
+        if not pid:
+            return None
+        return (playlists.get(pid) or {}).get("title") or pid
 
-        前缀之后仍然是 ``order[workout_i % len(order)]``，**槽位序号不重新起算**。
-        重新起算（``(workout_i - len(prefix)) % len(order)``）会让「今天刚导入的
-        第二个片单明天才轮到」变成「后天才轮到」：今天那一格已经冻给了第一条轨道，
-        轮转再从头开始，第一条就连着出两天。守着这条的是
-        `tests/test_tracks_from_playlists.py` 的
-        `test_a_second_playlist_becomes_a_second_track_and_both_reach_the_calendar`。
-        代价是改完顺序后头一个周期可能是从中间接上的（``["A","A","B"]`` 可能先
-        看到 A、B 再进入 A、A、B），稳态的比例不受影响。
-        """
-        if workout_i < len(prefix):
-            preferred = prefix[workout_i]
-        elif not order:
-            return []
-        elif mode == "sequential":
-            # 「一个片单练完再练下一个」：`order` 在这个模式下不是逐格轮转的
-            # 模板，而是**先后顺序**——取里面第一条还有课的。
-            #
-            # 队列长度**不出现在这个表达式里**，这正是它比「把轨道重复到队列
-            # 长度」那种写法强的地方：用户随时能改队列（`PATCH /rounds/current`），
-            # 而硬编码进 `trackOrder` 的那份长度改不动，一改就散架
-            # （`["A"]*3 + ["B"]*3` 配 5 节的队列 → `AAABBBAABB`）。
-            #
-            # 重复元素在这里是无害的噪声：`["A","A","B"]` 与 `["A","B"]` 同解。
-            preferred = next(
-                (t for t in order
-                 if cursors.get(t, 0) < len(queues.get(t, []))),
-                order[0],
-            )
-        else:
-            preferred = order[workout_i % len(order)]
-        return [preferred] + [t for t in order if t != preferred]
+    def candidates() -> str | None:
+        if not order:
+            return None
+        if mode == "sequential":
+            first_at = {pid: i for i, pid in reversed(list(enumerate(order)))}
 
-    def tracks_exhausted() -> bool:
-        if workout_i < len(prefix):
-            tid = prefix[workout_i]
-            if cursors.get(tid, 0) < len(queues.get(tid, [])):
-                return False
-        return all(cursors.get(tid, 0) >= len(queues.get(tid, [])) for tid in order)
+            def key(pid: str) -> tuple[int, int, int]:
+                current, done = round_of(sequences[pid], counts)
+                return (current, 0 if done else 1, first_at[pid])
 
-    def take_slot() -> tuple[str, str] | None:
-        """吃掉一格，返回 (轨道, 视频 id)。全空了就是 None。"""
-        nonlocal workout_i
-        for tid in candidates():
-            q = queues.get(tid, [])
-            c = cursors.get(tid, 0)
-            if c < len(q):
-                cursors[tid] = c + 1
-                workout_i += 1
-                if picks_out is not None:
-                    picks_out.append(tid)
-                return tid, q[c]
-        return None
+            return min(dict.fromkeys(order), key=key)
+        return order[turn % len(order)]
 
-    def pull_course() -> tuple[str, str] | None:
-        """Take the next course off the alternating queues. None once all are spent."""
-        return take_slot()
+    def take() -> tuple[str, str] | None:
+        nonlocal turn
+        pid = candidates()
+        if pid is None:
+            return None
+        vid = next_course(sequences[pid], counts)
+        counts[vid] = counts.get(vid, 0) + 1
+        turn += 1
+        return pid, vid
 
-    def emit_custom(date_str: str, d: date, rec: dict[str, Any]) -> dict[str, Any]:
-        main = video_view(store, rec.get("mainOverrideVideoId"))
-        mains = [main_entry(store, rec.get("mainOverrideVideoId"))] if main else []
-        custom = {
+    def base(date_str: str, d: date, _rec: dict[str, Any]) -> dict[str, Any]:
+        return {
             "date": date_str,
             "dateLabel": fmt_date_cn(d),
+        }
+
+    def tail(rec: dict[str, Any], extras: list[dict[str, Any]], completed: bool) -> dict[str, Any]:
+        return {
+            "extras": extras,
+            "completed": completed,
+            "completedAt": rec.get("completedAt"),
+            "note": rec.get("note") or "",
+        }
+
+    def custom_row(date_str: str, d: date, rec: dict[str, Any], turns: int) -> dict[str, Any]:
+        vid = rec.get("mainOverrideVideoId")
+        main = video_view(store, vid)
+        row = {
+            **base(date_str, d, rec),
             "kind": "custom",
             "status": "completed" if is_completed(rec) else (rec.get("status") or "planned"),
             "restReason": "",
-            "trackId": None,
-            "trackName": None,
-            "scheduledVideoId": None,
+            "playlistId": None,
+            "playlistName": None,
             "overridden": True,
-            "consumesTrack": False,
             "main": main,
-            "mains": mains,
-            "coursesConsumed": 0,
-            "extras": extras_view(store, rec.get("extras") or []),
+            "mains": [main_entry(store, vid)] if main else [],
             "extrasOnly": False,
-            "completed": is_completed(rec),
-            "completedAt": rec.get("completedAt"),
-            "note": rec.get("note") or "",
-            "shiftSchedule": True,
+            "turns": turns,
+            **tail(rec, extras_view(store, rec.get("extras") or []), is_completed(rec)),
         }
-        custom["displayLabel"] = main_display_label(custom)
-        return custom
+        row["displayLabel"] = main_display_label(row)
+        return row
 
-    # 训练日 / 休息日的行形状各只有一份：模拟出来的和照固定记录出的必须逐键相同，
-    # 否则「固定之后日历逐行不变」就只是碰巧。
+    # 训练日 / 休息日的行形状各只有一份：推算出来的和照固定记录出的必须逐键相同。
     def workout_row(date_str: str, d: date, rec: dict[str, Any],
-                    mains: list[dict[str, Any]]) -> dict[str, Any]:
+                    mains: list[dict[str, Any]], turns: int) -> dict[str, Any]:
         first = mains[0]
-        status = "completed" if is_completed(rec) else (rec.get("status") or "planned")
         row = {
-            "date": date_str,
-            "dateLabel": fmt_date_cn(d),
+            **base(date_str, d, rec),
             "kind": "workout",
-            "status": status,
+            "status": "completed" if is_completed(rec) else (rec.get("status") or "planned"),
             "restReason": "",
-            "trackId": first["trackId"],
-            "trackName": first["trackName"],
-            "scheduledVideoId": first["scheduledVideoId"],
-            # Courses are not attached to dates, so a day cannot be "overridden".
-            # Only a 自定义主课 row (kind "custom") carries its video on the date.
+            "playlistId": first["playlistId"],
+            "playlistName": first["playlistName"],
             "overridden": False,
-            "consumesTrack": True,
             "main": first["video"],
             "mains": mains,
-            "coursesConsumed": len(mains),
-            "extras": extras_view(store, rec.get("extras") or []),
             "extrasOnly": False,
-            "completed": is_completed(rec),
-            "completedAt": rec.get("completedAt"),
-            "note": rec.get("note") or "",
-            "shiftSchedule": True,
+            "turns": turns,
+            **tail(rec, extras_view(store, rec.get("extras") or []), is_completed(rec)),
         }
         row["displayLabel"] = first["label"]
         return row
 
-    def rest_row(date_str: str, d: date, rec: dict[str, Any],
-                 eaten_here: list[dict[str, Any]]) -> dict[str, Any]:
-        shift = rec.get("shiftSchedule", True)
-        # 加了就算: a rest day carrying 加练 counts as training on its own,
-        # no manual 标记完成 needed. Derived here only — the store record and
-        # the queue semantics (顺延 / 跳过) stay exactly as they were.
-        rest_extras = extras_view(store, rec.get("extras") or [])
-        extras_only = bool(rest_extras)
+    def rest_row(date_str: str, d: date, rec: dict[str, Any], turns: int) -> dict[str, Any]:
+        # 加了就算：休息日有加练，不用点「标记完成」也算练过（P4 起的口径）。
+        extras = extras_view(store, rec.get("extras") or [])
         return {
-            "date": date_str,
-            "dateLabel": fmt_date_cn(d),
+            **base(date_str, d, rec),
             "kind": "rest",
             "status": "rest",
-            "restReason": rec.get("restReason") or ("跳过" if shift is False else "休息"),
-            "trackId": None,
-            "trackName": None,
+            "restReason": rec.get("restReason") or "休息",
+            "playlistId": None,
+            "playlistName": None,
             "main": None,
             "mains": [],
-            "coursesConsumed": 1 if shift is False else 0,
-            "consumesTrack": shift is False,
-            # 顺延真的吃到了哪一格。空列表 = 什么都没吃（普通休息，或者
-            # 队列已经见底的顺延）。`coursesConsumed` 保持原样不动：
-            # 它是页面的口径，本期不改 §10 的任何行为。
-            "consumedSlots": eaten_here,
-            "extras": rest_extras,
-            "extrasOnly": extras_only,
-            "completed": is_completed(rec) or extras_only,
-            "completedAt": rec.get("completedAt"),
-            "note": rec.get("note") or "",
-            "shiftSchedule": shift is not False,
+            "extrasOnly": bool(extras),
+            "turns": turns,
+            **tail(rec, extras, is_completed(rec) or bool(extras)),
         }
 
-    def take_settled(slot: dict[str, Any], date_str: str) -> tuple[str, str]:
-        """把已固定记录里的一格当作「刚刚被取出」。index 对不上就大声报错。"""
-        nonlocal workout_i
-        tid = slot.get("trackId")
-        idx = slot.get("index")
-        if tid not in cursors:
-            cursors[tid] = 0
-            queues[tid] = track_queue(tracks.get(tid, {}))
-        if idx != cursors[tid]:
-            raise SettledHistoryError(
-                f"{date_str} 固定下来的是轨道 {tid} 的第 {idx} 格，但已固定区里它前面"
-                f"只有 {cursors[tid]} 格——有写路径在固定之后动了课表的已消耗部分")
-        cursors[tid] += 1
-        workout_i += 1
-        if picks_out is not None:
-            picks_out.append(tid)
-        return tid, slot.get("videoId")
+    def has_content(rec: dict[str, Any]) -> bool:
+        return bool(rec.get("mainOverrideVideoId") or rec.get("extras") or rec.get("note"))
 
-    simulated_one = False
-    while d <= end_limit and safety < horizon_days + 50:
-        safety += 1
+    def start_simulating(d0: date) -> None:
+        """第一个没固定的日子：定下推算到哪天，把改主课视频的日子先记成「练过」。"""
+        nonlocal end_limit
+        if end_limit is None:
+            end_limit = d0 + timedelta(days=horizon_days)
+        for ds, rec in (store.get("days") or {}).items():
+            if not (d0.isoformat() <= ds <= end_limit.isoformat()):
+                continue
+            if settled_of(rec) is not None or is_rest(rec):
+                continue
+            vid = rec.get("mainOverrideVideoId")
+            if vid:
+                counts[vid] = counts.get(vid, 0) + 1
+
+    while end_limit is None or d <= end_limit:
+        if until is not None and d > until:
+            break
         rec = day_record(store, d)
         date_str = d.isoformat()
-
         settled = settled_of(rec)
+
         if settled is not None:
-            if simulated_one:
+            if simulating:
                 raise SettledHistoryError(
                     f"{date_str} 已固定，但它前面有没固定的日子——已固定的日子必须"
                     "从开练日起连续")
             kind = settled.get("kind")
-            slots = list(settled.get("slots") or [])
+            slots = [s for s in (settled.get("slots") or []) if isinstance(s, dict)]
+            turns = settled_turns(settled)
             if kind == "workout":
                 if not slots:
-                    raise SettledHistoryError(f"{date_str} 固定成训练日，却一格课都没记")
+                    raise SettledHistoryError(f"{date_str} 固定成训练日，却一节课都没记")
                 mains = []
                 for slot in slots:
-                    tid, vid = take_settled(slot, date_str)
-                    name = (tracks.get(tid) or {}).get("name") or slot.get("trackName") or tid
-                    mains.append(main_entry(store, vid, track_id=tid, track_name=name))
-                row = workout_row(date_str, d, rec, mains)
+                    pid = slot.get("playlistId")
+                    name = title_of(pid) if pid else (slot.get("trackName") or None)
+                    mains.append(main_entry(store, slot.get("videoId"),
+                                            playlist_id=pid, playlist_name=name))
+                row = workout_row(date_str, d, rec, mains, turns)
             elif kind == "rest":
-                eaten = []
-                for slot in slots:
-                    tid, vid = take_settled(slot, date_str)
-                    eaten.append({"trackId": tid, "videoId": vid})
-                row = rest_row(date_str, d, rec, eaten)
+                row = rest_row(date_str, d, rec, turns)
             elif kind == "custom":
-                row = emit_custom(date_str, d, rec)
+                row = custom_row(date_str, d, rec, turns)
             elif kind == "empty":
-                # 这一天当初什么都没排出来：轨道全空、模拟在这里收工了。轨道还空着
-                # 就照旧收工（与不固定时逐行相同）；后来加了课，**也不许**把课补进
-                # 这些已经过去的空日子里——跳过它，从下一天接着排。
-                if tracks_exhausted():
+                # 这一天当初什么都没排出来。后来有了课，**也不许**补进这些已经过去的
+                # 空日子里；现在也没课的话，和当初一样在这里收工。
+                if not order:
                     break
-                if rec.get("mainOverrideVideoId") or rec.get("extras") or rec.get("note"):
-                    row = emit_custom(date_str, d, rec)
+                if has_content(rec):
+                    row = custom_row(date_str, d, rec, turns)
                 else:
+                    turn += turns
                     d += timedelta(days=1)
                     continue
             else:
                 raise SettledHistoryError(f"{date_str} 固定记录的 kind 认不出来: {kind!r}")
+            turn += turns
             row["settled"] = True
-            row["restored"] = bool(settled.get("restored"))
-            row["missed"] = (kind == "workout" and not row.get("completed")
-                             and not row["restored"])
+            count_practised_row(counts, row)
             out.append(row)
             d += timedelta(days=1)
             continue
-        simulated_one = True
+
+        if not simulating:
+            simulating = True
+            start_simulating(d)
+            if d > end_limit:
+                break
 
         if is_rest(rec):
-            # shiftSchedule True (default): rest freezes queues → later workouts push out.
-            # shiftSchedule False: skip one queue slot so the plan does not stretch.
-            shift = rec.get("shiftSchedule", True)
-            eaten_here: list[dict[str, Any]] = []
-            if shift is False and not tracks_exhausted():
-                # 顺延吃掉一格却不出任何一行课 —— 走同一个 `take_slot()`，所以
-                # `picks_out` 也记得住它。
-                #
-                # **这一格也必须写进行里**（`consumedSlots`，P4-D）。在那之前，
-                # 唯一记着它的是模拟自己的游标；`consuming_slots` 是
-                # `for entry in row_mains(row)` 数的，而这一行的 `mains` 是空的
-                # ——一次都不循环，计数器不走，于是顺延之后该轨道**所有下标整体
-                # 偏早一格**，任何走 `days_ops` 的交换 / 改主课只要目标日在顺延日
-                # 之后，改的就是错的那一条（spec §12.1、handoff §8）。
-                #
-                # 记在一个**新键**里，而不是补 `trackId` / `mains`：那两个键都有
-                # 行为挂在上面——`days_ops._consumes_slot` 读 `trackId`，页面按
-                # `mains` 决定画不画主课。补它们等于把顺延日变成一个训练日，
-                # 而本期要的是「行为一格不变，只是把吃掉的槽位记下来」。
-                taken = take_slot()
-                if taken is not None:
-                    eaten_here.append({"trackId": taken[0], "videoId": taken[1]})
-            out.append(rest_row(date_str, d, rec, eaten_here))
-            d += timedelta(days=1)
-            continue
-
-        # Freestyle / custom main: log the session, leave Track queues untouched
-        if is_freestyle_day(rec):
-            out.append(emit_custom(date_str, d, rec))
-            d += timedelta(days=1)
-            continue
-
-        # if all tracks done, stop unless there are future day records with overrides/extras
-        if tracks_exhausted():
-            if rec.get("mainOverrideVideoId") or rec.get("extras") or rec.get("note"):
-                out.append(emit_custom(date_str, d, rec))
-                d += timedelta(days=1)
-                continue
-            break
-
-        # The course is whatever sits in the queue slot. Nothing is pinned to a date
-        # any more (see days_ops.normalize_day_pin), so 休息/顺延 can slide the whole
-        # program without stranding a video on the day it was parked on.
-        # 并课 (courseCount > 1) pulls several in a row — the mirror of 休息, which
-        # pulls none: the plan moves earlier instead of later.
-        mains = []
-        while len(mains) < course_count(rec):
-            picked = pull_course()
-            if picked is None:
+            turns = 1 if rec.get("takesTurn") else 0
+            turn += turns
+            out.append(rest_row(date_str, d, rec, turns))
+        elif rec.get("mainOverrideVideoId"):
+            turns = 1 if rec.get("takesTurn") else 0
+            turn += turns
+            out.append(custom_row(date_str, d, rec, turns))
+        elif not order:
+            if not has_content(rec):
                 break
-            tid, vid = picked
-            mains.append(
-                main_entry(
-                    store,
-                    vid,
-                    track_id=tid,
-                    track_name=tracks.get(tid, {}).get("name", tid),
-                )
-            )
-        if not mains:
-            break
-
-        out.append(workout_row(date_str, d, rec, mains))
+            out.append(custom_row(date_str, d, rec, 0))
+        else:
+            mains = []
+            while len(mains) < course_count(rec):
+                picked = take()
+                if picked is None:
+                    break
+                pid, vid = picked
+                mains.append(main_entry(store, vid, playlist_id=pid,
+                                        playlist_name=title_of(pid)))
+            out.append(workout_row(date_str, d, rec, mains, len(mains)))
         d += timedelta(days=1)
 
-    if cursors_out is not None:
-        cursors_out.update(cursors)
     return out
-
-
-def consumed_total(
-    store: dict[str, Any], track_id: str, *, as_of: date | None = None
-) -> int:
-    """模拟到 ``as_of``（默认今天），这条轨道**整条流水线**上被吃掉了几格。
-
-    下标口径是 ``track_slots()`` 返回的那条流水线（各遍首尾相接、每遍的 ``cursor``
-    已经吃掉），所以 ``track_slots(track)[consumed_total:]`` 正好是「还没发出去
-    的那些格子」——本期所有编排动作的下界。
-    """
-    cursors: dict[str, int] = {}
-    build_forward_schedule(store, until=as_of or date.today(), cursors_out=cursors)
-    return int(cursors.get(track_id, 0))
-
-
-def consumed_index(
-    store: dict[str, Any], track_id: str, *, as_of: date | None = None
-) -> int:
-    """模拟到 ``as_of``（默认今天），返回**当前这一遍**被吃到第几格。
-
-    「只能改未来」要可执行就得有个精确边界，而 ``cursor`` **不是**那个边界：它是
-    模拟的起点。真实库里轨道 A 的 cursor 是 0，模拟却已经吃掉 21 格。
-
-    返回值是 ``open_round()["queue"]`` 上的下标：小于它的位置已经发出去过，只读。
-    模拟还没走到当前这一遍时返回这一遍的起点（整遍都还能改），走过头了就是整遍长度。
-    """
-    track = (store.get("tracks") or {}).get(track_id) or {}
-    return index_in_open_round(track, consumed_total(store, track_id, as_of=as_of))
-
-
-def index_in_open_round(track: dict[str, Any], eaten: int) -> int:
-    """`consumed_total` 那个流水线下标 → **可编辑的那一遍**里的下标。
-
-    单独拆出来是因为 `track_progress()` 已经跑过一次模拟了（`cursors_out`），
-    没有理由为了同一个数字再跑一次——`consumed_index()` 只是「先跑模拟，
-    再调这里」。
-    """
-    current = open_round(track)
-    if current is None:
-        return 0
-    before = 0
-    for rnd in track_rounds(track):
-        if rnd is current:
-            break
-        queue = rnd.get("queue") or []
-        before += len(queue) - max(0, min(int(rnd.get("cursor") or 0), len(queue)))
-    queue = current.get("queue") or []
-    start = max(0, min(int(current.get("cursor") or 0), len(queue)))
-    return min(len(queue), start + max(0, eaten - before))
-
-
-# ---------------------------------------------------------------------------
-# 编排（P4-C）—— 每一个动作都只许碰「还没发出去的那截」
-# ---------------------------------------------------------------------------
-
-
-def freeze_order_prefix(store: dict[str, Any], *, as_of: date | None = None) -> list[str]:
-    """把「已经发出去的那截轮转」钉下来，写进 ``settings.trackOrderPrefix``。
-
-    **改 ``trackOrder`` 之前必须先调它**，否则改动会往回重写用户的训练记录。
-    实测（真实库副本，2026-09-16，64 个已过去的日子）：
-
-        ["B","A"] → ["A","B"]        43 天的主课变了
-        ["B","A"] → ["B","A","A"]    41 天
-        归档 A（从 order 里拿掉）      42 天
-        新导入一个片单（order 长一格） 39 天   ← P4-A 起就有，本期一并堵上
-
-    一个字节的报错都没有：日历每次都从 ``startDate`` 重算，轮转是
-    ``order[workout_i % len(order)]``，换了 order 就是换了每一格的归属。
-
-    幂等：order 没变、日记录没变时，再冻一次拿到的是同一串。用户事后把过去某天
-    改成休息，前缀会跟着缩短——那一截本来就没发生过，缩短是对的。
-    """
-    picks: list[str] = []
-    build_forward_schedule(store, until=as_of or date.today(), picks_out=picks)
-    store.setdefault("settings", {})["trackOrderPrefix"] = picks
-    return picks
-
-
-def set_track_order(
-    store: dict[str, Any], order: list[str], *, as_of: date | None = None
-) -> list[str]:
-    """改 ``settings.trackOrder`` 的**唯一入口**：先冻前缀，再落新顺序。
-
-    这是 ``ensure_track`` 那条「建轨道和进 order 是同一个动作」的姊妹条款。
-    绕过它直接 ``settings["trackOrder"] = [...]``（重排、归档、删除、导入新片单
-    都会想这么干）就是上面那张表里的 39~43 天。
-
-    允许重复元素：``["A","A","B"]`` 就是「两天 A 一天 B」（spec §7.1），引擎按
-    **位置**索引 order，本来就支持。
-    """
-    freeze_order_prefix(store, as_of=as_of)
-    store.setdefault("settings", {})["trackOrder"] = list(order)
-    return store["settings"]["trackOrder"]
-
-
-def set_schedule_mode(
-    store: dict[str, Any], mode: str, *, as_of: date | None = None
-) -> str:
-    """改 ``settings.scheduleMode`` 的**唯一入口**：先冻前缀，再落新值。
-
-    和 ``set_track_order()`` 是同一条理由，不是抄的保险：**取课规则也是轮转的
-    一部分**。日历每次从 ``startDate`` 整条重算，`"rotate"` 和 `"sequential"`
-    对同一个槽位给的是不同的轨道，所以直接
-    ``settings["scheduleMode"] = "sequential"`` 会把早已过去的那些天换成别的课
-    ——一个字节的报错都没有，和 spec §7 修订框里那张 39~43 天的表一模一样。
-
-    spec §14.6 写的「和冻结前缀天然兼容，所以不需要迁移」只说对了后半句：
-    **不需要迁移是真的**（缺席即 rotate，老 store 逐字节不变），**天然兼容是
-    有前提的**——前缀得先存在。而真实库那份快照里根本没有 ``trackOrderPrefix``
-    这个键（它是 P4-C 之后才写出来的），所以「换模式」这个动作必须自己把它冻上。
-
-    幂等：连着换两次同一个值，前缀不变（``freeze_order_prefix`` 自己是幂等的）。
-    """
-    if mode not in SCHEDULE_MODES:
-        raise ValueError(f"没有这种排课模式: {mode}")
-    freeze_order_prefix(store, as_of=as_of)
-    store.setdefault("settings", {})["scheduleMode"] = mode
-    return mode
-
-
-def upcoming_slots(
-    track: dict[str, Any], consumed: int
-) -> list[tuple[dict[str, Any], int]]:
-    """还没发出去的那些格子，按顺序，表示成 ``(那一遍, 该遍 queue 里的下标)``。
-
-    ``consumed`` 是 ``consumed_total()``。返回列表里的每一格都 **>= 已消耗边界**，
-    所以删掉它们不会动到日历上任何一个过去的日子。
-    """
-    out: list[tuple[dict[str, Any], int]] = []
-    seen = 0
-    for rnd in track_rounds(track):
-        queue = rnd.get("queue")
-        if not isinstance(queue, list):
-            continue
-        start = max(0, min(int(rnd.get("cursor") or 0), len(queue)))
-        for i in range(start, len(queue)):
-            if seen >= consumed:
-                out.append((rnd, i))
-            seen += 1
-    return out
-
-
-def drop_slots(slots: list[tuple[dict[str, Any], int]]) -> int:
-    """把这些格子从各自的 queue 里删掉。**从后往前删**，否则下标边删边错位。"""
-    for rnd, i in sorted(slots, key=lambda s: s[1], reverse=True):
-        queue = rnd.get("queue") or []
-        if 0 <= i < len(queue):
-            del queue[i]
-    return len(slots)
-
-
-def current_round(track: dict[str, Any], consumed: int) -> dict[str, Any] | None:
-    """模拟此刻站在哪一遍里 —— 拥有下一个待发格子的那一遍。
-
-    **不是** ``open_round()``。真实库的轨道 A 第 1 遍已封存（22 格）而模拟才走到
-    第 21 格：站着的是第 1 遍，能编辑的是第 2 遍。「跳到下一遍」要跳的是前者。
-    """
-    ahead = upcoming_slots(track, consumed)
-    if ahead:
-        return ahead[0][0]
-    rounds = track_rounds(track)
-    return rounds[-1] if rounds else None
 
 
 def build_schedule(
     store: dict[str, Any],
     *,
-    horizon_days: int = 400,
+    horizon_days: int = FUTURE_DAYS,
     until: date | None = None,
 ) -> list[dict[str, Any]]:
-    """整张日历：从开练日起，每一天都是同一种日子（store v6 起）。
-
-    v6 之前这里还拼着一段 ``build_history_rows``：开练日之前那些补录的日子从
-    ``tracks[*].history`` 渲染，**不读日记录**，于是点开那几天做的任何操作都不生效。
-    v6 把它们并成了普通的日记录（``app/migrations.py`` 的
-    ``migrate_history_into_days``），这里就只剩模拟一件事。
-    """
+    """整张日历。见 ``build_forward_schedule``。"""
     return build_forward_schedule(store, horizon_days=horizon_days, until=until)
 
 
-def track_progress(store: dict[str, Any], schedule: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    """
-    每条轨道（课表）的**排课**状态，给计划页的片单卡和片库页用。**不报「练了几遍」**。
-
-    P4-B 到 P5-A2 这里还报过 ``roundCount`` / ``roundNumber`` / ``roundCompletedCount`` /
-    ``roundQueueLen`` / ``roundPercent``：把这条课表里打了卡的格子按「遍」切段来数，
-    页面显示成「第 N 遍 · x/y」。它默认一个片单的课表里只排这个片单的课，而用户的真实
-    数据里不是（FORGE 课表打了卡的 19 格里只有 10 格是 FORGE 视频）。P5-A3 把「练了
-    几遍」换成按片单、按视频算（``playlist_progress``），这几个键连同
-    ``locate_in_rounds`` 一起删了——留着，迟早又被哪个界面显示成「第 N 遍」。
-
-    ``archived`` / ``consumedCount`` / ``deletable`` 是 P4-C 的编排界面要的：
-    哪条轨道还在排期、已经发出去几格、能不能真删。``deletable`` 的判据是
-    **一格都没发出去过**，不是「没打过卡」——已经在日历上露过面的轨道一删，那些天
-    就算不出课来了（spec §7 的「删轨道（练过的）→ 归档」）。
-
-    ``skippableCount``：「剩下的不排了」（``POST /rounds`` 的 ``skipRemaining``）会去掉
-    几节。它只去掉**模拟此刻站着的那一段**（``current_round``）里还没排出去的课，
-    不是整条课表剩下的——真实库 FORGE 那一段只剩 2 节，后面还排着 24 节。确认框
-    报出这个数，用户才知道点下去去掉的是哪些。
-    """
-    schedule = schedule if schedule is not None else build_schedule(store)
-    order = store.get("settings", {}).get("trackOrder", ["B", "A"])
-    tracks = store.get("tracks", {})
-    eaten: dict[str, int] = {}
-    build_forward_schedule(store, until=date.today(), cursors_out=eaten)
-    result = {}
-    for tid in tracks:
-        q = track_queue(tracks[tid])
-        name = tracks[tid].get("name", tid)
-        next_row = next(
-            (
-                row
-                for row in schedule
-                if row.get("trackId") == tid
-                and not row.get("completed")
-            ),
-            None,
-        )
-        consumed = int(eaten.get(tid, 0))
-        standing = current_round(tracks[tid], consumed)
-        editable = open_round(tracks[tid])
-        editable_from = index_in_open_round(tracks[tid], consumed)
-        result[tid] = {
-            "id": tid,
-            "name": name,
-            "queueLen": len(q),
-            "next": next_row,
-            "archived": bool(tracks[tid].get("archived")),
-            "consumedCount": consumed,
-            "deletable": not consumed,
-            "skippableCount": sum(
-                1 for rnd, _ in upcoming_slots(tracks[tid], consumed) if rnd is standing),
-            # P4-D 的队列编辑器要的两个数：**哪一段**能编、这一段**从第几格起**
-            # 能编。前者是 `open_round`（封存的段不提供编辑入口，spec §7），
-            # 后者是 `consumed_index`——页面得把只读的那截画成只读的，不然用户
-            # 会以为自己能拖动一节早就练过的课。
-            "editableRound": (editable or {}).get("n"),
-            "editableFrom": editable_from,
-        }
-    # preserve order
-    ordered = {tid: result[tid] for tid in order if tid in result}
-    for tid in result:
-        if tid not in ordered:
-            ordered[tid] = result[tid]
-    return ordered
-
-
-# ---------------------------------------------------------------------------
-# 片单练了几遍（P5-A3）—— 按视频数，不按课表数
-# ---------------------------------------------------------------------------
-
-
 def practiced_counts(schedule: list[dict[str, Any]]) -> dict[str, int]:
-    """每个视频练过几次。
+    """每个视频练过几次（P5-A3）。
 
-    **「练过」= 这一天打了卡**（行上的 ``completed``），数这一天的主课和加练：
-
-    * 从课表排的训练日：那天实际发出的视频（``mains``；已固定的日子照记录出行，
-      P5-A 之后改过主课视频的，记录里就是改后的那个）；并课那天每节都算；
-    * 自选视频的日子（``kind: custom``）：那个视频；
-    * 加练：每一条，id 由 ``extra_video_id`` 解析（``videoId`` / ``id`` / ``url`` / ``title``）。
-
-    判据直接用行上的 ``completed``，**不另造一套**：休息日「加了就算」已经在
-    ``rest_row`` 里折进了 ``completed``（``is_completed(rec) or extras_only``）；训练日
-    和自选日子要点「标记完成」。周 / 月回顾（``completed_duration_by_day``）用的是
-    同一个判据，所以「回顾里算了一次训练」和「进度里算练过」永远是同一批日子。
+    **「练过」= 这一天打了卡**（行上的 ``completed``），数这一天的主课和加练。判据直接用
+    行上的 ``completed``：休息日「加了就算」已经折进去了；训练日和自选视频的日子要打卡。
+    周 / 月回顾（``completed_duration_by_day``）用的是同一个判据。
     """
     counts: dict[str, int] = {}
     for row in schedule:
-        if not row.get("completed"):
-            continue
-        for entry in row_mains(row):
-            vid = (entry.get("video") or {}).get("id")
-            if vid:
-                counts[vid] = counts.get(vid, 0) + 1
-        for extra in row.get("extras") or []:
-            vid = extra_video_id(extra)
-            if vid:
-                counts[vid] = counts.get(vid, 0) + 1
+        count_practised_row(counts, row)
     return counts
 
 
-def _playlist_courses(playlist: dict[str, Any]) -> list[str]:
-    return list(dict.fromkeys(str(v) for v in (playlist.get("videoIds") or []) if v))
-
-
-def active_playlist_ids(store: dict[str, Any]) -> list[str]:
-    """计划里正在用的片单，按片库里的顺序（导入顺序）。
-
-    **一个片单被计划引用 = 有一条没「不练了」（``archived``）的轨道满足下面任一条**：
-
-    1. 轨道的 ``playlistId`` 指着它；
-    2. 轨道课表的任何一段（封存的也算、排出去的也算）里有这个片单的课。
-
-    只认第 1 条不够：真实库「HIIT It Hard」那条轨道的 ``playlistId`` 是 None（P4-B
-    迁移按「覆盖率 >= 90%」判，那一刻它课表里的 HIIT 不够 90%），可它排的几乎全是
-    HIIT。第 2 条算**整条课表**、不只算还没排出去的，是为了一个片单的最后一节刚排出去、
-    却还有几节没练的时候，卡片不在最需要它的时候消失（FORGE Day 10 就是这种课）。
-
-    没有课的空片单不出卡片：它没有「一遍」可言。
-    """
-    library = store.get("library") or {}
-    playlists = library.get("playlists") or {}
-    pointed: set[str] = set()
-    queued: set[str] = set()
-    for track in (store.get("tracks") or {}).values():
-        if track.get("archived"):
-            continue
-        if track.get("playlistId"):
-            pointed.add(track["playlistId"])
-        for rnd in track_rounds(track):
-            queued.update(v for v in (rnd.get("queue") or []) if v)
-    out = []
-    for pid, playlist in playlists.items():
-        courses = _playlist_courses(playlist)
-        if not courses:
-            continue
-        if pid in pointed or any(v in queued for v in courses):
-            out.append(pid)
-    return out
+def following_playlist_ids(store: dict[str, Any]) -> list[str]:
+    """跟练中的片单，按片库里的顺序。"""
+    playlists = (store.get("library") or {}).get("playlists") or {}
+    return [pid for pid, pl in playlists.items() if is_following(pl)]
 
 
 def playlist_progress(
     store: dict[str, Any], schedule: list[dict[str, Any]] | None = None
 ) -> list[dict[str, Any]]:
-    """进度卡：每个在用的片单练到第几遍（spec P5 §13）。
+    """每个片单练到第几遍（P5-A3 §13 的规则，P6 起按片单、不再经过轨道）。
 
-    用户定的规则：**一遍 = 片单里每一节都至少练过一次。** 所以
+    **一遍 = 片单里（勾选的）每一节都至少练过一次**::
 
         completedRounds = min(每一节练过的次数)
         round           = completedRounds + 1
         done            = 练过次数 >= round 的节数
-        total           = 片单节数（``videoIds`` 去重）
+        total           = 参与排课的节数（去重、去掉取消勾选的）
 
-    用户的反例「day 5 连续练了 5 遍，会显示这个 list 练了 5 遍？」——不会：别的节
-    只练过一次，``min`` 是 1，显示「第 2 遍 · 1/N」。
+    片库里有课的片单**每个都出一张**，``following`` 标明跟没跟练：首页只显示跟练中的
+    （「跟练中的片单进度」），片库页每个都显示——关掉跟练，练过的记录不会消失。
 
-    **按视频数，不按课表数。** 一个视频从哪张课表里排出来的、是不是自选的、是不是
-    加练，都不影响它算进哪个片单：它在哪个片单的 ``videoIds`` 里就算哪个（在两个片单里
-    就两个都算）。
-
-    **每一节都练满时不换显示方式**：``done`` 正好等于 ``total`` 的那一刻，``round``
-    已经进到下一遍，所以同一个片单只有「第 N 遍 · x/y」这一种样子；刚练满时是
-    「第 N+1 遍 · 0/y」（或者更多——有几节早就多练过）。``completedRounds`` 另外给出，
-    页面不重复显示它（它恒等于 ``round - 1``）。
-
-    ``missing``：这一遍还差哪几节，带视频标题。片单的 ``videoIds`` 顺序不一定是
-    Day 1..N（真实库 FORGE 是倒的），所以有 ``dayLabel`` 的按它排，没有的保持片单顺序。
-
-    ``name``：有一条在用的轨道从这个片单来（``playlistId`` 指着它）就用轨道名——片单
-    标题往往很长，轨道名是用户自己能改的短名；没有就用片单标题。
+    ``missing``：这一遍还差哪几节，按排课顺序（``playlist_sequence``）。
     """
     schedule = schedule if schedule is not None else build_schedule(store)
     counts = practiced_counts(schedule)
     library = store.get("library") or {}
     playlists = library.get("playlists") or {}
-    names = {}
-    for track in (store.get("tracks") or {}).values():
-        pid = track.get("playlistId")
-        if pid and not track.get("archived") and pid not in names:
-            names[pid] = (track.get("name") or "").strip()
 
     cards = []
-    for pid in active_playlist_ids(store):
-        playlist = playlists[pid]
-        courses = _playlist_courses(playlist)
-        times = [counts.get(v, 0) for v in courses]
+    for pid, playlist in playlists.items():
+        sequence = playlist_sequence(store, pid)
+        if not sequence:
+            continue
+        times = [counts.get(v, 0) for v in sequence]
         completed_rounds = min(times)
         current = completed_rounds + 1
         done = sum(1 for n in times if n >= current)
-        missing = [v for v, n in zip(courses, times) if n < current]
-        position = {v: i for i, v in enumerate(courses)}
-
-        def day_key(vid: str) -> tuple[int, int, int]:
-            label = (library.get("videos") or {}).get(vid, {}).get("dayLabel")
-            try:
-                return (0, int(label), position[vid])
-            except (TypeError, ValueError):
-                return (1, 0, position[vid])
-
         cards.append({
             "id": pid,
-            "name": names.get(pid) or playlist.get("title") or pid,
+            "name": playlist.get("title") or pid,
             "title": playlist.get("title") or pid,
+            "following": is_following(playlist),
             "round": current,
             "done": done,
-            "total": len(courses),
-            "percent": round(100 * done / len(courses), 1),
+            "total": len(sequence),
+            "percent": round(100 * done / len(sequence), 1),
             "completedRounds": completed_rounds,
             "missing": [
                 {"id": v, "title": (video_view(store, v) or {}).get("title") or v}
-                for v in sorted(missing, key=day_key)
+                for v, n in zip(sequence, times) if n < current
             ],
         })
     return cards
+
+
+# ---------------------------------------------------------------------------
+# 跟练开关与排列（P6 spec §4.3）。改的都是「从第一个没固定的日子起」怎么排：
+# 已固定的日子读记录，这里改什么都够不着它们。
+# ---------------------------------------------------------------------------
+
+
+def set_following(store: dict[str, Any], pid: str, following: bool) -> None:
+    """打开跟练：加到排列末尾（已经在里面就不再加）；关掉：从排列里去掉它的**所有**位置。"""
+    playlist = store["library"]["playlists"][pid]
+    playlist["following"] = bool(following)
+    settings = store.setdefault("settings", {})
+    order = list(settings.get("playlistOrder") or [])
+    if following:
+        if pid not in order:
+            order.append(pid)
+    else:
+        order = [p for p in order if p != pid]
+    settings["playlistOrder"] = order
 
 
 def row_mains(row: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1214,26 +771,6 @@ def row_mains(row: dict[str, Any]) -> list[dict[str, Any]]:
         return mains
     main = row.get("main")
     return [{"video": main}] if main else []
-
-
-def row_consumed_tracks(row: dict[str, Any]) -> list[str]:
-    """这一行从轨道队列里吃掉的那些格子，每格一个 ``trackId``，按顺序。
-
-    **数「吃掉了几格」只能用这个，不能用 ``row_mains``**（P4-D 还的那笔债，
-    spec §12.1 / handoff §8）。顺延（``shiftSchedule: False``）那天吃掉一格却
-    一节课都不出：行是 ``consumesTrack: True`` / ``coursesConsumed: 1``，但
-    ``mains`` 是空的。``for entry in row_mains(row)`` 在那里一次都不循环，于是
-    该轨道之后的**所有下标整体偏早一格**，走 ``days_ops`` 的交换 / 改主课就会
-    改错条目——不报错，只是改错。
-
-    并课那天 ``mains`` 有几节就是吃了几格；自定义主课行一格都不吃。
-    """
-    if not row.get("consumesTrack", True):
-        return []
-    mains = row_mains(row)
-    if mains:
-        return [e["trackId"] for e in mains if e.get("trackId")]
-    return [s["trackId"] for s in (row.get("consumedSlots") or []) if s.get("trackId")]
 
 
 def row_duration_sec(row: dict[str, Any]) -> int:

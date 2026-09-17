@@ -133,7 +133,7 @@ def test_enrich_route_keeps_an_edit_made_during_the_wait():
             # stand in for another request arriving while we are on the network
             s = models.load_store(models.owner_user_id())
             s["library"]["videos"]["yt:a1"]["title"] = "改过的标题"
-            s["days"]["2026-08-01"] = {"date": "2026-08-01", "note": "并发写"}
+            s["days"].setdefault("2026-08-01", {"date": "2026-08-01"})["note"] = "并发写"
             models.save_store(s, models.owner_user_id())
             return [{**v, "durationSec": 300} for v in videos]
 
@@ -170,13 +170,12 @@ def test_import_route_keeps_an_edit_made_during_the_wait():
     with Boot() as app:
         def slow_enrich(videos, limit=None):
             s = models.load_store(models.owner_user_id())
-            s["days"]["2026-08-01"] = {"date": "2026-08-01", "note": "并发写"}
+            s["days"].setdefault("2026-08-01", {"date": "2026-08-01"})["note"] = "并发写"
             models.save_store(s, models.owner_user_id())
             return [dict(v) for v in videos]
 
         body = {
-            "action": "append_track",
-            "trackId": "A",
+            "playlist": {"id": "yt:PLA", "title": "FORGE"},
             "videos": [
                 {
                     "id": "yt:new",

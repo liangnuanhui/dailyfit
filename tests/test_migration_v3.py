@@ -3,12 +3,15 @@
 The migration only respells ids. If a single reference is missed — a queue
 entry, a day override, an extra — that video silently vanishes from the board,
 so these tests compare the whole rendered schedule, not just the ids.
+
+P6 删了轨道：这里验的是 v3 这一步，按 v3 的规则读日历（冻结的旧引擎
+`app/legacy_tracks.py`），迁移只走到 v6（`run_migrations(stop_at=6)`）。
 """
 
 from copy import deepcopy
 
-from app.migrations import STORE_VERSION, run_migrations
-from app.schedule import build_schedule, track_queue
+from app.legacy_tracks import build_forward_schedule as build_schedule, track_queue
+from app.migrations import run_migrations
 
 
 def bare_store():
@@ -70,7 +73,7 @@ def _rendered(store):
 
 def test_every_reference_is_namespaced():
     store = bare_store()
-    stats = run_migrations(store)["namespaceIds"]
+    stats = run_migrations(store, stop_at=6)["namespaceIds"]
 
     assert sorted(store["library"]["videos"]) == ["yt:a1", "yt:a2", "yt:b1", "yt:e1", "yt:x1"]
     assert store["library"]["videos"]["yt:a1"]["id"] == "yt:a1"
@@ -90,7 +93,7 @@ def test_every_reference_is_namespaced():
 def test_nothing_dangles():
     """Every id still points at a library entry — a missed rename shows up here."""
     store = bare_store()
-    run_migrations(store)
+    run_migrations(store, stop_at=6)
     library = store["library"]["videos"]
     for track in store["tracks"].values():
         for vid in track_queue(track):
@@ -104,18 +107,18 @@ def test_nothing_dangles():
 def test_calendar_is_unchanged():
     store = bare_store()
     before = _rendered(store)
-    run_migrations(store)
+    run_migrations(store, stop_at=6)
     assert _rendered(store) == before
     assert len(before) > 1
 
 
 def test_is_idempotent():
     store = bare_store()
-    run_migrations(store)
+    run_migrations(store, stop_at=6)
     once = deepcopy(store)
-    assert run_migrations(store) is None
+    assert run_migrations(store, stop_at=6) is None
     assert store == once
-    assert store["version"] == STORE_VERSION
+    assert store["version"] == 6
 
 
 def test_already_namespaced_ids_are_left_alone():
@@ -123,5 +126,5 @@ def test_already_namespaced_ids_are_left_alone():
     store = bare_store()
     store["tracks"]["A"]["queue"] = ["yt:a1", "a2"]
     store["version"] = 2
-    run_migrations(store)
+    run_migrations(store, stop_at=6)
     assert track_queue(store["tracks"]["A"]) == ["yt:a1", "yt:a2"]

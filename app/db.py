@@ -668,8 +668,10 @@ def load_dump(conn: sqlite3.Connection, user_id: str) -> dict | None:
                 (user_id,))},
             "library": {"videos": table("videos", "id"),
                         "playlists": table("playlists", "id")},
-            "tracks": table("tracks", "id"),
             "days": table("days", "date"),
+            # P6 删了轨道：只有还没迁移到 v7 的库里才有这张表的行，读出来留给迁移。
+            # 迁移之后 `dump_store` 不再写它，这里也就不再带出一个空的 `tracks` 键。
+            **({"tracks": tracks} if (tracks := table("tracks", "id")) else {}),
         }
     finally:
         # in_transaction 复查：SQLite 遇到 FULL/IOERR 一类错误会自动回滚，

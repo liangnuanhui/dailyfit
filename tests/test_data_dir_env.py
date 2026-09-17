@@ -114,10 +114,10 @@ def test_a_data_dir_with_nothing_in_it_yields_an_empty_store():
             store = models.load_store(models.owner_user_id())
             assert store["days"] == {}
             assert store["library"] == {"videos": {}, "playlists": {}}
-            # 全新部署 = 一条轨道都没有。以前这里是 `["A", "B"]`——两条预置轨道，
-            # 名字是原主人的播放列表名。轨道现在由「导入一个片单」建出来。
-            assert store["tracks"] == {}
-            assert store["settings"]["trackOrder"] == []
+            # 全新部署 = 片库是空的、排列是空的。以前这里是两条预置轨道，名字是原主人的
+            # 播放列表名；P6 之后轨道整个没了，片单由用户自己导入、自己打开跟练。
+            assert "tracks" not in store
+            assert store["settings"]["playlistOrder"] == []
 
             # 空库也要把镜像刷出来，否则 backup_store.sh 没东西可备
             assert (scratch / "store.json").exists()
