@@ -199,8 +199,35 @@ jobs:
             fi
 
             docker compose up -d
-            sleep 3
-            curl -sf --max-time 10 http://127.0.0.1:8765/api/auth/status
-            echo
+
+            # 固定 sleep 3 秒 + 探测一次曾在 2026-09-17 部署 2a93c32（run
+            # 35172516365）时误报失败：docker 的端口转发已经接受连接，容器里的
+            # 应用还没开始监听，curl 拿到 exit 56（连接被重置）；而新版本其实
+            # 已经跑起来了——之后连续 30 秒探测全部 200，页面版本号也对。
+            # 改成每秒探测一次、最多等 30 秒，谁先到算谁。
+            ready=""
+            curl_out=""
+            for i in $(seq 0 29); do
+              if [ "$i" -gt 0 ]; then
+                sleep 1
+              fi
+              # 这里在 set -e 下面，用 if 接住单次 curl 失败，别让它把整段脚本
+              # 提前退出——退出判断要留到 30 秒都探测不到的时候。
+              if curl_out=$(curl -sf --max-time 2 http://127.0.0.1:8765/api/auth/status 2>&1); then
+                ready="1"
+                echo
+                echo "healthy after ${i}s"
+                break
+              fi
+            done
+
+            if [ -z "$ready" ]; then
+              echo "ERROR: 等了 30 秒，http://127.0.0.1:8765/api/auth/status 仍未给出健康响应"
+              echo "last curl output: ${curl_out}"
+              docker compose ps
+              docker compose logs --tail 50
+              exit 1
+            fi
+
             echo "deployed: $(python3 -c "import json;print(json.load(open('app/static/build-info.json'))['sha'])")"
             echo "Deploy OK"
