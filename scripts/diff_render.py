@@ -44,9 +44,16 @@ def render_lines(store: dict) -> list[str]:
         )))
     for tid, prog in track_progress(store, sched).items():
         nxt = prog.get("next") or {}
+        # P4-F 把整条流水线那套旧口径（historyCount / completedCount / remaining /
+        # totalCount）从 payload 里删了，指纹跟着换成按遍那套。**`percent` 必须留在
+        # 这里**：它是 (history_done + forward_done) / (history_done + len(queue))，
+        # 是这张指纹里唯一还看得见 `tracks[*].history` 的一列——历史行里有一部分被
+        # 前向排期盖掉、根本不出现在日历行里（`build_schedule` 里 forward wins），
+        # 少了它，一次悄悄吃掉历史条目的迁移就能全身而退。
         lines.append("|".join(str(x) for x in (
-            "progress", tid, prog.get("name"), prog.get("queueLen"), prog.get("historyCount"),
-            prog.get("completedCount"), prog.get("remaining"), prog.get("totalCount"),
+            "progress", tid, prog.get("name"), prog.get("queueLen"),
+            prog.get("roundCount"), prog.get("roundNumber"),
+            prog.get("roundCompletedCount"), prog.get("roundQueueLen"),
             prog.get("percent"), nxt.get("date"),
         )))
     for wk in review_weeks(store, 12, sched):

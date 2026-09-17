@@ -118,10 +118,11 @@ def test_each_merged_course_counts_toward_its_own_track():
     assert {m["trackId"] for m in row["mains"]} == {"A", "B"}
 
     prog = track_progress(store, sched)
-    assert prog["A"]["completedCount"] == 1
-    assert prog["B"]["completedCount"] == 1
-    assert prog["A"]["remaining"] == len(store["tracks"]["A"]["queue"]) - 1
-    assert prog["B"]["remaining"] == len(store["tracks"]["B"]["queue"]) - 1
+    # 并课那天两条轨道各走掉一格——各算一节，不是一天算一节。
+    assert prog["A"]["roundCompletedCount"] == 1
+    assert prog["B"]["roundCompletedCount"] == 1
+    assert prog["A"]["roundQueueLen"] == len(store["tracks"]["A"]["queue"])
+    assert prog["B"]["roundQueueLen"] == len(store["tracks"]["B"]["queue"])
 
 
 def test_merging_is_reversible():

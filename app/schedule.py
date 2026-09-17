@@ -934,9 +934,10 @@ def build_schedule(
 def locate_in_rounds(rounds: list[dict[str, Any]], done: int) -> tuple[int, int]:
     """把「一共完成了几节」摊到各遍上：返回 ``(第几遍, 这一遍里完成了几节)``。
 
-    这就是 spec §5.3 那句「``completedCount`` 改成按遍算」。用户报的
-    「FORGE 完成 24 · 剩 22」是拿一套 46 节课的口径去报 23 集练两遍；摊到
-    ``[22, 19]`` 上，24 就是「第 2 遍 · 2/19」——数字没变，口径对了。
+    页面那行数字就是这么来的。用户报的「FORGE 完成 24 · 剩 22」是拿一套 46 节课的
+    口径去报 23 集练两遍；摊到 ``[22, 19]`` 上，24 就是「第 2 遍 · 2/19」——数字
+    没变，口径对了。**整条流水线那套数（完成 / 剩 / 含历史）已经没有消费方，P4-F
+    连同页面上那句「含历史 N」一起删了**，只有 ``done`` 作为中间量活下来。
     """
     left = done
     for i, rnd in enumerate(rounds):
@@ -950,10 +951,12 @@ def locate_in_rounds(rounds: list[dict[str, Any]], done: int) -> tuple[int, int]
 def track_progress(store: dict[str, Any], schedule: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """
     Track progress = history completed + forward prescribed completions.
-    Freestyle / custom days never count. remaining = unfinished queue items only.
+    Freestyle / custom days never count.
 
-    总量那几个数按**整条流水线**算（各遍相加），口径与 v3 逐字相同；``round*``
-    那几个按**遍**算，页面显示的是后者。
+    报进度的那几个数按**遍**算（``round*``），因为页面显示的就是「第 N 遍 · x/y」。
+    整条流水线那套旧口径（``completedCount`` / ``remaining`` / ``totalCount`` /
+    ``historyCount`` …）P4-F 删了：P4-D 把显示改成按遍之后就没有消费方了，只剩
+    ``percent`` 还在前端当 ``roundPercent`` 的兜底值，所以它留着。
 
     ``archived`` / ``consumedCount`` / ``deletable`` 是 P4-C 的编排界面要的：
     哪条轨道还在排期、已经发出去几格、能不能真删。``deletable`` 的判据是
@@ -984,13 +987,6 @@ def track_progress(store: dict[str, Any], schedule: list[dict[str, Any]] | None 
             if entry.get("trackId") == tid
         )
         done = history_done + forward_done
-        placed = sum(
-            1
-            for row in schedule
-            if not row.get("fromHistory")
-            for entry in row_mains(row)
-            if entry.get("trackId") == tid
-        )
         next_row = next(
             (
                 row
@@ -1002,7 +998,6 @@ def track_progress(store: dict[str, Any], schedule: list[dict[str, Any]] | None 
             None,
         )
         total = history_done + len(q)
-        remaining = max(0, len(q) - forward_done)
         round_no, round_done = locate_in_rounds(rounds, done)
         round_len = len(rounds[round_no - 1].get("queue") or []) if rounds else 0
         editable = open_round(tracks[tid])
@@ -1011,22 +1006,14 @@ def track_progress(store: dict[str, Any], schedule: list[dict[str, Any]] | None 
             "id": tid,
             "name": name,
             "queueLen": len(q),
-            "historyCount": history_done,
-            "forwardCompletedCount": forward_done,
-            "completedCount": done,
-            "placedCount": placed,
-            "remaining": remaining,
-            "totalCount": total,
             "next": next_row,
             "percent": round(100 * done / total, 1) if total else 0,
             "roundCount": len(rounds),
             "roundNumber": round_no,
             "roundQueueLen": round_len,
             "roundCompletedCount": round_done,
-            "roundRemaining": max(0, round_len - round_done),
             "roundPercent": round(100 * round_done / round_len, 1) if round_len else 0,
             "archived": bool(tracks[tid].get("archived")),
-            "playlistId": tracks[tid].get("playlistId"),
             "consumedCount": int(eaten.get(tid, 0)),
             "deletable": not eaten.get(tid, 0) and not hist,
             # P4-D 的队列编辑器要的两个数：**哪一遍**能编、这一遍**从第几格起**

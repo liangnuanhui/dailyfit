@@ -1126,13 +1126,11 @@
         // 按**顺序**取色，不再按 id 特判 A。轨道 id 现在是从片单派生的
         // （`pl-…`），"A" 只是老账号的历史遗留，拿它当配色条件已经没有意义。
         const barClass = i % 2 === 1 ? "ember" : "";
-        const hist =
-          p.historyCount > 0 ? ` · 含历史 ${p.historyCount}` : "";
         return `
         <div class="track">
           <div class="track-top">
             <strong>${escapeHtml(p.name || p.id)}</strong>
-            <span>第 ${p.roundNumber} 遍 · ${p.roundCompletedCount}/${p.roundQueueLen}${hist}</span>
+            <span>第 ${p.roundNumber} 遍 · ${p.roundCompletedCount}/${p.roundQueueLen}</span>
           </div>
           <div class="bar ${barClass}"><i style="width:${pct}%"></i></div>
         </div>`;
