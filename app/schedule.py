@@ -560,7 +560,6 @@ def build_forward_schedule(
             "restReason": rec.get("restReason") or "休息",
             "playlistId": None,
             "playlistName": None,
-            "overridden": False,
             "main": None,
             "mains": [],
             "extrasOnly": bool(extras),

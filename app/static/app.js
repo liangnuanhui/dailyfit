@@ -822,7 +822,9 @@
           ${
             // A 并课 day draws from two playlists, so one pill would mislead.
             row.playlistName && mains.length <= 1
-              ? `<span class="pill">${escapeHtml(row.playlistName)}</span>`
+              ? `<span class="pill" title="${escapeHtml(row.playlistName)}">${escapeHtml(
+                  shortSourceName(row.playlistName)
+                )}</span>`
               : ""
           }
           ${
@@ -1258,7 +1260,7 @@
                   : isRest
                     ? "休息"
                     : row?.playlistName
-                      ? escapeHtml(row.playlistName)
+                      ? escapeHtml(shortSourceName(row.playlistName))
                       : row?.kind === "custom"
                         ? "自选视频"
                         : "—"
