@@ -1,9 +1,7 @@
-"""并课：a date can pull several courses, the mirror of 休息 pulling none."""
+"""并课：a date can take several courses, the mirror of 休息 taking none."""
 
 from datetime import date
 
-from app.days_ops import swap_days
-from app.migrations import consuming_slots
 from app.schedule import (
     build_schedule,
     completed_duration_by_day,
@@ -12,8 +10,22 @@ from app.schedule import (
     practiced_counts,
 )
 
-from tests.test_decoupled_days import kinds, rest, shown
 from tests.test_schedule import base_store
+
+
+def shown(store, date_str):
+    row = find_day(build_schedule(store), date_str)
+    return (row.get("main") or {}).get("id") if row else None
+
+
+def kinds(store):
+    return {r["date"]: r["kind"] for r in build_schedule(store)}
+
+
+def rest(store, date_str):
+    store["days"][date_str] = {"date": date_str, "status": "rest", "restReason": "休息",
+                               "mainOverrideVideoId": None, "extras": [], "completed": False,
+                               "completedAt": None, "note": ""}
 
 
 def merge(store, date_str, count):
@@ -23,9 +35,7 @@ def merge(store, date_str, count):
             "date": date_str,
             "status": "planned",
             "restReason": "",
-            "shiftSchedule": True,
             "mainOverrideVideoId": None,
-            "consumeTrack": None,
             "extras": [],
             "completed": False,
             "completedAt": None,
@@ -35,25 +45,26 @@ def merge(store, date_str, count):
     store["days"][date_str]["courseCount"] = count
 
 
-def full_sequence(store):
-    """Every course in calendar order — a 并课 day contributes more than one."""
+def full_sequence(store, n=12):
+    """The first `n` courses in calendar order — a 并课 day contributes more than one.
+
+    P6 起排课不会收工（一遍练完自动下一遍），所以只比前 `n` 节。"""
     return [
         m["video"]["id"]
         for r in build_schedule(store)
         if r["kind"] == "workout"
         for m in r["mains"]
-    ]
+    ][:n]
 
 
 def test_a_normal_day_holds_exactly_one_course():
     store = base_store()
     row = find_day(build_schedule(store), "2026-07-24")
-    assert row["coursesConsumed"] == 1
+    assert row["turns"] == 1
     assert len(row["mains"]) == 1
     # the singular fields still mirror the first course
     assert row["main"]["id"] == row["mains"][0]["video"]["id"]
-    assert row["trackId"] == row["mains"][0]["trackId"]
-    assert row["scheduledVideoId"] == row["mains"][0]["scheduledVideoId"]
+    assert row["playlistId"] == row["mains"][0]["playlistId"]
     assert row["displayLabel"] == row["mains"][0]["label"]
 
 
@@ -65,7 +76,7 @@ def test_merging_pulls_the_next_course_and_moves_the_plan_earlier():
     merge(store, "2026-07-25", 2)
 
     row = find_day(build_schedule(store), "2026-07-25")
-    assert row["coursesConsumed"] == 2
+    assert row["turns"] == 2
     assert [m["video"]["id"] for m in row["mains"]] == [day2, day3]
     # everything after moves one day earlier; the order itself is untouched
     assert full_sequence(store) == before
@@ -114,8 +125,8 @@ def test_each_merged_course_counts_as_practised():
     )
     sched = build_schedule(store)
     row = find_day(sched, "2026-07-24")
-    # the two courses come off different tracks (the calendar alternates)
-    assert {m["trackId"] for m in row["mains"]} == {"A", "B"}
+    # the two courses come off different playlists (the calendar alternates)
+    assert {m["playlistId"] for m in row["mains"]} == {"yt:PLA", "yt:PLB"}
 
     # 并课那天两节课各算练过一次，不是一天算一节（P5-A3：进度按视频数，
     # 算进哪个片单看视频在哪个片单里，不看它从哪条课表里排出来）。
@@ -138,19 +149,18 @@ def test_merging_more_than_two_has_no_cap():
     store = base_store()
     merge(store, "2026-07-24", 3)
     row = find_day(build_schedule(store), "2026-07-24")
-    assert row["coursesConsumed"] == 3
+    assert row["turns"] == 3
     assert len({m["video"]["id"] for m in row["mains"]}) == 3
 
 
-def test_merging_stops_gracefully_at_the_end_of_the_program():
-    """Asking for more courses than remain must not crash or invent rows."""
+def test_merging_more_courses_than_a_round_holds_starts_the_next_round():
+    """P6 之前这里钉的是「并课要的比剩下的多，就停在课表末尾」。一遍练完自动下一遍，
+    没有末尾了：多出来的那几节就是下一遍的开头。"""
     store = base_store()
-    total = len(store["tracks"]["A"]["queue"]) + len(store["tracks"]["B"]["queue"])
-    merge(store, "2026-07-24", total + 5)
-    sched = build_schedule(store)
-    row = find_day(sched, "2026-07-24")
-    assert row["coursesConsumed"] == total
-    assert len([r for r in sched if r["kind"] == "workout"]) == 1
+    merge(store, "2026-07-24", 6)
+    row = find_day(build_schedule(store), "2026-07-24")
+    assert [m["video"]["id"] for m in row["mains"]] == [
+        "yt:b1", "yt:a1", "yt:b2", "yt:a2", "yt:b1", "yt:a1"]
 
 
 def test_merge_composes_with_rest():
@@ -163,30 +173,6 @@ def test_merge_composes_with_rest():
     # the day after the rest swallows two, so the plan lands back where it started
     assert shown(store, "2026-07-26") == before[2]
     assert full_sequence(store) == before
-
-
-def test_merged_day_occupies_two_queue_slots():
-    store = base_store()
-    merge(store, "2026-07-24", 2)
-    slots = consuming_slots(build_schedule(store))
-    on_day = [s for s in slots if s[0] == "2026-07-24"]
-    assert len(on_day) == 2
-    # each track still indexes its own queue from 0 upward
-    per_track = {}
-    for _d, tid, idx in slots:
-        assert idx == per_track.get(tid, 0)
-        per_track[tid] = idx + 1
-
-
-def test_swapping_a_merged_day_is_refused_with_a_clear_message():
-    store = base_store()
-    merge(store, "2026-07-25", 2)
-    try:
-        swap_days(store, "2026-07-25", "2026-07-27")
-    except ValueError as e:
-        assert "并了课" in str(e)
-    else:
-        raise AssertionError("expected swap to be refused")
 
 
 def test_rest_and_custom_rows_carry_an_empty_or_single_mains_list():
@@ -205,9 +191,7 @@ def test_rest_and_custom_rows_carry_an_empty_or_single_mains_list():
         "date": "2026-07-24",
         "status": "planned",
         "restReason": "",
-        "shiftSchedule": True,
         "mainOverrideVideoId": "yt:x1",
-        "consumeTrack": False,
         "extras": [],
         "completed": False,
         "completedAt": None,
@@ -217,5 +201,5 @@ def test_rest_and_custom_rows_carry_an_empty_or_single_mains_list():
     assert find_day(sched, "2026-07-25")["mains"] == []
     custom = find_day(sched, "2026-07-24")
     assert len(custom["mains"]) == 1
-    assert custom["mains"][0]["trackId"] is None
+    assert custom["mains"][0]["playlistId"] is None
     assert all("mains" in r for r in sched)

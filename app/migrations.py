@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Any
 
-STORE_VERSION = 6
+STORE_VERSION = 7
 
 # 一个片单要被队列覆盖到这个比例，才算「这条轨道是从它来的」（v4，spec §5.4）。
 PLAYLIST_COVERAGE = 0.9
@@ -36,31 +36,10 @@ def namespaced_video_id(value: Any) -> Any:
 
 
 def consuming_slots(schedule: list[dict[str, Any]]) -> list[tuple[str, str, int]]:
-    """
-    ``(date, trackId, index)`` for every course pulled off a track queue.
+    """``(date, trackId, index)``：旧引擎的行上，每一格被吃掉的课。P6 起只有 v1 → v2 用它。"""
+    from app.legacy_tracks import consuming_slots as legacy
 
-    ``index`` counts courses drawn from that track, from 0. Since store v4 a track is
-    a stack of rounds, so that number is a position on the **concatenated** stream —
-    ``app/schedule.py`` 的 ``track_slots()`` 把它翻译回「某一遍的某个下标」。
-    A 并课 date appears once per course it pulls; 自定义主课 rows never consume.
-
-    **一格都不许漏，漏一格之后的每一格都是错的。** 这里数的是
-    ``row_consumed_tracks(row)``，不是 ``row_mains(row)``：顺延那天吃掉一格却
-    不出任何一节课，用 ``mains`` 数就一次都不循环，该轨道之后的所有下标整体
-    偏早一格（spec §12.1，P4-D 还的那笔债）。顺延日现在把它吃掉的那一格记在
-    行的 ``consumedSlots`` 里，``row_consumed_tracks`` 两种都认。
-    """
-    from app.schedule import row_consumed_tracks
-
-    counters: dict[str, int] = {}
-    out: list[tuple[str, str, int]] = []
-    for row in schedule:
-        # A 并课 day consumes several slots, so it appears here more than once.
-        for tid in row_consumed_tracks(row):
-            idx = counters.get(tid, 0)
-            counters[tid] = idx + 1
-            out.append((row["date"], tid, idx))
-    return out
+    return legacy(schedule)
 
 
 def migrate_date_pins_to_queue(store: dict[str, Any]) -> dict[str, int]:
@@ -80,7 +59,8 @@ def migrate_date_pins_to_queue(store: dict[str, Any]) -> dict[str, int]:
 
     The calendar is identical before and after; only the representation changes.
     """
-    from app.schedule import build_forward_schedule
+    # 按 v1 的规则模拟：P6 之后 `app.schedule` 已经不认轨道了。
+    from app.legacy_tracks import build_forward_schedule
 
     days = store.get("days") or {}
     tracks = store.get("tracks", {})
@@ -245,7 +225,7 @@ def migrate_tracks_into_rounds(store: dict[str, Any]) -> dict[str, int]:
     ``done`` 因此只有一个意思：**封存，不许再往里编排**（spec §7）。最后一遍是
     敞开的那一遍。
     """
-    from app.schedule import track_rounds
+    from app.legacy_tracks import track_rounds
 
     stats = {"tracks": 0, "rounds": 0, "playlistIds": 0}
     for track in (store.get("tracks") or {}).values():
@@ -522,21 +502,163 @@ def migrate_history_into_days(store: dict[str, Any]) -> dict[str, Any]:
     return stats
 
 
-def run_migrations(store: dict[str, Any]) -> dict[str, Any] | None:
-    """Apply pending migrations in order. Returns stats, or None if up to date."""
+# 还没固定的日子上，P6 之后不再有含义的字段。
+_V7_DROPPED_DAY_KEYS = ("shiftSchedule", "consumeTrack")
+
+
+def has_track_shape(store: dict[str, Any]) -> bool:
+    """store 里还留着轨道那一套键吗？"""
+    settings = store.get("settings") or {}
+    return "tracks" in store or "trackOrder" in settings or "trackOrderPrefix" in settings
+
+
+def migrate_tracks_into_playlists(store: dict[str, Any]) -> dict[str, Any]:
+    """v6 → v7：去掉轨道，排课直接按片单（P6 spec §7.2）。
+
+    1. **跟练**：被一条没「不练了」（``archived``）的轨道用 ``playlistId`` 指着的片单 →
+       ``following: True``，其余 ``False``。每个片单补一个空的 ``excluded``。
+    2. **排列**：``trackOrder`` 里每个轨道 id 换成它的 ``playlistId``，保留重复和先后。
+       跟练中、却一次都不在排列里的片单（``trackOrder`` 之外的「幽灵轨道」指着的）
+       接到末尾：跟练和在排列里是同一件事，否则它开着跟练却永远排不到。
+    3. **没关联片单的轨道**：没法映射，从排列里去掉；名字和它还没排出去的课记进统计，
+       **不猜**它该关联哪个片单。「还没排出去」= 旧流水线上、已固定的日子用掉的格子之后的
+       那些（数的是固定记录，不是今天的日期）。
+    4. 删掉 ``tracks``、``trackOrder``、``trackOrderPrefix``。v6 挪进
+       ``tracks[tid].historyConflicts`` 的东西不丢，搬到 ``settings.legacyHistoryConflicts``。
+    5. **已固定的日子一个字节不动。** 还没固定的日子：「跳过」（休息 + ``shiftSchedule:
+       False``）改成普通休息，理由写着「跳过」的改成「休息」；``shiftSchedule`` /
+       ``consumeTrack`` 删掉。``consumeTrack: True`` 还带着改主课视频的（「替换课表里这节」，
+       正常情况下 ``normalize_day_pin`` 不会让它留下来）换成 ``takesTurn: True``——它本来
+       就占着那天的轮转位置。休息、并课、改主课视频、打卡、备注、加练原样保留。
+
+    **幂等，不读今天的日期。** 第二次跑时轨道那套键已经不在了，跟练和排列都不再被改写
+    （``following`` / ``excluded`` 只在缺席时补）。
+    """
+    from app.legacy_tracks import track_queue
+
+    stats: dict[str, Any] = {
+        "following": [], "notFollowing": [], "playlistOrder": [], "appendedToOrder": [],
+        "unlinkedTracks": [], "archivedTracks": [],
+        "days": {"skipToRest": 0, "skipReasonRenamed": 0, "shiftScheduleDropped": 0,
+                 "consumeTrackDropped": 0, "consumeTrackToTakesTurn": 0,
+                 "restKept": 0, "courseCountKept": 0, "overrideKept": 0,
+                 "completedKept": 0, "noteKept": 0, "extrasKept": 0},
+    }
+    playlists = store.setdefault("library", {}).setdefault("playlists", {})
+    settings = store.setdefault("settings", {})
+    days = store.get("days") or {}
+    tracks = store.get("tracks") or {}
+    legacy = has_track_shape(store)
+
+    if legacy:
+        pointed = {t.get("playlistId") for t in tracks.values()
+                   if t.get("playlistId") and not t.get("archived")}
+        for pid, playlist in playlists.items():
+            playlist.setdefault("following", pid in pointed)
+        stats["archivedTracks"] = [t.get("name") or tid for tid, t in tracks.items()
+                                   if t.get("archived")]
+
+        settled_slots: dict[str, int] = {}
+        for rec in days.values():
+            settled = rec.get("settled") if isinstance(rec, dict) else None
+            if not isinstance(settled, dict):
+                continue
+            for slot in settled.get("slots") or []:
+                if isinstance(slot, dict) and slot.get("trackId"):
+                    settled_slots[slot["trackId"]] = settled_slots.get(slot["trackId"], 0) + 1
+
+        order: list[str] = []
+        for tid in settings.get("trackOrder") or []:
+            track = tracks.get(tid) or {}
+            pid = track.get("playlistId")
+            if pid and pid in playlists and not track.get("archived"):
+                order.append(pid)
+        for tid, track in tracks.items():
+            if track.get("playlistId") and track["playlistId"] in playlists:
+                continue
+            if track.get("archived"):
+                continue
+            stats["unlinkedTracks"].append({
+                "id": tid, "name": track.get("name") or tid,
+                "inOrder": tid in (settings.get("trackOrder") or []),
+                "unsent": track_queue(track)[settled_slots.get(tid, 0):],
+            })
+        for pid, playlist in playlists.items():
+            if playlist.get("following") and pid not in order:
+                order.append(pid)
+                stats["appendedToOrder"].append(pid)
+        settings["playlistOrder"] = order
+
+        conflicts = [{**c, "trackId": tid} for tid, t in tracks.items()
+                     for c in t.get("historyConflicts") or [] if isinstance(c, dict)]
+        if conflicts:
+            settings.setdefault("legacyHistoryConflicts", []).extend(conflicts)
+
+        store.pop("tracks", None)
+        settings.pop("trackOrder", None)
+        settings.pop("trackOrderPrefix", None)
+
+    settings.setdefault("playlistOrder", [])
+    for pid, playlist in playlists.items():
+        playlist.setdefault("following", False)
+        playlist.setdefault("excluded", [])
+        (stats["following"] if playlist["following"] else stats["notFollowing"]).append(pid)
+    stats["playlistOrder"] = list(settings["playlistOrder"])
+
+    counts = stats["days"]
+    for rec in days.values():
+        if not isinstance(rec, dict) or rec.get("settled") is not None:
+            continue
+        if rec.get("status") == "rest" and rec.get("shiftSchedule") is False:
+            counts["skipToRest"] += 1
+            if rec.get("restReason") == "跳过":
+                rec["restReason"] = "休息"
+                counts["skipReasonRenamed"] += 1
+        if rec.get("consumeTrack") is True and rec.get("mainOverrideVideoId"):
+            rec["takesTurn"] = True
+            counts["consumeTrackToTakesTurn"] += 1
+        if "shiftSchedule" in rec:
+            rec.pop("shiftSchedule")
+            counts["shiftScheduleDropped"] += 1
+        if "consumeTrack" in rec:
+            rec.pop("consumeTrack")
+            counts["consumeTrackDropped"] += 1
+        counts["restKept"] += rec.get("status") == "rest"
+        counts["courseCountKept"] += bool(rec.get("courseCount") and rec["courseCount"] != 1)
+        counts["overrideKept"] += bool(rec.get("mainOverrideVideoId"))
+        counts["completedKept"] += bool(rec.get("completed"))
+        counts["noteKept"] += bool(rec.get("note"))
+        counts["extrasKept"] += bool(rec.get("extras"))
+    return stats
+
+
+def run_migrations(store: dict[str, Any], *, stop_at: int = STORE_VERSION) -> dict[str, Any] | None:
+    """Apply pending migrations in order. Returns stats, or None if up to date.
+
+    ``stop_at`` 只给迁移测试用：v7 之前的每一步都在轨道的形状上验「日历不动」，得停在
+    v6、用冻结的旧引擎（``app/legacy_tracks.py``）去读。
+    """
     version = int(store.get("version") or 1)
-    if version >= STORE_VERSION:
-        return None
-    stats: dict[str, Any] = {"from": version, "to": STORE_VERSION}
-    if version < 2:
-        stats["dropDatePins"] = migrate_date_pins_to_queue(store)
-    if version < 3:
-        stats["namespaceIds"] = migrate_namespace_video_ids(store)
-    if version < 4:
-        stats["tracksIntoRounds"] = migrate_tracks_into_rounds(store)
-    if version < 5:
-        stats["namespaceHistoryIds"] = migrate_history_video_ids(store)
-    if version < 6:
-        stats["historyIntoDays"] = migrate_history_into_days(store)
-    store["version"] = STORE_VERSION
+    target = min(stop_at, STORE_VERSION)
+    if version >= target:
+        # `meta.version` 是库级的（交接文档 §8）：owner 迁移到 v7 之后，别的用户的 store
+        # 读出来就已经标着 v7，迁移不会再为它跑。v7 删的是轨道，一个带着轨道的 store
+        # 被当成 v7 读，排课就空了。所以按形状再认一次；v7 迁移是幂等的。
+        if target < 7 or not has_track_shape(store):
+            return None
+        return {"from": version, "to": STORE_VERSION,
+                "tracksIntoPlaylists": migrate_tracks_into_playlists(store)}
+    stats: dict[str, Any] = {"from": version, "to": target}
+    steps = (
+        (2, "dropDatePins", migrate_date_pins_to_queue),
+        (3, "namespaceIds", migrate_namespace_video_ids),
+        (4, "tracksIntoRounds", migrate_tracks_into_rounds),
+        (5, "namespaceHistoryIds", migrate_history_video_ids),
+        (6, "historyIntoDays", migrate_history_into_days),
+        (7, "tracksIntoPlaylists", migrate_tracks_into_playlists),
+    )
+    for to, key, step in steps:
+        if version < to <= target:
+            stats[key] = step(store)
+    store["version"] = target
     return stats

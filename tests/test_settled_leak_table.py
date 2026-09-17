@@ -20,7 +20,13 @@ spec §1.2（P4 那五道闸各自拦的操作）和 §1.3（回头改某一个�
 
 **只允许动的那一天**：打卡、备注、加练、改主课视频这几件事，spec §6 允许它们改
 **被操作的那一天本身**的记录。探针用 `allow=` 点名那一天，其他已固定的日子照样
-逐字节比。计划类操作在已固定的日子上必须 409，并且整份 store 一个字节都不许变。
+逐字节比。计划类操作在已固定的日子上必须 409（请求体不合法的 400），并且整份 store
+一个字节都不许变。
+
+**P6**：轨道路由和「补回」删了，表里跟着去掉；新增的 `PATCH /api/playlists/{pid}` 登记了
+开关跟练、改勾选。P6-A 验收 §11 第 4 条点名的每一种操作（开关跟练、改排列、改勾选、
+休息、改主课视频、交换）都是表里的一行，而且带着 `_future_course_changed`：探针必须
+**真的改到了未来**，才证明「过去一格不变」不是因为什么都没做。
 """
 
 from __future__ import annotations
@@ -31,8 +37,7 @@ from typing import Any, Callable
 
 from app import models
 from app.api import library as library_routes
-from app.schedule import build_schedule, settled_of, track_queue
-from app.settle import missed_days
+from app.schedule import build_schedule, settled_of
 from tests.boot import Boot, patched
 from tests.test_api_routes import _registered
 from tests.test_settle_past import real_shaped
@@ -45,13 +50,14 @@ def _d(n: int) -> str:
 
 
 # real_shaped() 的形状（开练日 = 30 天前，s = -30）：
-PAST_WORKOUT = _d(-20)          # 普通训练日、没打卡（= spec §1.3 的 08-01）
+PAST_WORKOUT = _d(-20)          # 普通训练日、没打卡（= P5 spec §1.3 的 08-01）
 PAST_WORKOUT_2 = _d(-18)        # 另一个普通训练日
-PAST_REST = _d(-29)             # 休息·顺延（= spec §1.3 的 07-25）
+PAST_REST = _d(-29)             # 休息（= P5 spec §1.3 的 07-25）
 PAST_CHECKED = _d(-28)          # 打过卡的训练日
 FUTURE, FUTURE_2 = _d(3), _d(4)
 
 NEW_VIDEO = {"id": "yt:new", "title": "NEW", "durationSec": 900}
+PLA, PLB, PLR = "yt%3APLA", "yt%3APLB", "yt%3APLR"
 
 
 class Probe:
@@ -66,18 +72,23 @@ class Probe:
         self.status, self.allow, self.check, self.patch = status, allow, check, patch
 
 
-def _queues_unchanged(before: dict, after: dict) -> None:
-    for tid, tr in before["tracks"].items():
-        assert track_queue(after["tracks"][tid]) == track_queue(tr), tid
-
-
 def _override_only_that_day(before: dict, after: dict) -> None:
-    """改主课视频：只改这一天的记录，不动课表、不还格子（spec §6）。"""
-    _queues_unchanged(before, after)
+    """改主课视频：只改这一天的记录（P5 spec §6）。"""
     slot = settled_of(after["days"][PAST_WORKOUT])["slots"][0]
     assert slot["videoId"] == "yt:new", slot
     old = settled_of(before["days"][PAST_WORKOUT])["slots"][0]
     assert {**slot, "videoId": old["videoId"]} == old
+
+
+def _future_course_changed(day: str):
+    """探针能过，不能是因为它什么都没做：从 `day` 起两周里至少有一天的课真的变了。"""
+    def check(before: dict, after: dict) -> None:
+        def courses(store):
+            return [(r["date"], r.get("kind"),
+                     tuple((m.get("video") or {}).get("id") for m in r.get("mains") or []))
+                    for r in build_schedule(store) if day <= r["date"] < _d(14)]
+        assert courses(after) != courses(before), f"{day} 起的课一节没变，探针什么都没测到"
+    return check
 
 
 def _still_settled(day: str):
@@ -92,10 +103,6 @@ def _fake_parse(url, library=None):
 
 def _fake_enrich(videos, limit=None):
     return [{**v, "durationSec": 321} for v in videos]
-
-
-def _missed(store: dict) -> list[str]:
-    return missed_days(store)[:3]
 
 
 # ---------------------------------------------------------------------------
@@ -132,12 +139,11 @@ LEAK_TABLE: dict[tuple[str, str], list[Probe]] = {
     # --- 片库 ---
     ("POST", "/api/library/import"): [
         Probe("§1.2 P4-A 导入一个新片单", "POST", "/api/library/import",
-              {"videos": [NEW_VIDEO], "action": "append_track", "enrichDurations": False,
+              {"videos": [NEW_VIDEO], "enrichDurations": False,
                "playlist": {"id": "yt:PLnew", "title": "新片单"}}),
-        Probe("§1.2 P4-D 替换轨道剩下的（replace_track_remaining）", "POST",
-              "/api/library/import",
-              {"videos": [NEW_VIDEO], "action": "replace_track_remaining",
-               "trackId": "B", "enrichDurations": False}),
+        Probe("往跟练中的片单里重新导入（多一节课）", "POST", "/api/library/import",
+              {"videos": [NEW_VIDEO], "enrichDurations": False,
+               "playlist": {"id": "yt:PLB", "title": "HIIT"}}),
         Probe("只进片库", "POST", "/api/library/import",
               {"videos": [NEW_VIDEO], "enrichDurations": False}),
     ],
@@ -147,23 +153,14 @@ LEAK_TABLE: dict[tuple[str, str], list[Probe]] = {
 
     # --- 日子：spec §1.3 那张表逐行 ---
     ("PATCH", "/api/days/{date_str}"): [
-        Probe("§1.3 改成「休息·顺延」", "PATCH", f"/api/days/{PAST_WORKOUT}",
-              {"status": "rest", "restReason": "休息", "shiftSchedule": True,
-               "completed": False}, status=409),
+        Probe("§1.3 改成「休息」", "PATCH", f"/api/days/{PAST_WORKOUT}",
+              {"status": "rest", "restReason": "休息", "completed": False}, status=409),
         Probe("§1.3 改成「并课 ×2」", "PATCH", f"/api/days/{PAST_WORKOUT}",
               {"courseCount": 2}, status=409),
         Probe("§1.3 过去的休息日「取消休息」", "PATCH", f"/api/days/{PAST_REST}",
-              {"status": "planned", "restReason": "", "shiftSchedule": True}, status=409),
-        Probe("§1.3「改主课」·不占课表", "PATCH", f"/api/days/{PAST_WORKOUT}",
-              {"overrideVideo": NEW_VIDEO, "mainOverrideVideoId": "yt:new",
-               "consumeTrack": False},
-              allow=PAST_WORKOUT, check=_override_only_that_day),
-        Probe("§1.3 改成「跳过」", "PATCH", f"/api/days/{PAST_WORKOUT}",
-              {"status": "rest", "restReason": "跳过", "shiftSchedule": False,
-               "completed": False}, status=409),
-        Probe("§1.3「替换课表里这节」", "PATCH", f"/api/days/{PAST_WORKOUT}",
-              {"overrideVideo": NEW_VIDEO, "mainOverrideVideoId": "yt:new",
-               "consumeTrack": True},
+              {"status": "planned", "restReason": ""}, status=409),
+        Probe("§1.3「改主课视频」", "PATCH", f"/api/days/{PAST_WORKOUT}",
+              {"overrideVideo": NEW_VIDEO, "mainOverrideVideoId": "yt:new"},
               allow=PAST_WORKOUT, check=_override_only_that_day),
         Probe("§1.3 只补打卡", "PATCH", f"/api/days/{PAST_WORKOUT}", {"completed": True},
               allow=PAST_WORKOUT),
@@ -172,62 +169,66 @@ LEAK_TABLE: dict[tuple[str, str], list[Probe]] = {
               check=_still_settled(PAST_CHECKED)),
         Probe("拆课（并课那天改回 1 节）", "PATCH", f"/api/days/{_d(-25)}",
               {"courseCount": 1}, status=409),
-        Probe("单独改 consumeTrack", "PATCH", f"/api/days/{PAST_WORKOUT}",
-              {"consumeTrack": False}, status=409),
+        Probe("单独清掉过去某天的改主课视频", "PATCH", f"/api/days/{_d(-23)}",
+              {"mainOverrideVideoId": None}, status=409),
+        Probe("P6 删掉的字段（跳过 / 占不占课表）", "PATCH", f"/api/days/{FUTURE}",
+              {"shiftSchedule": False}, status=400),
         Probe("备注", "PATCH", f"/api/days/{PAST_WORKOUT}", {"note": "补记"},
               allow=PAST_WORKOUT),
         Probe("加练", "PATCH", f"/api/days/{PAST_WORKOUT}",
               {"addExtra": {"videoId": "yt:x1", "id": "yt:x1", "title": "X1",
                             "durationSec": 300}}, allow=PAST_WORKOUT),
-        Probe("今天（没打卡）改成休息", "PATCH", f"/api/days/{_d(0)}",
-              {"status": "rest", "shiftSchedule": True}),
+        Probe("P6 今天（没打卡）休息", "PATCH", f"/api/days/{_d(0)}",
+              {"status": "rest", "restReason": "休息"}, check=_future_course_changed(_d(0))),
+        Probe("P6 未来休息", "PATCH", f"/api/days/{FUTURE}",
+              {"status": "rest", "restReason": "休息"}, check=_future_course_changed(FUTURE_2)),
+        Probe("P6 未来改主课视频（跟练中片单的课）", "PATCH", f"/api/days/{FUTURE}",
+              {"overrideVideo": {"id": "yt:b30"}, "mainOverrideVideoId": "yt:b30"},
+              check=_future_course_changed(FUTURE)),
+        Probe("P6 未来改主课视频（不跟练的片单）", "PATCH", f"/api/days/{FUTURE}",
+              {"overrideVideo": {"id": "yt:new"}, "mainOverrideVideoId": "yt:new"},
+              check=_future_course_changed(FUTURE_2)),
         Probe("今天打卡", "PATCH", f"/api/days/{_d(0)}", {"completed": True}),
-        Probe("未来改成并课", "PATCH", f"/api/days/{FUTURE}", {"courseCount": 2}),
+        Probe("P6 未来并课", "PATCH", f"/api/days/{FUTURE}", {"courseCount": 2},
+              check=_future_course_changed(FUTURE)),
     ],
     ("POST", "/api/days/swap"): [
         Probe("§1.3 交换两个过去的训练日", "POST", "/api/days/swap",
               {"dateA": PAST_WORKOUT, "dateB": PAST_WORKOUT_2}, status=409),
         Probe("过去和未来交换", "POST", "/api/days/swap",
               {"dateA": PAST_WORKOUT, "dateB": FUTURE}, status=409),
-        Probe("两个未来的日子交换", "POST", "/api/days/swap",
-              {"dateA": FUTURE, "dateB": FUTURE_2}),
+        Probe("P6 两个未来的日子交换", "POST", "/api/days/swap",
+              {"dateA": FUTURE, "dateB": FUTURE_2}, check=_future_course_changed(FUTURE)),
+        Probe("P6 今天和未来的休息日交换", "POST", "/api/days/swap",
+              {"dateA": _d(0), "dateB": _d(5)}, check=_future_course_changed(_d(0))),
     ],
     ("POST", "/api/days/complete"): [
         Probe("§1.3 只补打卡（complete 路由）", "POST", "/api/days/complete",
               {"date": PAST_WORKOUT}, allow=PAST_WORKOUT),
         Probe("今天打卡（complete 路由）", "POST", "/api/days/complete", {"date": _d(0)}),
     ],
-    ("POST", "/api/days/restore"): [
-        Probe("§6.1 补回错过的课", "POST", "/api/days/restore",
-              lambda s: {"dates": _missed(s)}),
-        Probe("补回一个不是错过的日子", "POST", "/api/days/restore",
-              {"dates": [PAST_CHECKED]}, status=409),
-    ],
 
-    # --- 编排：spec §1.2 ---
+    # --- 编排：P5 spec §1.2 那几道闸拦的操作，P6 换成片单之后的样子 ---
     ("PATCH", "/api/settings"): [
-        Probe("§1.2 P4-C 调换顺序", "PATCH", "/api/settings", {"trackOrder": ["A", "B"]}),
+        Probe("§1.2 P4-C 调换顺序", "PATCH", "/api/settings",
+              {"playlistOrder": ["yt:PLA", "yt:PLB"]}, check=_future_course_changed(_d(0))),
         Probe("§1.2 P4-C 重复一个片单", "PATCH", "/api/settings",
-              {"trackOrder": ["B", "A", "A"]}),
+              {"playlistOrder": ["yt:PLB", "yt:PLA", "yt:PLA"]},
+              check=_future_course_changed(_d(1))),
         Probe("§1.2 P4-E 改排课模式", "PATCH", "/api/settings",
-              {"scheduleMode": "sequential"}),
+              {"scheduleMode": "sequential"}, check=_future_course_changed(_d(0))),
         Probe("挪开练日", "PATCH", "/api/settings", {"startDate": _d(-10)}, status=409),
     ],
-    ("POST", "/api/tracks"): [Probe("新建空轨道", "POST", "/api/tracks", {"name": "新轨道"})],
-    ("PATCH", "/api/tracks/{tid}"): [
-        Probe("§1.2 P4-C 归档一个片单", "PATCH", "/api/tracks/A", {"archived": True}),
-        Probe("改名", "PATCH", "/api/tracks/A", {"name": "改过名"}),
-    ],
-    ("DELETE", "/api/tracks/{tid}"): [
-        Probe("删一个练过的片单", "DELETE", "/api/tracks/A", status=409)],
-    ("POST", "/api/tracks/{tid}/rounds"): [
-        Probe("开新一遍", "POST", "/api/tracks/B/rounds", {}),
-        Probe("标记为已练 2 节", "POST", "/api/tracks/A/rounds", {"skipCourses": 2}),
-        Probe("跳到下一遍", "POST", "/api/tracks/A/rounds", {"skipRemaining": True}),
-    ],
-    ("PATCH", "/api/tracks/{tid}/rounds/current"): [
-        Probe("队列编辑器：往当前这遍加课", "PATCH", "/api/tracks/B/rounds/current",
-              lambda s: {"queue": s["tracks"]["B"]["rounds"][-1]["queue"] + ["yt:new"]}),
+    ("PATCH", "/api/playlists/{pid}"): [
+        Probe("§1.2 P4-C 关掉跟练（旧：归档）", "PATCH", f"/api/playlists/{PLA}",
+              {"following": False}, check=_future_course_changed(_d(1))),
+        Probe("P6 打开跟练（旧：新建轨道）", "PATCH", f"/api/playlists/{PLR}",
+              {"following": True}, check=_future_course_changed(_d(2))),
+        Probe("§1.2 P4-D 改勾选（旧：替换课表剩下的）", "PATCH", f"/api/playlists/{PLB}",
+              {"excluded": [f"yt:b{i}" for i in range(1, 11)]},
+              check=_future_course_changed(_d(0))),
+        Probe("关掉一个本来就没跟练的片单", "PATCH", f"/api/playlists/{PLR}",
+              {"following": False}),
     ],
 }
 
@@ -238,20 +239,18 @@ def _settled_view(store: dict) -> dict[str, dict]:
 
 
 def _lines(store: dict) -> dict[str, tuple]:
-    """每一天的「课」：排到了什么、消耗了几格、是什么日子、打没打卡。
+    """每一天的「课」：排到了什么、占几个轮转位置、是什么日子、打没打卡。
 
-    **不含**标题 / 时长 / 片单名 / 标签：补时长、改片单名改的是片库和轨道的元数据，
-    过去那几天跟着显示新名字、新时长是对的——它们没有换课。`render_lines` 那套全列
-    指纹用在「不做任何改动时逐行不变」的验收上（`tests/test_settle_past.py`）。
+    **不含**标题 / 时长 / 片单名 / 标签：补时长、改片单名改的是片库的元数据，过去那几天
+    跟着显示新名字、新时长是对的——它们没有换课。
     """
     return {
         r["date"]: (
-            r.get("kind"), r.get("status"), r.get("restReason"), r.get("trackId"),
-            r.get("scheduledVideoId"), r.get("overridden"), r.get("consumesTrack"),
-            (r.get("main") or {}).get("id"),
-            tuple((m.get("trackId"), m.get("scheduledVideoId")) for m in r.get("mains") or []),
-            r.get("coursesConsumed"), r.get("completed"), r.get("shiftSchedule"),
-            tuple((x.get("trackId"), x.get("videoId")) for x in r.get("consumedSlots") or []),
+            r.get("kind"), r.get("status"), r.get("restReason"), r.get("playlistId"),
+            r.get("overridden"), r.get("turns"), (r.get("main") or {}).get("id"),
+            tuple((m.get("playlistId"), (m.get("video") or {}).get("id"))
+                  for m in r.get("mains") or []),
+            r.get("completed"),
         )
         for r in build_schedule(store)
     }
@@ -273,11 +272,17 @@ def test_every_registered_route_has_a_probe():
 
 def test_spec_rows_1_2_and_1_3_are_all_in_the_table():
     names = " ".join(p.name for probes in LEAK_TABLE.values() for p in probes)
-    for row in ("§1.2 P4-A", "§1.2 P4-C 调换", "§1.2 P4-C 重复", "§1.2 P4-C 归档",
+    # P6：「跳过」和「替换课表里这节」随轨道删了（P6 spec §4.5、§9 第 1 条），两种改主课
+    # 视频只剩一种；归档 → 关掉跟练，替换课表剩下的 → 改勾选。
+    for row in ("§1.2 P4-A", "§1.2 P4-C 调换", "§1.2 P4-C 重复", "§1.2 P4-C 关掉跟练",
                 "§1.2 P4-D", "§1.2 P4-E",
-                "§1.3 改成「休息·顺延」", "§1.3 改成「并课 ×2」", "§1.3 过去的休息日",
-                "§1.3「改主课」·不占课表", "§1.3 改成「跳过」", "§1.3「替换课表里这节」",
+                "§1.3 改成「休息」", "§1.3 改成「并课 ×2」", "§1.3 过去的休息日",
+                "§1.3「改主课视频」",
                 "§1.3 交换两个过去的训练日", "§1.3 只补打卡"):
+        assert row in names, row
+    # P6-A 验收 §11 第 4 条点名的：开关跟练、改排列、改勾选、休息、改主课视频、交换
+    for row in ("关掉跟练", "打开跟练", "调换顺序", "改勾选", "未来休息", "未来改主课视频",
+                "两个未来的日子交换"):
         assert row in names, row
 
 
@@ -305,7 +310,7 @@ def test_no_probe_changes_a_settled_day():
                 if probe.status is not None and status != probe.status:
                     failures.append(f"{tag}: 状态码 {status}，期望 {probe.status}：{resp}")
                     continue
-                if status == 409:
+                if status in (400, 409):
                     if after != before:
                         failures.append(f"{tag}: 409 了却改了 store")
                     continue
@@ -315,10 +320,7 @@ def test_no_probe_changes_a_settled_day():
                 for d, rec in settled_before.items():
                     if d == probe.allow:
                         continue
-                    # 补回只许在被补的那几天上翻 `restored`，课一格不动
                     got = dict(settled_after.get(d) or {})
-                    if key == ("POST", "/api/days/restore") and got:
-                        got["restored"] = rec["restored"]
                     if got != rec:
                         failures.append(f"{tag}: {d} 的固定记录变了")
                     if lines_after.get(d) != lines_before.get(d):
@@ -331,24 +333,12 @@ def test_no_probe_changes_a_settled_day():
     assert not failures, "\n".join(failures)
 
 
-def test_the_restore_probe_really_restores_something():
-    """探针能过，不能是因为它什么都没做。"""
-    with Boot(seed=_seed) as app:
-        store = app.store()
-        dates = _missed(store)
-        assert len(dates) == 3, dates
-        status, resp = app.request("POST", "/api/days/restore", {"dates": dates})
-        assert status == 200, resp
-        assert resp["restoreStats"]["inserted"] >= 1, resp["restoreStats"]
-        assert not set(dates) & set(missed_days(app.store()))
-
-
 def test_the_table_bites_without_settling():
-    """反面：同一个「调换顺序」，如果过去**没有**固定、又绕过了 `set_track_order`，
-    表里的比较就会报出改写。证明这张表的比较方法咬得住，不是永远绿。"""
+    """反面：同一个「调换顺序」，如果过去**没有**固定，表里的比较就会报出改写。
+    证明这张表的比较方法咬得住，不是永远绿。"""
     store = real_shaped()
     before = _lines(store)
-    store["settings"]["trackOrder"] = ["A", "B"]
+    store["settings"]["playlistOrder"] = ["yt:PLA", "yt:PLB"]
     after = _lines(store)
     past = [d for d in before if d < _d(0)]
     assert any(after.get(d) != before[d] for d in past)

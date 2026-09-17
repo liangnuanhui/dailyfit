@@ -82,40 +82,32 @@ def lock_is_free(timeout: float = 5.0) -> bool:
 # ---------------------------------------------------------------------------
 
 
+PLAYLIST_A = "yt:PLA"
+PLAYLIST_B = "yt:PLB"
+
+
 def ab_store() -> dict:
-    """一个**已有用户**的 store：两条轨道 A / B，`trackOrder` 是 `["B", "A"]`。
+    """一个**已有用户**的 store：片库里两个跟练中的片单，排列是 `[B, A]`。
 
-    这曾经是 `models.DEFAULT_STORE` 的内容，每个新 store 一出生就带着它。
-    P4-A 把它从默认值里拿掉了（那两个名字是原主人的 YouTube 播放列表名，新用户
-    没道理拿到），于是需要它的测试就在这里显式地要一份。
-
-    **这不是「默认值换了个地方放」**：它现在的身份是「一个已经在用的用户长什么
-    样」，下面那些 HTTP 用例要的正是这个——一个有轨道、有数据的账号。
+    P4-A 之前这是 `models.DEFAULT_STORE` 的内容（两条写死名字的轨道），P6 之前是两条
+    轨道 A / B。它现在的身份是「一个已经在用的用户长什么样」：下面那些 HTTP 用例要的
+    正是一个有片单、有数据的账号。
     """
     store = models.empty_store()
     store["settings"]["startDate"] = "2026-07-24"
-    store["settings"]["trackOrder"] = ["B", "A"]
-    store["tracks"] = {
-        "A": _track("A", "FORGE"),
-        "B": _track("B", "Level Up → HIIT Hard"),
+    store["settings"]["playlistOrder"] = [PLAYLIST_B, PLAYLIST_A]
+    store["library"]["playlists"] = {
+        PLAYLIST_A: playlist(PLAYLIST_A, "FORGE"),
+        PLAYLIST_B: playlist(PLAYLIST_B, "Level Up → HIIT Hard"),
     }
     return store
 
 
-def _track(tid: str, name: str, queue: list | None = None) -> dict:
-    """store v4 的轨道：一叠「遍」，不再是一条扁平队列（P4-B）。"""
-    return {
-        "id": tid, "name": name, "playlistId": None, "archived": False,
-        "rounds": [{"n": 1, "queue": list(queue or []), "cursor": 0,
-                    "done": False, "finishedAt": None}],
-    }
-
-
-def track_queue_of(store: dict, tid: str) -> list:
-    """各遍首尾相接的那条流水线——老 `tracks[tid]["queue"]` 的替身。"""
-    from app.schedule import track_queue
-
-    return track_queue(store["tracks"][tid])
+def playlist(pid: str, title: str, video_ids: list | None = None,
+             following: bool = True) -> dict:
+    """store v7 的片单：视频列表 + 跟练开关 + 取消勾选的节。"""
+    return {"id": pid, "title": title, "url": "", "videoIds": list(video_ids or []),
+            "following": following, "excluded": []}
 
 
 def seed_two_videos() -> None:
@@ -136,12 +128,12 @@ def seed_two_videos() -> None:
             "dayLabel": None,
             "sourceName": "A",
         }
-    store["tracks"]["A"]["rounds"][0]["queue"] = ["yt:a1", "yt:a2"]
+    store["library"]["playlists"][PLAYLIST_A]["videoIds"] = ["yt:a1", "yt:a2"]
     models.save_store(store, models.owner_user_id())
 
 
 def seed_one_video() -> None:
-    """`tests/test_server_guards.py:27-39` 的种子，逐字保留。"""
+    """`tests/test_server_guards.py:27-39` 的种子。"""
     store = ab_store()
     store["library"]["videos"]["yt:a1"] = {
         "id": "yt:a1",
@@ -152,7 +144,7 @@ def seed_one_video() -> None:
         "dayLabel": 1,
         "sourceName": "A",
     }
-    store["tracks"]["A"]["rounds"][0]["queue"] = ["yt:a1"]
+    store["library"]["playlists"][PLAYLIST_A]["videoIds"] = ["yt:a1"]
     models.save_store(store, models.owner_user_id())
 
 

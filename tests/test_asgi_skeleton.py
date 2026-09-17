@@ -353,18 +353,18 @@ def test_bare_path_fallback_does_not_eat_registered_api_routes():
 def test_day_patch_exclude_unset_only_reports_what_was_sent():
     """**本次迁移最容易静默毁数据的一处。**
 
-    现有 handler 靠 `"consumeTrack" in data` 区分「没传」和「传了 null」，而
-    `null` 是有意义的值。少了 `exclude_unset`，一次只改备注的 PATCH 会把当天的
+    现有 handler 靠 `"mainOverrideVideoId" in data` 区分「没传」和「传了 null」，而
+    `null` 是有意义的值（P6 之前这里用的是 `consumeTrack`，那个字段删了）。少了 `exclude_unset`，一次只改备注的 PATCH 会把当天的
     `extras` 清空、把 `status` 抹掉——不报错、没痕迹。
     """
     patch = DayPatch.model_validate({"note": "今天有点累"})
     assert patch.model_dump(exclude_unset=True) == {"note": "今天有点累"}
 
     # 显式传 null 必须和「没传」区分得开
-    patch = DayPatch.model_validate({"consumeTrack": None})
+    patch = DayPatch.model_validate({"mainOverrideVideoId": None})
     dumped = patch.model_dump(exclude_unset=True)
-    assert dumped == {"consumeTrack": None}
-    assert "consumeTrack" in dumped
+    assert dumped == {"mainOverrideVideoId": None}
+    assert "mainOverrideVideoId" in dumped
 
     # 走一遍真的 HTTP，确认解析后的模型仍然只带发过来的那个键
     with Boot() as srv:

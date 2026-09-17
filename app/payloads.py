@@ -34,7 +34,6 @@ from app.schedule import (
     playlist_progress,
     review_months,
     review_weeks,
-    track_progress,
 )
 
 
@@ -49,9 +48,8 @@ def state_payload(store: dict[str, Any], user_id: str) -> dict[str, Any]:
     return {
         "store": store,
         "schedule": schedule,
-        # 计划页 / 片库页的课表状态（按轨道）。「练了几遍」不在这里，见下一个键。
-        "progress": track_progress(store, schedule),
-        # 今日页的进度卡：按片单、按视频算「第 N 遍 · x/y」（P5-A3）。
+        # 每个片单练到第几遍（P5-A3），带 `following`：今日页只显示跟练中的，片库页全显示。
+        # P6 之前这里还有一个按轨道的 `progress`（计划页的课表状态），随轨道删了。
         "playlistProgress": playlist_progress(store, schedule),
         "today": today,
         "todayRow": today_row,

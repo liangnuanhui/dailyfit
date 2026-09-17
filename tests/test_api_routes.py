@@ -1,17 +1,17 @@
 r"""P2b-1 第二段（上）：路由抄进 `app/api/*.py` 之后的形状和行为。
 
 **口径（数字每次加删路由都要跟着改，见下面 `SPEC_TABLE` 前的账）：**
-`app/api/*.py` 里的 `@router.` **24** 条（auth 7 / state 4 / days 4 / library 3 /
-plan 6），加 `app/asgi.py` 的三条兜底（`/`、`/index.html`、`/{rel:path}`）= 实际
-注册的 **27** 条 `APIRoute`，也正是 `SPEC_TABLE` 的行数；再加 `/static`
-（`Mount`，不是 `APIRoute`）= **28**。写这个文件时是 22 条。
+`app/api/*.py` 里的 `@router.` **20** 条（auth 7 / state 4 / days 3 / library 3 /
+plan 2），加 `app/asgi.py` 的三条兜底（`/`、`/index.html`、`/{rel:path}`）= 实际
+注册的 **23** 条 `APIRoute`，也正是 `SPEC_TABLE` 的行数；再加 `/static`
+（`Mount`，不是 `APIRoute`）= **24**。写这个文件时是 22 条，P5-A 时是 28 条。
 
-**别用 `grep '@router\.' app/api/` 数这 24 条**——它数出来是 **26**。多出来的两行都在
+**别用 `grep '@router\.' app/api/` 数这 20 条**——它数出来是 **22**。多出来的两行都在
 `app/api/deps.py`，都不是路由：`:114` 是 `store_guard` docstring 里的用法示例
 （`@router.get("/api/state")`），`:118` 是同一段正文里提到的 `@router.*`。
 以前 spec 和这个文件对不上的那笔 18/17 糊涂账，八成就是这么数出来的。
 要数就把行首钉死、并且绕开 `deps.py`：`grep -c '^@router\.' app/api/*.py`
-（auth 7 / state 4 / days 4 / library 3 / plan 6 = 24，`deps.py` 是 0）。
+（auth 7 / state 4 / days 3 / library 3 / plan 2 = 20，`deps.py` 是 0）。
 真正的权威还是下面 `SPEC_TABLE` 和 `test_*` 里对真实注册路由的断言——
 这些数字只是给读的人一个分母。
 
@@ -49,7 +49,6 @@ from app.api import days as days_routes
 from app.api import deps
 from app.api import library as library_routes
 from app.asgi import app as asgi_app
-from app.schedule import track_queue
 
 # P5-A 起，开练日（种子里是 2026-07-24）到昨天的日子都是**已固定**的：休息 / 并课 /
 # 交换在它们上面一律 409。下面这些用例测的是 PATCH / swap 本身的机械行为，与「过去」
@@ -76,12 +75,16 @@ FREE = deps.UNLOCKED
 #   P3-C GitHub 登录 +2     21 行
 #   P4-C 编排 +5            26 行
 #   P4-D 队列编辑 +1        27 行
-#   P5-A 补回错过的课 +1    28 行  ← 今天
+#   P5-A 补回错过的课 +1    28 行
+#   P6-A 去掉轨道 -6 +1     23 行  ← 今天（删 `POST /api/tracks`、`PATCH/DELETE
+#                                 /api/tracks/{tid}`、`POST /api/tracks/{tid}/rounds`、
+#                                 `PATCH /api/tracks/{tid}/rounds/current`、
+#                                 `POST /api/days/restore`；加 `PATCH /api/playlists/{pid}`）
 #
-# 这 28 行里 `/static/<rel>` 是 `StaticFiles` 挂载，没有 endpoint 函数，所以它不在这个
+# 这 23 行里 `/static/<rel>` 是 `StaticFiles` 挂载，没有 endpoint 函数，所以它不在这个
 # dict 里，由 `test_every_route_in_the_spec_table_is_registered` 单独断言。
-# 其余 **27** 行都在，也就是 `SPEC_TABLE` 的长度、以及实际注册的 `APIRoute` 条数。
-# 原编号保留，缺号处即删掉的那几条；P3-B / P3-C / P4-C / P4-D / P5-A 新增的十一条用 `+n` 编号。
+# 其余 **22** 行都在，也就是 `SPEC_TABLE` 的长度、以及实际注册的 `APIRoute` 条数。
+# 原编号保留，缺号处即删掉的那几条；P3-B 之后新增的用 `+n` 编号。
 SPEC_TABLE: dict[tuple[str, str], str] = {
     # #   方法      路径                              鉴权  锁
     ("GET", "/"): FREE,                                 # 1  否  无锁   asgi
@@ -110,18 +113,12 @@ SPEC_TABLE: dict[tuple[str, str], str] = {
     ("POST", "/api/days/swap"): FULL,                   # 17 是  全程锁 api/days
     ("POST", "/api/days/complete"): FULL,               # 18 是  全程锁 api/days
     ("PATCH", "/api/days/{date_str}"): FULL,            # 22 是  全程锁 api/days
-    # P5-A：补回错过的课（P5 spec §6.1）。纯本地读—改—写，全程锁。
-    ("POST", "/api/days/restore"): FULL,                # +11 是 全程锁 api/days（P5-A）
     #                     ↑ spec 里写作 `/api/days/<date>`
-    # P4-C/D 的六条编排路由（P4-B/C/D spec §8.1 那张表，到 P4-D 收齐）。
-    # **六条全是全程锁**：纯本地读—改—写，没有任何网络调用，所以既没有理由自管锁，
-    # 更不许无锁——它们条条写 store，标成无锁就是静默的丢失更新。
+    # 编排（P4-C 起；P6 删了轨道那五条，加了片单那一条）。**全是全程锁**：纯本地读—改—写，
+    # 没有任何网络调用，所以既没有理由自管锁，更不许无锁——它们条条写 store，标成无锁
+    # 就是静默的丢失更新。
     ("PATCH", "/api/settings"): FULL,                   # +5 是  全程锁 api/plan
-    ("POST", "/api/tracks"): FULL,                      # +6 是  全程锁 api/plan
-    ("PATCH", "/api/tracks/{tid}"): FULL,               # +7 是  全程锁 api/plan
-    ("DELETE", "/api/tracks/{tid}"): FULL,              # +8 是  全程锁 api/plan
-    ("POST", "/api/tracks/{tid}/rounds"): FULL,         # +9 是  全程锁 api/plan
-    ("PATCH", "/api/tracks/{tid}/rounds/current"): FULL,  # +10 是 全程锁 api/plan（P4-D）
+    ("PATCH", "/api/playlists/{pid}"): FULL,            # +12 是 全程锁 api/plan（P6-A）
 }
 
 # fastapi 自己注册的四条文档路由，不是我们的路由，不在表里。
@@ -168,7 +165,7 @@ def _registered() -> dict[tuple[str, str], APIRoute]:
 # 合并进 `tests/boot.py` 时，把这份也一并并了进去 —— 否则合并只做了一半，
 # 仓库里还是两份 uvicorn 脚手架各自漂移。
 
-from tests.boot import Boot, lock_is_free, patched, seed_two_videos, track_queue_of  # noqa: E402
+from tests.boot import PLAYLIST_A, Boot, lock_is_free, patched, seed_two_videos  # noqa: E402
 
 _lock_is_free = lock_is_free
 _seed_store = seed_two_videos
@@ -233,11 +230,12 @@ def test_every_route_in_the_spec_table_is_registered():
     mounts = [r for r in asgi_app.routes if isinstance(r, Mount) and r.path == "/static"]
     assert len(mounts) == 1, [getattr(r, "path", None) for r in asgi_app.routes]
 
-    # 28 = SPEC_TABLE 的 27 行 + `/static` 这个 Mount，也就是上面那笔账的今天值
+    # 23 = SPEC_TABLE 的 22 行 + `/static` 这个 Mount，也就是上面那笔账的今天值
     # （17 = P3-0 之后剩下的那张表；+2 = P3-B 的两条 Google 登录路由；
     #  +2 = P3-C 的两条 GitHub 登录路由；+5 = P4-C 的五条编排路由；
-    #  +1 = P4-D 的队列编辑器；+1 = P5-A 的补回错过的课）。
-    assert len(SPEC_TABLE) + len(mounts) == 28
+    #  +1 = P4-D 的队列编辑器；+1 = P5-A 的补回错过的课；
+    #  -6 +1 = P6-A 删掉轨道那五条和补回，加上片单那一条）。
+    assert len(SPEC_TABLE) + len(mounts) == 23
 
 
 def test_routers_are_registered_before_the_bare_path_fallback():
@@ -349,7 +347,7 @@ def test_enrich_keeps_an_edit_made_during_the_wait():
             # stand in for another request arriving while we are on the network
             s = models.load_store(models.owner_user_id())
             s["library"]["videos"]["yt:a1"]["title"] = "改过的标题"
-            s["days"]["2026-08-01"] = {"date": "2026-08-01", "note": "并发写"}
+            s["days"].setdefault("2026-08-01", {"date": "2026-08-01"})["note"] = "并发写"
             models.save_store(s, models.owner_user_id())
             return [{**v, "durationSec": 300} for v in videos]
 
@@ -387,13 +385,12 @@ def test_import_keeps_an_edit_made_during_the_wait():
     with Boot() as srv:
         def slow_enrich(videos, limit=None):
             s = models.load_store(models.owner_user_id())
-            s["days"]["2026-08-01"] = {"date": "2026-08-01", "note": "并发写"}
+            s["days"].setdefault("2026-08-01", {"date": "2026-08-01"})["note"] = "并发写"
             models.save_store(s, models.owner_user_id())
             return [dict(v) for v in videos]
 
         body = {
-            "action": "append_track",
-            "trackId": "A",
+            "playlist": {"id": PLAYLIST_A, "title": "FORGE"},
             "videos": [
                 {
                     "id": "yt:new",
@@ -411,7 +408,8 @@ def test_import_keeps_an_edit_made_during_the_wait():
         store = srv.store()
         assert store["days"]["2026-08-01"]["note"] == "并发写", store["days"]
         assert "yt:new" in store["library"]["videos"], sorted(store["library"]["videos"])
-        assert track_queue_of(store, "A")[-1] == "yt:new", store["tracks"]["A"]
+        assert store["library"]["playlists"][PLAYLIST_A]["videoIds"][-1] == "yt:new", \
+            store["library"]["playlists"][PLAYLIST_A]
 
 
 # ---------------------------------------------------------------------------
@@ -420,7 +418,7 @@ def test_import_keeps_an_edit_made_during_the_wait():
 
 
 def test_patching_only_the_note_leaves_the_rest_of_the_day_alone():
-    """只发 `{"note": "..."}` 的 PATCH，当天的 `status` / `consumeTrack` /
+    """只发 `{"note": "..."}` 的 PATCH，当天的 `status` / `mainOverrideVideoId` /
     `extras` / `courseCount` 必须**一个都不变**。
 
     少了 `model_dump(exclude_unset=True)`，没传的字段全是 `None`，这一次 PATCH
@@ -428,13 +426,12 @@ def test_patching_only_the_note_leaves_the_rest_of_the_day_alone():
     """
     with Boot() as srv:
         store = srv.store()
-        store["days"]["2026-08-01"] = {
-            "date": "2026-08-01",
+        store["days"][DAY] = {
+            "date": DAY,
             "status": "rest",
             "restReason": "腰疼",
-            "shiftSchedule": True,
-            "mainOverrideVideoId": None,
-            "consumeTrack": True,
+            "mainOverrideVideoId": "yt:a2",
+            "takesTurn": True,
             "courseCount": 3,
             "extras": [{"videoId": "yt:a1", "title": "A1", "durationSec": 600}],
             "completed": False,
@@ -443,48 +440,49 @@ def test_patching_only_the_note_leaves_the_rest_of_the_day_alone():
         }
         models.save_store(store, models.owner_user_id())
 
-        status, payload = srv.request("PATCH", "/api/days/2026-08-01", {"note": "新备注"})
+        status, payload = srv.request("PATCH", f"/api/days/{DAY}", {"note": "新备注"})
         assert status == 200, payload
 
-        day = srv.store()["days"]["2026-08-01"]
+        day = srv.store()["days"][DAY]
         assert day["note"] == "新备注", day
         assert day["status"] == "rest", day
         assert day["restReason"] == "腰疼", day
-        assert day["consumeTrack"] is True, day
+        assert day["mainOverrideVideoId"] == "yt:a2" and day["takesTurn"] is True, day
         assert day["courseCount"] == 3, day
         assert [e.get("videoId") for e in day["extras"]] == ["yt:a1"], day["extras"]
 
 
 def test_patch_takes_an_explicit_null_as_a_value():
-    """`null` 和「没传」必须区分得开：`consumeTrack: null` 是「未设置」这个状态，
-    不是「别动它」（`app/server.py:444-446`）。"""
+    """`null` 和「没传」必须区分得开：`mainOverrideVideoId: null` 是「清掉改主课视频」，
+    不是「别动它」。（P6 之前这条钉的是 `consumeTrack: null`，那个字段删了。）"""
     with Boot() as srv:
-        srv.request("PATCH", f"/api/days/{DAY}", {"consumeTrack": True})
-        assert srv.store()["days"][DAY]["consumeTrack"] is True
+        srv.request("PATCH", f"/api/days/{DAY}", {"mainOverrideVideoId": "yt:a2"})
+        assert srv.store()["days"][DAY]["mainOverrideVideoId"] == "yt:a2"
+
+        status, payload = srv.request("PATCH", f"/api/days/{DAY}", {"note": "x"})
+        assert srv.store()["days"][DAY]["mainOverrideVideoId"] == "yt:a2"
 
         status, payload = srv.request(
-            "PATCH", f"/api/days/{DAY}", {"consumeTrack": None}
+            "PATCH", f"/api/days/{DAY}", {"mainOverrideVideoId": None}
         )
         assert status == 200, payload
-        assert srv.store()["days"][DAY]["consumeTrack"] is None
+        assert srv.store()["days"][DAY]["mainOverrideVideoId"] is None
 
 
 def test_patch_fields_are_applied_in_order_not_alphabetically():
     """`status` 先落、`completed` 再覆盖它。一次发全套的结果必须和老壳逐字段等价
-    （前端 `app/static/app.js:868` 一次就发这四个）。"""
+    （前端「休息」一次就发 `status` / `restReason` / `completed` 三个）。"""
     with Boot() as srv:
         status, payload = srv.request(
             "PATCH",
             f"/api/days/{DAY}",
-            {"status": "planned", "restReason": "", "shiftSchedule": False,
-             "completed": True},
+            {"status": "planned", "restReason": "", "completed": True},
         )
         assert status == 200, payload
         day = srv.store()["days"][DAY]
         # completed=True 把 status 从 planned 顶成 completed
         assert day["status"] == "completed", day
         assert day["completed"] is True and day["completedAt"], day
-        assert day["shiftSchedule"] is False, day
 
         # 反过来：completed=False 又把它退回 planned
         srv.request("PATCH", f"/api/days/{DAY}", {"completed": False})
@@ -543,7 +541,7 @@ def test_read_routes_answer_with_the_shape_the_frontend_expects():
     with Boot() as srv:
         status, body = srv.request("GET", "/api/state")
         assert status == 200 and body["today"], body.keys()
-        for key in ("store", "schedule", "progress", "todayRow", "reviewWeeks",
+        for key in ("store", "schedule", "playlistProgress", "todayRow", "reviewWeeks",
                     "reviewMonths", "auth"):
             assert key in body, (key, sorted(body))
 
@@ -554,17 +552,17 @@ def test_read_routes_answer_with_the_shape_the_frontend_expects():
         assert status == 200 and len(body["weeks"]) == 3, body
 
         status, body = srv.request("GET", "/api/store/export")
-        assert status == 200 and "tracks" in body["store"], sorted(body)
+        assert status == 200 and "playlists" in body["store"]["library"], sorted(body)
 
 
 def test_store_export_carries_the_whole_store_not_just_the_right_shape():
     """`GET /api/store/export` 是**唯一幸存的用户数据导出路径**——P3-0 删掉
     `POST /api/store/import` 之后，跑过导出内容的
     `test_store_export_then_import_round_trips` 也跟着没了，只剩上面那条
-    「`"tracks" in body["store"]`」的形状断言。
+    形状断言。
 
     形状断言抓不到导出这一路最要命的三类错：**少导了一张表**、**导出的是空壳**、
-    **导出的是别人的数据**。这条把四张表（library / tracks / days / settings）的
+    **导出的是别人的数据**。这条把三张表（library / days / settings）的
     关键内容逐项钉在种子上，所以三类错都会红。
 
     P3 要把这条路由改成「按用户作用域」，改的时候这条测试就是那面照妖镜：
@@ -572,8 +570,8 @@ def test_store_export_carries_the_whole_store_not_just_the_right_shape():
 
     不做 round-trip：import 已经删了，**不要为了测试把它加回来**。
     """
-    with Boot() as srv:                      # seed_two_videos：library + tracks
-        # 种子的 days 是空的。先端到端写出一天来，四张表才都有真东西可比，
+    with Boot() as srv:                      # seed_two_videos：library（两个跟练中的片单）
+        # 种子的 days 是空的。先端到端写出一天来，三张表才都有真东西可比，
         # 顺带证明导出读的是**当前**的库，不是启动时的快照。
         status, payload = srv.request(
             "PATCH",
@@ -588,7 +586,8 @@ def test_store_export_carries_the_whole_store_not_just_the_right_shape():
         exported = body["store"]
 
         # 一张表都不许少（少导一张 → 这里红）
-        for table in ("settings", "library", "tracks", "days"):
+        assert "tracks" not in exported, sorted(exported)      # P6 删了轨道
+        for table in ("settings", "library", "days"):
             assert table in exported, sorted(exported)
             assert exported[table], f"{table} 导出成了空壳：{exported[table]!r}"
 
@@ -604,11 +603,13 @@ def test_store_export_carries_the_whole_store_not_just_the_right_shape():
         # enrich 的用例靠这个 None 有东西可填——导出不许顺手替它编一个数
         assert videos["yt:a2"]["durationSec"] is None, videos["yt:a2"]
 
-        # tracks：两条赛道都在，队列原样
-        assert sorted(exported["tracks"]) == ["A", "B"], sorted(exported["tracks"])
-        assert track_queue(exported["tracks"]["A"]) == ["yt:a1", "yt:a2"], exported["tracks"]["A"]
-        assert exported["tracks"]["A"]["name"] == "FORGE", exported["tracks"]["A"]
-        assert track_queue(exported["tracks"]["B"]) == [], exported["tracks"]["B"]
+        # playlists：两个片单都在，视频、跟练开关原样（P6 之前这里是两条轨道的队列）
+        playlists = exported["library"]["playlists"]
+        assert sorted(playlists) == ["yt:PLA", "yt:PLB"], sorted(playlists)
+        assert playlists["yt:PLA"]["videoIds"] == ["yt:a1", "yt:a2"], playlists["yt:PLA"]
+        assert playlists["yt:PLA"]["title"] == "FORGE", playlists["yt:PLA"]
+        assert playlists["yt:PLA"]["following"] is True, playlists["yt:PLA"]
+        assert playlists["yt:PLB"]["videoIds"] == [], playlists["yt:PLB"]
 
         # days：刚写进去的那天，备注和加练都要带出来
         # P5-A：开练日到昨天的日子会被固定，没有记录的那些天多出只有
@@ -623,7 +624,7 @@ def test_store_export_carries_the_whole_store_not_just_the_right_shape():
 
         # settings + version：默认值也是用户数据，丢了同样是丢数据
         assert exported["settings"]["startDate"] == "2026-07-24", exported["settings"]
-        assert exported["settings"]["trackOrder"] == ["B", "A"], exported["settings"]
+        assert exported["settings"]["playlistOrder"] == ["yt:PLB", "yt:PLA"], exported["settings"]
         assert exported["version"] == models.STORE_VERSION, exported["version"]
 
         # 收口：导出的就是库里那一份，一字不差。上面漏钉的字段由这条兜住，

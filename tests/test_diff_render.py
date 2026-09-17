@@ -19,7 +19,7 @@ def _store():
     # 「version 不相等」上，掩盖真正要验的那件事。内容本身保持当前版的形状。
     return {
         "version": STORE_VERSION,
-        "settings": {"startDate": "2026-07-20", "trackOrder": ["A", "B"]},
+        "settings": {"startDate": "2026-07-20", "playlistOrder": ["yt:PLA", "yt:PLB"]},
         "library": {
             "videos": {
                 "yt:a1": {
@@ -35,19 +35,16 @@ def _store():
                     "playlistId": None, "sourceName": "帕梅拉PamelaReif",
                 },
             },
-            "playlists": {},
-        },
-        "tracks": {
-            "A": {"id": "A", "name": "甲", "playlistId": None, "archived": False,
-                  "rounds": [{"n": 1, "queue": ["yt:a1"], "cursor": 0,
-                              "done": False, "finishedAt": None}]},
-            "B": {"id": "B", "name": "乙", "playlistId": None, "archived": False,
-                  "rounds": [{"n": 1, "queue": ["bili:BV1x"], "cursor": 0,
-                              "done": False, "finishedAt": None}]},
+            "playlists": {
+                "yt:PLA": {"id": "yt:PLA", "title": "甲", "url": "", "videoIds": ["yt:a1"],
+                           "following": True, "excluded": []},
+                "yt:PLB": {"id": "yt:PLB", "title": "乙", "url": "", "videoIds": ["bili:BV1x"],
+                           "following": True, "excluded": []},
+            },
         },
         "days": {
             "2026-07-21": {"date": "2026-07-21", "status": "rest", "restReason": "膝盖不舒服",
-                           "shiftSchedule": True, "mainOverrideVideoId": None, "consumeTrack": None,
+                           "mainOverrideVideoId": None,
                            "extras": [], "completed": False, "completedAt": None, "note": ""},
         },
     }
@@ -62,7 +59,8 @@ def test_render_is_deterministic():
 def test_render_covers_schedule_progress_and_reviews():
     lines = render_lines(_store())
     assert any(line.startswith("2026-") for line in lines)
-    assert any(line.startswith("progress|A|") for line in lines)
+    assert any(line.startswith("playlist|yt:PLA|") for line in lines)
+    assert not any(line.startswith("progress|") for line in lines)
     assert any(line.startswith("week|") for line in lines)
     assert any(line.startswith("month|") for line in lines)
 
@@ -106,7 +104,7 @@ def test_render_sees_a_rest_day_and_a_custom_day():
     普通的自定义主课日子，`history` 不再是当前版本的形状，所以换成验一个自定义主课。"""
     s = _store()
     s["days"]["2026-07-22"] = {"date": "2026-07-22", "mainOverrideVideoId": "yt:a1",
-                               "consumeTrack": False, "completed": True, "note": "补录"}
+                               "completed": True, "note": "补录"}
     lines = render_lines(s)
     assert "膝盖不舒服" in "\n".join(lines)
     custom = next(line for line in lines if line.startswith("2026-07-22|"))
@@ -118,19 +116,22 @@ def test_render_fingerprints_the_playlist_progress_card():
     而且**不许变短**：少了这一行，一次悄悄改了「练过」判据的改动能全身而退。"""
     s = _store()
     s["library"]["playlists"]["yt:PL"] = {"id": "yt:PL", "title": "甲片单", "url": "",
-                                          "videoIds": ["yt:a1", "bili:BV1x"]}
-    s["tracks"]["A"]["playlistId"] = "yt:PL"
+                                          "videoIds": ["yt:a1", "bili:BV1x"],
+                                          "following": False, "excluded": []}
     card = [line for line in render_lines(s) if line.startswith("playlist|yt:PL|")]
-    assert len(card) == 1 and "|1|0|2|" in card[0], card
+    assert len(card) == 1 and "|False|1|0|2|" in card[0], card
 
-    s["days"]["2026-07-22"] = {"date": "2026-07-22", "status": "rest", "shiftSchedule": True,
+    s["days"]["2026-07-22"] = {"date": "2026-07-22", "status": "rest",
                                "extras": [{"videoId": "bili:BV1x"}]}
     after = [line for line in render_lines(s) if line.startswith("playlist|yt:PL|")]
     assert after != card and "|1|1|2|" in after[0], after
 
 
-def test_render_fingerprints_what_the_plan_page_reads_off_a_track():
-    row = next(line for line in render_lines(_store()) if line.startswith("progress|A|"))
-    # progress / id / name / queueLen / archived / consumedCount / deletable /
-    # skippableCount / editableRound / editableFrom / next.date：计划页和片库页读的全在这一行。
-    assert len(row.split("|")) == 11, row
+def test_render_fingerprints_a_day_by_playlist_video_and_turns():
+    """P6 之前这里钉的是每条轨道一行 `progress|…`（计划页读的那几个数），轨道删了。
+    日历行上换成了片单和轮转位置：一天占几个位置决定了之后轮到哪个片单，少印这一列，
+    一次悄悄改了轮转的改动就能全身而退。"""
+    row = next(line for line in render_lines(_store()) if line.startswith("2026-07-20|"))
+    cols = row.split("|")
+    assert cols[5] == "yt:PLA" and cols[6] == "甲" and cols[8] == "1", cols
+    assert len(cols) == 20, cols

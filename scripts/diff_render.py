@@ -19,7 +19,6 @@ from app.schedule import (
     playlist_progress,
     review_months,
     review_weeks,
-    track_progress,
 )
 
 
@@ -30,7 +29,7 @@ def render_lines(store: dict) -> list[str]:
         main = row.get("main") or {}
         mains = "; ".join(
             "/".join(str(x) for x in (
-                m.get("trackId"), m.get("scheduledVideoId"),
+                m.get("playlistId"), (m.get("video") or {}).get("id"),
                 (m.get("video") or {}).get("title"), m.get("label"),
             ))
             for m in row.get("mains") or []
@@ -39,36 +38,25 @@ def render_lines(store: dict) -> list[str]:
             "/".join(str(x) for x in (e.get("id"), e.get("title"), e.get("durationSec")))
             for e in row.get("extras") or []
         )
+        # P6：`trackId` / `trackName` / `scheduledVideoId` / `consumesTrack` /
+        # `coursesConsumed` / `shiftSchedule` 随轨道删了，换成 `playlistId` / `playlistName`
+        # / `turns`（这一天在轮转里占几个位置，决定之后轮到哪个片单）。课本身由
+        # `main` 的 id 和 `mains` 那一列看着，一节都没少印。
         lines.append("|".join(str(x) for x in (
             row.get("date"), row.get("dateLabel"), row.get("kind"), row.get("status"),
-            row.get("restReason"), row.get("trackId"), row.get("trackName"),
-            row.get("scheduledVideoId"), row.get("overridden"), row.get("consumesTrack"),
+            row.get("restReason"), row.get("playlistId"), row.get("playlistName"),
+            row.get("overridden"), row.get("turns"),
             main.get("id"), main.get("title"), main.get("url"),
-            main.get("durationSec"), mains, row.get("coursesConsumed"), extras,
+            main.get("durationSec"), mains, extras,
             row.get("extrasOnly"), row.get("completed"), row.get("completedAt"),
-            row.get("note"), row.get("shiftSchedule"), row.get("displayLabel"),
+            row.get("note"), row.get("displayLabel"),
         )))
-    for tid, prog in track_progress(store, sched).items():
-        nxt = prog.get("next") or {}
-        # P4-F 把整条流水线那套旧口径（historyCount / completedCount / remaining /
-        # totalCount）从 payload 里删了，指纹跟着换成按遍那套；store v6 删了 `percent`
-        # （它看的 history 并进了上面的日历行）。
-        #
-        # P5-A3 又把按遍那套（roundCount / roundNumber / roundCompletedCount /
-        # roundQueueLen / roundPercent）删了：「练了几遍」改成按片单、按视频算，见下面的
-        # `playlist|…` 行。**这把尺子没有变短**：删掉的五列里，四列看的「练到哪了」
-        # 换到了 `playlist|…` 行上（外加「还差哪几节」）；`roundCount`（课表分了几段）
-        # 的变化由 `editableRound` 那一列看着（开新一段 = 能编辑的段号 +1）。这一行
-        # 另外补上了计划页 / 片库页真正读的那几个数，原来一列都没印。
-        lines.append("|".join(str(x) for x in (
-            "progress", tid, prog.get("name"), prog.get("queueLen"),
-            prog.get("archived"), prog.get("consumedCount"), prog.get("deletable"),
-            prog.get("skippableCount"), prog.get("editableRound"),
-            prog.get("editableFrom"), nxt.get("date"),
-        )))
+    # P5-A3 起这里还有每条轨道一行 `progress|…`（计划页的课表状态），P6 随轨道删了。
+    # 「练到哪了」一直在下面的 `playlist|…` 行上；P6 给它加了 `following` 一列。
     for card in playlist_progress(store, sched):
         lines.append("|".join(str(x) for x in (
-            "playlist", card.get("id"), card.get("name"), card.get("round"),
+            "playlist", card.get("id"), card.get("name"), card.get("following"),
+            card.get("round"),
             card.get("done"), card.get("total"), card.get("percent"),
             card.get("completedRounds"),
             ",".join(m.get("id") or "" for m in card.get("missing") or []),

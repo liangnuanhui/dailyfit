@@ -111,20 +111,19 @@ DEFAULT_STORE: dict[str, Any] = {
     # import 时求值一次，填什么都只会是「某个人某一天」。
     "settings": {
         "startDate": "",
-        "trackOrder": [],
+        # 跟练中的片单怎么轮着排（P6）。**这里曾经是 `trackOrder: ["B", "A"]`，还预置过
+        # `FORGE` 和 `Level Up → HIIT Hard` 两条轨道**——原主人的两个 YouTube 播放列表名，
+        # 于是每个新注册的用户拿到的不是「空」，是**别人的空**。P6 删了轨道，片单由用户
+        # 自己导入、自己打开跟练。
+        "playlistOrder": [],
     },
     "library": {"videos": {}, "playlists": {}},
-    # 一条轨道都没有。**这里曾经预置 `FORGE` 和 `Level Up → HIIT Hard`**——
-    # 原主人的两个 YouTube 播放列表名，写死在代码里，于是每个新注册的用户拿到的
-    # 不是「空」，是**别人的空**。轨道现在由导入建（`app/api/library.py` 的
-    # `ensure_track`），名字来自用户自己导入的那个片单。
-    "tracks": {},
     "days": {},
 }
 
 
 def empty_store() -> dict[str, Any]:
-    """一个全新的、**属于本人**的 store：没有轨道，开练日是今天。
+    """一个全新的、**属于本人**的 store：片库是空的，开练日是今天。
 
     ``startDate`` 在这里取当天而不是写进 ``DEFAULT_STORE``：模块级常量只在
     import 时求值一次，进程跑过夜就会给第二天注册的人发前一天的日期，更别说
@@ -152,6 +151,7 @@ def merge_defaults(data: dict[str, Any]) -> dict[str, Any]:
             "playlists": data["library"].get("playlists", {}),
         }
     if "tracks" in data:
+        # P6 之前的 store 还带着轨道：原样留给迁移 v7（`app/migrations.py`）去读。
         base["tracks"] = data["tracks"]
     if "days" in data:
         base["days"] = data["days"]
@@ -545,12 +545,7 @@ def ensure_day(store: dict[str, Any], date_str: str) -> dict[str, Any]:
             "date": date_str,
             "status": "planned",
             "restReason": "",
-            "shiftSchedule": True,
             "mainOverrideVideoId": None,
-            # True  = 这一天仍从 Track 队列取一节（可改视频但推进计划）
-            # False = 自定义主课，不消耗 Track 队列、不计入 Track 进度
-            # None  = 未设置：有 override 时由 schedule 按规则推断
-            "consumeTrack": None,
             "extras": [],
             "completed": False,
             "completedAt": None,

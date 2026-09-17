@@ -22,6 +22,9 @@
   对不上的**不覆盖**，原样挪到 `historyConflicts`，记进统计。
 * 新旧开练日之间已经存在的日记录（那个 bug 写进去的）：从来没生效过。计划类字段丢弃，
   完成状态和视频以历史为准，非空的备注和加练留下。比新开练日还早的一个字节不碰。
+
+P6 删了轨道：「日历不动」按 v6 当时的规则读（冻结的旧引擎 `app/legacy_tracks.py`），
+迁移只走到 v6。HTTP 那几条走真正的 `load_store`，会一路迁到 v7。
 """
 
 from __future__ import annotations
@@ -30,8 +33,9 @@ from copy import deepcopy
 from datetime import date, timedelta
 
 from app import models
-from app.migrations import STORE_VERSION, migrate_history_into_days, run_migrations
-from app.schedule import build_schedule, playlist_progress, settled_of
+from app.legacy_tracks import build_forward_schedule as build_schedule
+from app.migrations import migrate_history_into_days, run_migrations
+from app.schedule import playlist_progress, settled_of
 from app.settle import settle_past
 from tests.boot import Boot
 
@@ -140,7 +144,7 @@ def test_a_history_day_before_the_start_becomes_an_ordinary_settled_custom_day()
     row = _rows(store)[_d(S - 10)]
     assert row["kind"] == "custom" and row["completed"] is True
     assert row["main"]["id"] == "yt:lu1"
-    assert row["settled"] is True and row["missed"] is False
+    assert row["settled"] is True
     assert "fromHistory" not in row
 
 
@@ -173,19 +177,12 @@ def test_every_day_from_the_old_start_on_renders_the_same_except_the_filled_note
     assert list(old) == list(new)
     assert {d: _row_view(r) for d, r in old.items()} == \
         {d: _row_view(r) for d, r in new.items()}
-
-    # 固定之后（`load_store` 每次读都会做）也一样。
-    settle_past(before)
-    settle_past(after)
-    old = {d: r for d, r in _rows(before).items() if d >= _d(S)}
-    new = {d: r for d, r in _rows(after).items() if d >= _d(S)}
-    assert {d: _row_view(r) for d, r in old.items()} == \
-        {d: _row_view(r) for d, r in new.items()}
+    # P5-A2 时这里还验了「固定之后也一样」。P6 起 `settle_past` 用的是片单引擎，一份 v6 的
+    # store 在 `load_store` 里总是先迁到 v7 才固定，那一截由 `tests/test_migration_v7.py` 验。
 
 
 def test_the_migrated_days_do_not_consume_a_single_slot():
     store, _ = _migrated()
-    settle_past(store)
     for ds in [_d(S - 10 + i) for i in range(10)]:
         assert settled_of(store["days"][ds])["slots"] == []
     first_b = next(r for r in build_schedule(store) if r.get("trackId") == "B")
@@ -295,10 +292,10 @@ def test_history_is_gone_and_running_it_again_changes_nothing():
 
 def test_run_migrations_takes_a_v5_store_to_v6_once():
     store = legacy_shaped()
-    stats = run_migrations(store)
-    assert STORE_VERSION == 6 and store["version"] == 6
+    stats = run_migrations(store, stop_at=6)
+    assert store["version"] == 6
     assert stats["historyIntoDays"]["historyToDays"] == 9
-    assert run_migrations(store) is None
+    assert run_migrations(store, stop_at=6) is None
 
 
 def test_a_store_without_history_is_left_exactly_as_it_was():
@@ -342,13 +339,12 @@ def _seed_legacy() -> None:
 
 def test_over_http_a_migrated_day_refuses_planning_like_any_past_day():
     with Boot(seed=_seed_legacy) as app:
-        for body in ({"status": "rest", "shiftSchedule": True},
+        for body in ({"status": "rest", "restReason": "休息"},
                      {"courseCount": 2},
-                     {"status": "rest", "shiftSchedule": False}):
+                     {"mainOverrideVideoId": None}):
             status, resp = app.request("PATCH", f"/api/days/{_d(S - 9)}", body)
             assert status == 409, (body, status, resp)
-        status, resp = app.request("PATCH", f"/api/days/{_d(S - 1)}",
-                                   {"status": "rest", "shiftSchedule": True})
+        status, resp = app.request("PATCH", f"/api/days/{_d(S - 1)}", {"status": "rest"})
         assert status == 409, "新旧开练日之间的空日子也是过去"
 
 
@@ -365,9 +361,9 @@ def test_over_http_a_migrated_day_takes_notes_and_check_ins_and_shows_them():
         assert row["completed"] is False, "取消完成要真的生效——bug 就是这里不生效"
 
 
-def test_a_track_whose_only_past_was_history_can_be_deleted_and_the_days_stay():
-    """老代码：有 `history` 的轨道永远删不掉，因为删了那几行就没了。现在那几天是
-    日记录，不挂在轨道上。"""
+def test_a_track_whose_only_past_was_history_goes_away_and_the_days_stay():
+    """老代码：有 `history` 的轨道永远删不掉，因为删了那几行就没了。v6 之后那几天是
+    日记录，不挂在轨道上；P6 的 v7 把轨道整个删了，那几天照样在。"""
     def seed():
         store = legacy_shaped()
         store["tracks"]["L"] = {
@@ -377,10 +373,9 @@ def test_a_track_whose_only_past_was_history_can_be_deleted_and_the_days_stay():
         models.save_store(store, models.owner_user_id())
 
     with Boot(seed=seed) as app:
-        _, state = app.request("GET", "/api/state")
-        assert state["progress"]["L"]["deletable"] is True
-        status, body = app.request("DELETE", "/api/tracks/L")
+        status, body = app.request("GET", "/api/state")
         assert status == 200, body
+        assert "tracks" not in body["store"]
         row = next(r for r in body["schedule"] if r["date"] == _d(S - 12))
         assert row["main"]["id"] == "yt:b40" and row["completed"] is True
 
