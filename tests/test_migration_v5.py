@@ -29,14 +29,30 @@ spec §10 和交接文档 §8 把它记成「不清理 history 的无前缀 id�
 
 **节数不变**：占位也是一节课（`mains` 非空），所以那几天一直算在
 `sessions` / `mainSessions` 里，只是时长记成 0。这比「那几天完全没进统计」轻。
-两头都钉在下面（`test_the_calendar_structure_does_not_move` 和
-`test_the_history_rows_stop_showing_raw_ids`）。
+
+
+## store v6 之后
+
+v6（`migrate_history_into_days`）把 `history` 并成了普通的日记录，
+`build_history_rows` 连同 `history` 一起退场。v5 这一步仍在迁移链上，而且**顺序是
+要紧的**：v6 把历史的 id 原样抄进 `days[*].mainOverrideVideoId`，v5 没先跑，
+抄进去的就是裸 id，那几天照样显示乱码。所以下面分两种测法：
+
+* v5 这一步本身（前缀加得对不对、幂等、不碰别的来源）直接调
+  `migrate_history_video_ids`，看的是历史条目；
+* 用户看得见的结果走完整条迁移链，看的是那几天的日历行。
+
+删掉的三条（`test_before_the_migration_history_rows_show_the_raw_id`、
+`test_the_calendar_structure_does_not_move`、`test_what_does_change_is_exactly_the_lookup`）
+比的都是 `build_history_rows` 渲染出来的行：渲染器没了，「迁移前」那一侧已经无从
+渲染；「日历骨架不变」在 v6 里也不再成立（那几天从占课表的历史行变成了自定义主课，
+这正是 v6 的本意，由 `tests/test_migration_v6.py` 钉着）。
 """
 
 from copy import deepcopy
 
-from app.migrations import STORE_VERSION, run_migrations
-from app.schedule import build_history_rows, build_schedule
+from app.migrations import STORE_VERSION, migrate_history_video_ids, run_migrations
+from app.schedule import build_schedule
 
 
 def v4_store():
@@ -93,55 +109,26 @@ def v4_store():
     }
 
 
-def _history_by_date(store):
-    return {r["date"]: r for r in build_history_rows(store)}
-
-
-def _structure(store):
-    """日历的「骨架」：哪一天、什么性质、练没练。迁移不许动这几列。"""
-    return [
-        (r["date"], r["kind"], r["status"], r.get("completed"),
-         r.get("completedAt"), r.get("trackId"), r.get("fromHistory"))
-        for r in build_schedule(store)
-    ]
+def _rows_by_date(store):
+    return {r["date"]: r for r in build_schedule(store)}
 
 
 # ---------------------------------------------------------------------------
-# 一、病象：迁移之前，历史行拿不到视频
+# 一、那几天终于查得到视频（走完整条迁移链，v6 之后它们是普通日子）
 # ---------------------------------------------------------------------------
-
-
-def test_before_the_migration_history_rows_show_the_raw_id():
-    """这条测试描述的是**用户看到的那个 bug**，不是内部细节。
-
-    注意它到底坏在哪：`video_view()` 查不到时并不返回 `None`，而是**现编一个
-    占位**（`title` = id 本身，`url` 由 id 拼出来，`durationSec` 是 `None`）。
-    所以坏掉的是**标题和时长**，链接反而是对的——那些 id 恰好都是 YouTube 的，
-    拼出来的 `watch?v=` 能打开。用户报的「没有取到完整的视频标题和链接」里，
-    「标题」是真的，「链接」是他从一串乱码标题上做的合理推断。
-
-    占位还意味着 `mains` 是**非空**的（一节课），所以周 / 月统计里那几天的
-    **节数一直是对的**，只有时长是 0。这条比「那几天完全没算进统计」轻，
-    修法不变，但报告里不能把它说大。
-    """
-    store = v4_store()
-    row = _history_by_date(store)["2026-07-14"]
-    assert row["main"]["title"] == "h1", "标题没退化成 id？那这笔债已经不在了"
-    assert row["main"]["durationSec"] is None
-    assert row["displayLabel"] == "h1", row["displayLabel"]
-    assert len(row["mains"]) == 1, "占位也是一节课，节数口径没坏"
 
 
 def test_the_history_rows_stop_showing_raw_ids():
     store = v4_store()
     run_migrations(store)
-    row = _history_by_date(store)["2026-07-14"]
+    assert store["days"]["2026-07-14"]["mainOverrideVideoId"] == "yt:h1", \
+        "v6 抄进日记录的必须是 v5 加过前缀的 id"
+    row = _rows_by_date(store)["2026-07-14"]
     assert row["main"] is not None
     assert row["main"] is store["library"]["videos"]["yt:h1"], "拿到的还是占位"
     assert row["main"]["title"] == "历史第一节"
     assert row["main"]["url"] == "https://youtu.be/h1"
     assert row["main"]["durationSec"] == 1200
-    assert row["scheduledVideoId"] == "yt:h1"
     assert row["displayLabel"] == "Level Up Day1", row["displayLabel"]
 
 
@@ -149,35 +136,9 @@ def test_history_extras_are_namespaced_too():
     """v3 处理了 `days[*].extras`，`history[*].extras` 是同一个漏洞的另一半。"""
     store = v4_store()
     run_migrations(store)
-    extras = _history_by_date(store)["2026-07-15"]["extras"]
+    extras = _rows_by_date(store)["2026-07-15"]["extras"]
     assert [e["id"] for e in extras] == ["yt:e1"]
     assert extras[0]["title"] == "核心加练"
-
-
-# ---------------------------------------------------------------------------
-# 二、修的是数据，不是行为
-# ---------------------------------------------------------------------------
-
-
-def test_the_calendar_structure_does_not_move():
-    """行数、日期、kind、status、完成状态、归属轨道——一列都不许变。"""
-    store = v4_store()
-    before = _structure(store)
-    run_migrations(store)
-    assert _structure(store) == before
-    assert len(before) > 2
-
-
-def test_what_does_change_is_exactly_the_lookup():
-    """变的只有「查得到了」这件事，而且它必须真的变——否则这次迁移是空转。"""
-    store = v4_store()
-    before = {r["date"]: (r["main"], r["displayLabel"])
-              for r in build_history_rows(store)}
-    run_migrations(store)
-    after = {r["date"]: (r["main"], r["displayLabel"])
-             for r in build_history_rows(store)}
-    assert set(before) == set(after)
-    assert all(before[d] != after[d] for d in before), before
 
 
 # ---------------------------------------------------------------------------
@@ -198,7 +159,7 @@ def test_already_namespaced_history_ids_are_left_alone():
     """半迁移过的库不许迁出 `yt:yt:h1` 来。"""
     store = v4_store()
     store["tracks"]["A"]["history"][0]["videoId"] = "yt:h1"
-    run_migrations(store)
+    migrate_history_video_ids(store)
     assert store["tracks"]["A"]["history"][0]["videoId"] == "yt:h1"
 
 
@@ -206,7 +167,7 @@ def test_a_bilibili_history_id_is_not_relabelled_as_youtube():
     """带前缀就是带前缀，不管是哪个来源——判据是分隔符，不是「像不像 yt」。"""
     store = v4_store()
     store["tracks"]["A"]["history"][0]["videoId"] = "bili:BV1xx411c7mD"
-    run_migrations(store)
+    migrate_history_video_ids(store)
     assert store["tracks"]["A"]["history"][0]["videoId"] == "bili:BV1xx411c7mD"
 
 
@@ -232,14 +193,20 @@ def test_a_v2_store_gets_the_history_fixed_on_the_way_through():
 
     run_migrations(store)
     assert store["version"] == STORE_VERSION
-    assert store["tracks"]["A"]["history"][0]["videoId"] == "yt:h1"
-    assert _history_by_date(store)["2026-07-14"]["main"] is not None
+    assert store["days"]["2026-07-14"]["mainOverrideVideoId"] == "yt:h1"
+    assert _rows_by_date(store)["2026-07-14"]["main"]["title"] == "历史第一节"
 
 
 def test_a_history_entry_without_a_video_is_left_alone():
-    """半截数据不该让迁移炸掉——`build_history_rows` 自己也是跳过它的。"""
+    """半截数据不该让迁移炸掉——当年的 `build_history_rows` 自己也是跳过它的。
+    v6 不把它编成一天，原样放进 `historyConflicts`。"""
     store = v4_store()
     store["tracks"]["A"]["history"].append({"date": "2026-07-13", "completed": True})
-    run_migrations(store)
+    migrate_history_video_ids(store)
     assert store["tracks"]["A"]["history"][-1] == {"date": "2026-07-13",
                                                    "completed": True}
+    run_migrations(store)
+    assert "2026-07-13" not in store["days"]
+    kept = store["tracks"]["A"]["historyConflicts"]
+    assert [{k: v for k, v in h.items() if k != "reason"} for h in kept] == \
+        [{"date": "2026-07-13", "completed": True}]

@@ -86,7 +86,7 @@ def _default_rec(date_str: str) -> dict[str, Any]:
 
 def _consumes_slot(row: dict[str, Any] | None) -> bool:
     """True when this day pulls one item off a track queue."""
-    if not row or row.get("fromHistory"):
+    if not row:
         return False
     return bool(row.get("trackId")) and row.get("consumesTrack", True)
 

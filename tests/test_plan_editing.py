@@ -292,15 +292,18 @@ def test_a_brand_new_account_can_still_move_its_start_date():
         assert app.store()["settings"]["startDate"] == "2026-01-02"
 
 
-def test_the_start_date_locks_once_anything_has_been_checked_off():
-    """挪开练日 = 整体重算，无法只影响未来。所以有打卡之后**锁死**，并给出理由。"""
+def test_the_start_date_locks_once_the_past_holds_anything():
+    """挪开练日 = 整体重算，无法只影响未来。过去有东西之后**锁死**，并给出理由。
+
+    理由只有一句（P5-A2）。这里曾经断言理由里带「打卡」和最早那天的日期——那一支让
+    用户「先把完成标记取消」，P5-A 之后是假话：过去的日子打没打卡都不会再变，取消
+    打卡解不了锁。"""
     with Boot(seed=_seed_with_a_completed_day) as app:
         before = app.store()["settings"]["startDate"]
         status, body = app.request("PATCH", "/api/settings",
                                    {"startDate": "2026-01-02"})
         assert status == 409, (status, body)
-        assert "打卡" in body["error"] or "完成" in body["error"], body
-        assert _days_ago(18) in body["error"], "理由里要指得出是哪一天拦的"
+        assert body["error"] == "已经过去的日子不会再变了，挪开练日会把它们打乱，所以现在改不了。"
         assert app.store()["settings"]["startDate"] == before
 
 
@@ -642,26 +645,6 @@ def test_progress_flags_an_archived_track():
         app.request("PATCH", "/api/tracks/B", {"archived": True})
         _, body = app.request("GET", "/api/state")
         assert body["progress"]["B"]["archived"] is True
-
-
-def test_a_track_with_old_history_is_never_deletable():
-    """`history` 是 `startDate` 之前那套老记录。删了它那几行就没了。"""
-    def seed() -> None:
-        store = models.empty_store()
-        store["tracks"]["H"] = {
-            "id": "H", "name": "老账", "playlistId": None, "archived": False,
-            "rounds": [_round(1, [])],
-            "history": [{"videoId": "h1", "title": "旧课", "completed": True,
-                         "date": "2026-01-01"}],
-        }
-        store["settings"]["trackOrder"] = ["H"]
-        models.save_store(store, models.owner_user_id())
-
-    with Boot(seed=seed) as app:
-        status, body = app.request("DELETE", "/api/tracks/H")
-        assert status == 409, (status, body)
-        _, state = app.request("GET", "/api/state")
-        assert state["progress"]["H"]["deletable"] is False
 
 
 # ---------------------------------------------------------------------------

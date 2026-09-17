@@ -328,63 +328,6 @@ def is_freestyle_day(rec: dict[str, Any]) -> bool:
     return True
 
 
-def build_history_rows(store: dict[str, Any]) -> list[dict[str, Any]]:
-    """
-    Sessions completed before dual-track startDate (e.g. Level Up 1–7, FORGE 1–2).
-
-    Stored on each track as:
-      history: [{ "date": "YYYY-MM-DD", "videoId": "...", "completed": true }]
-    Not simulated via queue alternation — real past block training.
-    """
-    tracks = store.get("tracks", {})
-    rows: list[dict[str, Any]] = []
-    for tid, tr in tracks.items():
-        name = tr.get("name", tid)
-        for h in tr.get("history") or []:
-            date_str = h.get("date")
-            vid = h.get("videoId") or h.get("id")
-            if not date_str or not vid:
-                continue
-            try:
-                d = parse_date(date_str)
-            except ValueError:
-                continue
-            main = video_view(store, vid)
-            completed = h.get("completed", True)
-            row = {
-                "date": date_str,
-                "dateLabel": fmt_date_cn(d),
-                "kind": "workout",
-                "status": "completed" if completed else "planned",
-                "restReason": "",
-                "trackId": tid,
-                "trackName": name,
-                "scheduledVideoId": vid,
-                "overridden": False,
-                "consumesTrack": True,
-                "fromHistory": True,
-                "main": main,
-                "mains": [main_entry(store, vid, track_id=tid, track_name=name)] if main else [],
-                "coursesConsumed": 1 if main else 0,
-                "extras": extras_view(store, h.get("extras") or []),
-                "extrasOnly": False,
-                "completed": bool(completed),
-                "completedAt": h.get("completedAt") or (f"{date_str}T12:00:00" if completed else None),
-                "note": h.get("note") or "历史完成（计划开始前）",
-                "shiftSchedule": True,
-            }
-            # Prefer series+day label over long combined track name for history
-            src = short_source_name((main or {}).get("sourceName") or "")
-            day = (main or {}).get("dayLabel")
-            if src and day is not None:
-                row["displayLabel"] = f"{src} Day{day}"
-            else:
-                row["displayLabel"] = main_display_label(row)
-            rows.append(row)
-    rows.sort(key=lambda r: r["date"])
-    return rows
-
-
 # ---------------------------------------------------------------------------
 # 「遍」—— 一条轨道是一叠遍，不是一条扁平队列（P4-B，store v4）
 # ---------------------------------------------------------------------------
@@ -647,7 +590,6 @@ def build_forward_schedule(
             "scheduledVideoId": None,
             "overridden": True,
             "consumesTrack": False,
-            "fromHistory": False,
             "main": main,
             "mains": mains,
             "coursesConsumed": 0,
@@ -680,7 +622,6 @@ def build_forward_schedule(
             # Only a 自定义主课 row (kind "custom") carries its video on the date.
             "overridden": False,
             "consumesTrack": True,
-            "fromHistory": False,
             "main": first["video"],
             "mains": mains,
             "coursesConsumed": len(mains),
@@ -1038,13 +979,14 @@ def build_schedule(
     horizon_days: int = 400,
     until: date | None = None,
 ) -> list[dict[str, Any]]:
-    """History (pre-startDate) + forward dual-track simulation."""
-    history = build_history_rows(store)
-    forward = build_forward_schedule(store, horizon_days=horizon_days, until=until)
-    # Drop history rows that collide with forward dates (forward wins)
-    forward_dates = {r["date"] for r in forward}
-    history = [r for r in history if r["date"] not in forward_dates]
-    return history + forward
+    """整张日历：从开练日起，每一天都是同一种日子（store v6 起）。
+
+    v6 之前这里还拼着一段 ``build_history_rows``：开练日之前那些补录的日子从
+    ``tracks[*].history`` 渲染，**不读日记录**，于是点开那几天做的任何操作都不生效。
+    v6 把它们并成了普通的日记录（``app/migrations.py`` 的
+    ``migrate_history_into_days``），这里就只剩模拟一件事。
+    """
+    return build_forward_schedule(store, horizon_days=horizon_days, until=until)
 
 
 def locate_in_rounds(rounds: list[dict[str, Any]], done: int) -> tuple[int, int]:
@@ -1066,18 +1008,24 @@ def locate_in_rounds(rounds: list[dict[str, Any]], done: int) -> tuple[int, int]
 
 def track_progress(store: dict[str, Any], schedule: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """
-    Track progress = history completed + forward prescribed completions.
+    Track progress = completed courses that consumed a slot of this track.
     Freestyle / custom days never count.
 
     报进度的那几个数按**遍**算（``round*``），因为页面显示的就是「第 N 遍 · x/y」。
     整条流水线那套旧口径（``completedCount`` / ``remaining`` / ``totalCount`` /
-    ``historyCount`` …）P4-F 删了：P4-D 把显示改成按遍之后就没有消费方了，只剩
-    ``percent`` 还在前端当 ``roundPercent`` 的兜底值，所以它留着。
+    ``historyCount`` …）P4-F 删了。``percent`` 当时留着，是因为它是
+    ``scripts/diff_render.py`` 指纹里唯一还看得见 ``tracks[*].history`` 的一列；
+    store v6 把 history 并成了日记录（日历行里本来就看得见），它也就删了——前端
+    ``roundPercent ?? percent`` 那个兜底从来走不到（``roundPercent`` 永远是数）。
+
+    **v6 之后补录的日子和别的自定义主课一样，不算进片单的完成数。** v6 之前
+    ``history`` 里每一条都直接加进 ``done``，不管那节课在不在这条轨道的课表里：
+    真实库 B 的 Level Up Day 1–7 根本不在 B 的课表里，却算成了「第 1 遍」的 7 节。
 
     ``archived`` / ``consumedCount`` / ``deletable`` 是 P4-C 的编排界面要的：
     哪条轨道还在排期、已经发出去几格、能不能真删。``deletable`` 的判据是
-    **一格都没发出去过**（外加没有老历史），不是「没打过卡」——已经在日历上露过面
-    的轨道一删，那些天就算不出课来了（spec §7 的「删轨道（练过的）→ 归档」）。
+    **一格都没发出去过**，不是「没打过卡」——已经在日历上露过面的轨道一删，那些天
+    就算不出课来了（spec §7 的「删轨道（练过的）→ 归档」）。
     """
     schedule = schedule if schedule is not None else build_schedule(store)
     order = store.get("settings", {}).get("trackOrder", ["B", "A"])
@@ -1089,31 +1037,25 @@ def track_progress(store: dict[str, Any], schedule: list[dict[str, Any]] | None 
         rounds = track_rounds(tracks[tid])
         q = track_queue(tracks[tid])
         name = tracks[tid].get("name", tid)
-        hist = tracks[tid].get("history") or []
-        history_done = sum(1 for h in hist if h.get("completed", True))
-        # forward: courses that consumed a queue slot. A 并课 day holds several, so
+        # courses that consumed a queue slot. A 并课 day holds several, so
         # count courses rather than rows.
-        forward_done = sum(
+        done = sum(
             1
             for row in schedule
             if row.get("completed")
             and row.get("consumesTrack", True)
-            and not row.get("fromHistory")
             for entry in row_mains(row)
             if entry.get("trackId") == tid
         )
-        done = history_done + forward_done
         next_row = next(
             (
                 row
                 for row in schedule
                 if row.get("trackId") == tid
                 and not row.get("completed")
-                and not row.get("fromHistory")
             ),
             None,
         )
-        total = history_done + len(q)
         round_no, round_done = locate_in_rounds(rounds, done)
         round_len = len(rounds[round_no - 1].get("queue") or []) if rounds else 0
         editable = open_round(tracks[tid])
@@ -1123,7 +1065,6 @@ def track_progress(store: dict[str, Any], schedule: list[dict[str, Any]] | None 
             "name": name,
             "queueLen": len(q),
             "next": next_row,
-            "percent": round(100 * done / total, 1) if total else 0,
             "roundCount": len(rounds),
             "roundNumber": round_no,
             "roundQueueLen": round_len,
@@ -1131,7 +1072,7 @@ def track_progress(store: dict[str, Any], schedule: list[dict[str, Any]] | None 
             "roundPercent": round(100 * round_done / round_len, 1) if round_len else 0,
             "archived": bool(tracks[tid].get("archived")),
             "consumedCount": int(eaten.get(tid, 0)),
-            "deletable": not eaten.get(tid, 0) and not hist,
+            "deletable": not eaten.get(tid, 0),
             # P4-D 的队列编辑器要的两个数：**哪一遍**能编、这一遍**从第几格起**
             # 能编。前者是 `open_round`（封存的遍不提供编辑入口，spec §7），
             # 后者是 `consumed_index`——页面得把只读的那截画成只读的，不然用户
@@ -1166,9 +1107,9 @@ def row_consumed_tracks(row: dict[str, Any]) -> list[str]:
     该轨道之后的**所有下标整体偏早一格**，走 ``days_ops`` 的交换 / 改主课就会
     改错条目——不报错，只是改错。
 
-    并课那天 ``mains`` 有几节就是吃了几格；历史行和自定义主课行一格都不吃。
+    并课那天 ``mains`` 有几节就是吃了几格；自定义主课行一格都不吃。
     """
-    if row.get("fromHistory") or not row.get("consumesTrack", True):
+    if not row.get("consumesTrack", True):
         return []
     mains = row_mains(row)
     if mains:

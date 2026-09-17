@@ -7,9 +7,10 @@ what the calendar shows.
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from typing import Any
 
-STORE_VERSION = 5
+STORE_VERSION = 6
 
 # 一个片单要被队列覆盖到这个比例，才算「这条轨道是从它来的」（v4，spec §5.4）。
 PLAYLIST_COVERAGE = 0.9
@@ -41,7 +42,7 @@ def consuming_slots(schedule: list[dict[str, Any]]) -> list[tuple[str, str, int]
     ``index`` counts courses drawn from that track, from 0. Since store v4 a track is
     a stack of rounds, so that number is a position on the **concatenated** stream —
     ``app/schedule.py`` 的 ``track_slots()`` 把它翻译回「某一遍的某个下标」。
-    A 并课 date appears once per course it pulls; history rows never consume.
+    A 并课 date appears once per course it pulls; 自定义主课 rows never consume.
 
     **一格都不许漏，漏一格之后的每一格都是错的。** 这里数的是
     ``row_consumed_tracks(row)``，不是 ``row_mains(row)``：顺延那天吃掉一格却
@@ -333,6 +334,194 @@ def migrate_history_video_ids(store: dict[str, Any]) -> dict[str, int]:
     return stats
 
 
+def _v6_settled(kind: str) -> dict[str, Any]:
+    return {"kind": kind, "slots": [], "restored": False}
+
+
+def _v6_extras(*lists: Any) -> list[dict[str, Any]]:
+    """几份加练首尾相接，同一个视频只留第一份。"""
+    from app.schedule import extra_video_id
+
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for extras in lists:
+        for extra in extras or []:
+            if not isinstance(extra, dict):
+                continue
+            vid = extra_video_id(extra)
+            if vid and vid in seen:
+                continue
+            if vid:
+                seen.add(vid)
+            out.append(extra)
+    return out
+
+
+def _v6_note(*notes: Any) -> str:
+    parts: list[str] = []
+    for note in notes:
+        text = note.strip() if isinstance(note, str) else ""
+        if text and text not in parts:
+            parts.append(text)
+    return "\n".join(parts)
+
+
+def migrate_history_into_days(store: dict[str, Any]) -> dict[str, Any]:
+    """v5 → v6: 补录的历史（`tracks[*].history`）并进普通的日记录，`history` 退场。
+
+    ## 为什么
+
+    开练日之前的日子由 `build_history_rows` 从 `history` 渲染，**根本不读日记录**。
+    用户点开 7/15，休息·顺延、并课、取消完成都能点，服务端回 200、库里也写进一条
+    7/15 的日记录，页面一个字不变。用户的裁定：「把7月17日开始的所有日期看作和平常
+    一样的训练日即可，不需要存两个逻辑、分类！！！！」（实际数据最早是 7/14。）
+
+    ## 怎么并
+
+    * **开练日之前的历史** → 一个普通日记录：那天练的视频、完成状态（没写就是完成）、
+      `completedAt`（没写就是 None——老的历史行显示的 `T12:00:00` 是渲染时编的）、
+      备注。表达成**自定义主课·不占课表**（`consumeTrack: False`），并写上 P5-A
+      固定 custom 日子的那种 `settled`（`slots` 为空）。**不能**写成占课表的训练日：
+      B 的 Level Up Day 1–7 根本不在 B 的课表里，而已固定区里每条轨道消耗的格子必须
+      从 0 连续（P5 §5.2）。
+    * **开练日挪到最早那条历史。** 新旧开练日之间每一天都在这里写好固定记录：有历史
+      的是上面那种日子，没历史的是**空日子**（`kind: empty`）。少了空日子，引擎会从
+      新开练日起给那几天排课，把之后所有课往前挪——正是 P5 要杜绝的「过去被改写」。
+      这些日子一格课都不占，所以模拟走到旧开练日时游标和轮转序号都还是 0，**旧开练日
+      起的每一行逐行不变**。
+    * **开练日之后的历史**（那几天已经有日记录）：以日记录为准，只在日记录备注为空时
+      补上历史备注。对不上的（没有日记录、视频不同、完成状态不同、加练对不上）**不覆盖**，
+      原样挪进 `tracks[tid].historyConflicts`（没有任何代码读它，只是不丢），记进统计。
+    * **新旧开练日之间已经存在的日记录**（上面那个 bug 写进去的）：计划类字段
+      （休息、顺延、并课、跳过、改主课）丢弃——那条记录从来没被读过，那些字段从来
+      没生效过；有历史的日子完成状态和视频以历史为准；没有历史的日子
+      完成状态也丢弃（那天没有课，完成什么）；非空的备注和加练留下。
+      **比新开练日还早的日记录一个字节不碰**：它们迁移前后都不在日历上，没有理由改；
+      老界面里开练日之前没有行的格子是点不开的，那个 bug 只可能写在有历史行的日子上。
+      没有历史的 store 同理，整份原样不动（开练日可能被挪到过已有日记录之后）。
+
+    不读今天的日期：同一份 store 什么时候迁移结果都一样。开练日之后的日子由
+    `load_store` 里的 `settle_past` 照常固定，这里不替它做。
+    """
+    stats: dict[str, Any] = {"startDate": None, "historyToDays": 0, "emptyDays": 0,
+                             "matched": 0, "notesFilled": 0, "strayRecords": 0,
+                             "conflicts": []}
+    tracks = store.get("tracks") or {}
+    days = store.setdefault("days", {})
+    settings = store.setdefault("settings", {})
+    try:
+        old_start = date.fromisoformat(settings.get("startDate") or "").isoformat()
+    except (TypeError, ValueError):
+        old_start = None
+
+    conflicts: dict[str, list[dict[str, Any]]] = {}
+
+    def conflict(tid: str, entry: Any, reason: str) -> None:
+        kept = {**entry, "reason": reason} if isinstance(entry, dict) else {
+            "entry": entry, "reason": reason}
+        conflicts.setdefault(tid, []).append(kept)
+        stats["conflicts"].append({"trackId": tid, "date": kept.get("date"),
+                                   "videoId": kept.get("videoId") or kept.get("id"),
+                                   "reason": reason})
+
+    before: dict[str, dict[str, Any]] = {}        # 日期 → 开练日之前的那条历史
+    after: list[tuple[str, dict[str, Any]]] = []
+    for tid, track in tracks.items():
+        for entry in track.get("history") or []:
+            ds = entry.get("date") if isinstance(entry, dict) else None
+            vid = (entry.get("videoId") or entry.get("id")) if isinstance(entry, dict) else None
+            try:
+                ds = date.fromisoformat(ds).isoformat()
+            except (TypeError, ValueError):
+                ds = None
+            if not ds or not vid:
+                # `build_history_rows` 也跳过它们：从来没出现在页面上。
+                conflict(tid, entry, "缺日期或视频，从来没显示过")
+            elif old_start is None:
+                conflict(tid, entry, "开练日不是合法日期，没法判断它在开练日之前还是之后")
+            elif ds < old_start:
+                if ds in before:
+                    conflict(tid, entry, "同一天已经有一条历史，一天只放得下一节主课")
+                else:
+                    before[ds] = {**entry, "date": ds, "videoId": vid}
+            else:
+                after.append((tid, {**entry, "date": ds, "videoId": vid}))
+
+    # 开练日之后：日记录为准。
+    for tid, entry in after:
+        rec = days.get(entry["date"])
+        completed = bool(entry.get("completed", True))
+        if not rec:
+            conflict(tid, entry, "那天没有日记录")
+            continue
+        slot_videos = [s.get("videoId") for s in
+                       ((rec.get("settled") or {}).get("slots") or [])
+                       if isinstance(rec.get("settled"), dict)]
+        if rec.get("mainOverrideVideoId") != entry["videoId"] and \
+                entry["videoId"] not in slot_videos:
+            conflict(tid, entry, "日记录上是另一节课")
+            continue
+        if bool(rec.get("completed")) != completed:
+            conflict(tid, entry, "日记录上的完成状态不同")
+            continue
+        if len(_v6_extras(rec.get("extras"), entry.get("extras"))) != \
+                len(_v6_extras(rec.get("extras"))):
+            conflict(tid, entry, "历史里有日记录上没有的加练")
+            continue
+        stats["matched"] += 1
+        if not (rec.get("note") or "").strip() and (entry.get("note") or "").strip():
+            rec["note"] = entry["note"]
+            stats["notesFilled"] += 1
+
+    new_start = min(before) if before else old_start
+
+    if before:
+        # 新旧开练日之间已经存在的日记录（那个 bug 写的）：下面按普通日子重写。
+        stats["strayRecords"] = sum(1 for ds in days if new_start <= ds < old_start)
+        d = date.fromisoformat(new_start)
+        end = date.fromisoformat(old_start)
+        while d < end:
+            ds = d.isoformat()
+            rec = days.get(ds) or {}
+            entry = before.get(ds)
+            note = _v6_note((entry or {}).get("note"), rec.get("note"))
+            if entry is not None:
+                completed = bool(entry.get("completed", True))
+                days[ds] = {
+                    "date": ds,
+                    "status": "completed" if completed else "planned",
+                    "restReason": "",
+                    "shiftSchedule": True,
+                    "mainOverrideVideoId": entry["videoId"],
+                    "consumeTrack": False,
+                    "extras": _v6_extras(entry.get("extras"), rec.get("extras")),
+                    "completed": completed,
+                    "completedAt": entry.get("completedAt") if completed else None,
+                    "note": note,
+                    "settled": _v6_settled("custom"),
+                }
+                stats["historyToDays"] += 1
+            else:
+                kept: dict[str, Any] = {"date": ds}
+                if note:
+                    kept["note"] = note
+                if _v6_extras(rec.get("extras")):
+                    kept["extras"] = _v6_extras(rec.get("extras"))
+                kept["settled"] = _v6_settled("empty")
+                days[ds] = kept
+                stats["emptyDays"] += 1
+            d += timedelta(days=1)
+        settings["startDate"] = new_start
+        stats["startDate"] = {"from": old_start, "to": new_start}
+
+    for tid, track in tracks.items():
+        if "history" in track:
+            track.pop("history")
+        if conflicts.get(tid):
+            track.setdefault("historyConflicts", []).extend(conflicts[tid])
+    return stats
+
+
 def run_migrations(store: dict[str, Any]) -> dict[str, Any] | None:
     """Apply pending migrations in order. Returns stats, or None if up to date."""
     version = int(store.get("version") or 1)
@@ -347,5 +536,7 @@ def run_migrations(store: dict[str, Any]) -> dict[str, Any] | None:
         stats["tracksIntoRounds"] = migrate_tracks_into_rounds(store)
     if version < 5:
         stats["namespaceHistoryIds"] = migrate_history_video_ids(store)
+    if version < 6:
+        stats["historyIntoDays"] = migrate_history_into_days(store)
     store["version"] = STORE_VERSION
     return stats

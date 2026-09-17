@@ -131,42 +131,6 @@ def test_rest_without_shift_skips_queue_slot():
     assert sched[3]["main"]["id"] == "yt:a2"
 
 
-def test_history_counts_toward_progress_and_calendar():
-    from app.schedule import track_progress
-
-    store = base_store()
-    store["tracks"]["B"]["history"] = [
-        {
-            "date": "2026-07-20",
-            "videoId": "yt:b1",
-            "completed": True,
-        }
-    ]
-    # history reuses b1 id only as fixture; queue still has b1,b2 for forward
-    store["library"]["videos"]["yt:h1"] = {
-        "id": "yt:h1",
-        "title": "DAY 1 HIIT",
-        "url": "https://youtu.be/h1",
-        "durationSec": 600,
-        "keywords": ["hiit"],
-        "dayLabel": 1,
-        "sourceName": "Level Up 2.0",
-    }
-    store["tracks"]["B"]["history"] = [
-        {"date": "2026-07-20", "videoId": "yt:h1", "completed": True}
-    ]
-    sched = build_schedule(store)
-    assert sched[0]["date"] == "2026-07-20"
-    assert sched[0]["fromHistory"] is True
-    assert sched[0]["completed"] is True
-    assert sched[0]["displayLabel"] == "Level Up Day1"
-    # forward plan still starts at startDate with full queue
-    assert any(r["date"] == "2026-07-24" and r["main"]["id"] == "yt:b1" for r in sched)
-    prog = track_progress(store, sched)
-    # 验的是「history 里那条算进度」：B 前向一节都没完成，这 1 全来自 history。
-    assert (prog["B"]["roundCompletedCount"], prog["B"]["roundQueueLen"]) == (1, 2)
-
-
 def test_override_freestyle_does_not_consume_track():
     """Pasted custom video default: no track pull, no track progress."""
     from app.schedule import track_progress
@@ -333,23 +297,25 @@ def test_review_months_groups_calendar_months():
 
 def test_video_missing_from_library_still_renders():
     """
-    A queue or history id with no library row must not blow up the calendar.
+    A queue or day id with no library row must not blow up the calendar.
 
-    The real store has history pointing at videos that were later removed from
-    the library; ``video_view`` falls back to a synthesized row, and that branch
-    is the only place it needs the provider registry.
+    The real store once had history pointing at videos that were later removed
+    from the library (store v6 turned that history into ordinary custom days);
+    ``video_view`` falls back to a synthesized row, and that branch is the only
+    place it needs the provider registry.
     """
     store = base_store()
-    store["tracks"]["B"]["history"] = [
-        {"date": "2026-07-20", "videoId": "yt:gone", "completed": True}
-    ]
+    store["days"]["2026-07-24"] = {
+        "date": "2026-07-24", "mainOverrideVideoId": "yt:gone", "consumeTrack": False,
+        "completed": True,
+    }
     store["tracks"]["A"]["queue"] = ["bili:BV1MB4y1r7fu", "yt:a2"]
     sched = build_schedule(store)
 
-    hist = sched[0]
-    assert hist["date"] == "2026-07-20"
-    assert hist["main"]["title"] == "yt:gone"
-    assert hist["main"]["url"] == "https://www.youtube.com/watch?v=gone"
+    gone = sched[0]
+    assert gone["date"] == "2026-07-24"
+    assert gone["main"]["title"] == "yt:gone"
+    assert gone["main"]["url"] == "https://www.youtube.com/watch?v=gone"
 
     a_row = next(r for r in sched if r.get("trackId") == "A")
     assert a_row["main"]["id"] == "bili:BV1MB4y1r7fu"

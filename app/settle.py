@@ -64,7 +64,7 @@ def _today(today: date | None) -> date:
 
 def _row_slots(row: dict[str, Any] | None) -> list[tuple[str, str]]:
     """这一行消耗掉的格子 ``(trackId, videoId)``，按取出顺序。"""
-    if not row or row.get("fromHistory"):
+    if not row:
         return []
     if row.get("kind") == "workout":
         return [(m.get("trackId"), m.get("scheduledVideoId"))
@@ -150,10 +150,28 @@ def unsettle_all(store: dict[str, Any]) -> None:
             del days[ds]
 
 
-def settled_slot_days(store: dict[str, Any]) -> list[str]:
-    """固定下来、并且真的消耗过课表格子的日子。"""
-    return sorted(ds for ds, rec in (store.get("days") or {}).items()
-                  if (settled_of(rec) or {}).get("slots"))
+# 一个已固定的空日子上，只要有这几样之一，它就会出现在日历上。
+_CONTENT_KEYS = ("completed", "note", "extras", "mainOverrideVideoId")
+
+
+def settled_days_in_use(store: dict[str, Any]) -> list[str]:
+    """已固定、并且日历上看得见点什么的日子：排出过课、休息、自定义主课，或者空日子上
+    打了卡 / 写了备注 / 加了练。挪开练日会把它们打乱（`app/api/plan.py`）。
+
+    只剩空壳的已固定日子（新账号什么都还没排出来）不算：挪开练日时清掉就是了。
+
+    P5-A 的判据是「排出过课」（`slots` 非空）。v6 之后这不够：补录的那些日子是
+    自定义主课，一格课都不占，一个过去只有它们的账号挪开练日，它们就被挪到开练日
+    之前、从日历上消失。
+    """
+    out = []
+    for ds, rec in (store.get("days") or {}).items():
+        settled = settled_of(rec)
+        if settled is None:
+            continue
+        if settled.get("kind") != "empty" or any(rec.get(k) for k in _CONTENT_KEYS):
+            out.append(ds)
+    return sorted(out)
 
 
 def settled_counts(store: dict[str, Any]) -> dict[str, int]:

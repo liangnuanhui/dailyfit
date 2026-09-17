@@ -79,9 +79,6 @@ def test_rest_day_without_extras_is_not_extras_only():
 
 def test_extras_only_is_always_present_and_false_elsewhere():
     store = base_store()
-    store["tracks"]["B"]["history"] = [
-        {"date": "2026-07-20", "videoId": "yt:b1", "completed": True}
-    ]
     store["days"]["2026-07-24"] = {
         "date": "2026-07-24",
         "status": "completed",
@@ -97,7 +94,6 @@ def test_extras_only_is_always_present_and_false_elsewhere():
     sched = build_schedule(store)
     assert all("extrasOnly" in r for r in sched)
     kinds = {r["date"]: (r["kind"], r["extrasOnly"]) for r in sched}
-    assert kinds["2026-07-20"] == ("workout", False)  # history row
     assert kinds["2026-07-24"] == ("custom", False)  # custom row with extras
     assert kinds["2026-07-25"] == ("rest", True)
     assert kinds["2026-07-26"] == ("workout", False)

@@ -580,7 +580,7 @@ def test_start_date_is_locked_once_a_settled_day_holds_a_course():
         models.save_store(s, models.owner_user_id())
         status, body = app.request("PATCH", "/api/settings", {"startDate": _d(-10)})
         assert status == 409, (status, body)
-        assert "固定" in body["error"], body
+        assert "已经过去的日子" in body["error"], body
 
 
 def test_start_date_stays_free_when_the_settled_past_holds_no_course():

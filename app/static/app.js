@@ -352,6 +352,17 @@
   }
 
   /**
+   * 这一天是不是已经过去、定下来了（服务端 `settled`，P5-A）。
+   *
+   * 不能只看日历行：什么都没排出来的过去日子（store v6 新旧开练日之间那天、片单
+   * 全练完之后的日子）是已固定的**空日子**，日历上没有行。只看行，点开它的抽屉就会
+   * 把休息、并课都摆出来，点了才 409——7/15 那个 bug 的同一个形状。
+   */
+  function isSettledDate(ds) {
+    return !!(dayMap()[ds]?.settled || state.data.store.days?.[ds]?.settled);
+  }
+
+  /**
    * Mirrors app/providers/ on the server. Library ids are namespaced —
    * `yt:dQw4w9WgXcQ`, `bili:BV1MB4y1r7fu` — so a bare id can never be
    * mistaken for the wrong source.
@@ -744,7 +755,7 @@
     // 已经过去的日子（服务端固定下来的，P5-A）是记录，不是计划：休息 / 跳过 /
     // 并课 / 拆课一律不渲染——服务端对它们回 409，界面上先邀请再惩罚更糟（P5 spec §6）。
     // 打卡、加练、改主课视频照旧可以做：「那天实际练的是这个」只改那一天。
-    const settled = !!row.settled;
+    const settled = isSettledDate(dateStr);
     const canMerge =
       !settled && !isRest && mains.length > 0 && row.kind !== "custom" && row.consumesTrack !== false;
     const canOverride = !isRest && (!settled || mains.length > 0);
@@ -987,7 +998,7 @@
       <div class="field"><input id="link-url" type="url" placeholder="YouTube 链接（单集）" /></div>
       <div class="field"><input id="link-title" type="text" placeholder="可选：标题（解析失败时用）" /></div>
       ${
-        mode === "override" && !dayMap()[dateStr]?.settled
+        mode === "override" && !isSettledDate(dateStr)
           ? `<label class="field" style="display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--muted);cursor:pointer">
               <input id="link-consume" type="checkbox" style="margin-top:3px" />
               <span><b style="color:var(--text)">替换课表里的这节课</b><br/>勾选 = 改掉课表里的这一节，之后顺延/交换都跟着它走；默认不勾选 = 只记为当天的自定义训练，课表不动。</span>
@@ -1020,7 +1031,7 @@
           if (!v) throw new Error("未解析到视频");
           if (mode === "override") {
             const consumeTrack = !!$("#link-consume")?.checked;
-            const past = !!dayMap()[dateStr]?.settled;
+            const past = isSettledDate(dateStr);
             await patchDay(dateStr, {
               overrideVideo: v,
               mainOverrideVideoId: v.id,
@@ -1140,7 +1151,7 @@
       .map((p, i) => {
         // 按**遍**报进度。「完成 24 · 剩 22」是拿一套 46 节课的口径去报「23 集
         // 练两遍」——数字没错，口径错了（store v4 起队列分了遍）。
-        const pct = Math.min(100, p.roundPercent ?? p.percent ?? 0);
+        const pct = Math.min(100, p.roundPercent ?? 0);
         // 按**顺序**取色，不再按 id 特判 A。轨道 id 现在是从片单派生的
         // （`pl-…`），"A" 只是老账号的历史遗留，拿它当配色条件已经没有意义。
         const barClass = i % 2 === 1 ? "ember" : "";
@@ -1372,17 +1383,22 @@
     render();
   }
 
-  /** 已经打过卡的那些天——开练日锁不锁，界面照这个显示理由（服务端也拦一次）。 */
-  function completedDays() {
-    return Object.keys(state.data.store.days || {})
-      .filter((d) => state.data.store.days[d]?.completed)
-      .sort();
-  }
-
-  /** 已经过去、并且排出过课的日子（P5-A 固定下来的）。它们也锁开练日，理由同服务端。 */
-  function settledCourseDays() {
-    return Object.keys(state.data.store.days || {})
-      .filter((d) => (state.data.store.days[d]?.settled?.slots || []).length)
+  /**
+   * 已经过去、并且日历上看得见点什么的日子——开练日锁不锁看它们。
+   * 判据与服务端 `app/settle.py` 的 `settled_days_in_use` 一致（服务端也拦一次）。
+   */
+  function settledDaysInUse() {
+    const days = state.data.store.days || {};
+    return Object.keys(days)
+      .filter((d) => {
+        const rec = days[d] || {};
+        const s = rec.settled;
+        if (!s) return false;
+        return (
+          s.kind !== "empty" ||
+          !!(rec.completed || rec.note || (rec.extras || []).length || rec.mainOverrideVideoId)
+        );
+      })
       .sort();
   }
 
@@ -1545,7 +1561,6 @@
   function arrangeCardHtml() {
     const settings = state.data.store.settings;
     const progress = state.data.progress || {};
-    const done = completedDays();
     const order = currentOrder();
     // 只换模式、一格顺序都没动，也得让「保存」亮起来——第五档和第一档的
     // `trackOrder` 恰好是同一份，只看 `orderDraft` 会把它当成「没改」。
@@ -1572,7 +1587,7 @@
           动这里<b>只影响今天以后</b>，已经过去的日子一天都不会变。</p>
 
         <h3 style="margin:16px 0 6px">① 从哪天开始</h3>
-        ${startDateStepHtml(settings, done)}
+        ${startDateStepHtml(settings)}
 
         <h3 style="margin:18px 0 6px">② 怎么轮着来</h3>
         ${
@@ -1607,29 +1622,19 @@
    * 折叠起来，因为它是**偶尔要查的解释**，不是**每次都要读的警告**——铺在页面上
    * 只会让一个已经定下来的事实天天占三行。
    *
-   * 服务端那个 409（`app/api/plan.py` 的 `start_date_lock`）一个字节都没动：
-   * 它挡的是绕过界面的调用，是最后一道防线，不是给人看的文案。
+   * **理由只有一个，一句话**，和服务端 `start_date_lock` 返回的那句一字不差。
+   * 这里曾经有两支：「打过卡 → 先把完成标记取消」和「排过课 → 对不上」。P5-A 之后
+   * 前一支是假话：已经过去的日子打没打卡都不会再变，取消打卡解不了锁，照做只会抹掉
+   * 真实的训练记录；「整张日历的起点」也不对，v6 之前开练日前面还有补录的日子。
    */
-  function startDateStepHtml(settings, done) {
+  function startDateStepHtml(settings) {
     const start = escapeHtml(settings.startDate || "");
-    const past = settledCourseDays();
-    if (!done.length && past.length) {
+    if (settledDaysInUse().length) {
       return `
         <p class="note" style="margin:0">开练日 <b>${start}</b> · 已固定</p>
         <details class="note" style="margin:6px 0 0">
           <summary style="cursor:pointer;opacity:.75">为什么？</summary>
-          <div style="margin:4px 0 0">从开练日到昨天已经排过 ${past.length} 天课（最早
-            ${escapeHtml(past[0])}），那些日子排到的课已经定下来了，挪开练日会和它们对不上。</div>
-        </details>`;
-    }
-    if (done.length) {
-      return `
-        <p class="note" style="margin:0">开练日 <b>${start}</b> · 已固定</p>
-        <details class="note" style="margin:6px 0 0">
-          <summary style="cursor:pointer;opacity:.75">为什么？</summary>
-          <div style="margin:4px 0 0">这个日期是整张日历的起点，挪一天，
-            已经打过卡的 ${done.length} 天（最早 ${escapeHtml(done[0])}）就会
-            整体重算成别的课。要改的话，先把那几天的完成标记取消。</div>
+          <div style="margin:4px 0 0">已经过去的日子不会再变了，挪开练日会把它们打乱，所以现在改不了。</div>
         </details>`;
     }
     /* 没锁：真能改的时候才给控件 */
@@ -1638,7 +1643,7 @@
         <input id="plan-start-date" type="date" value="${start}" />
         <button class="btn" type="button" id="plan-start-save">保存</button>
       </div>
-      <p class="note">还没有打过卡的日子，随便改。</p>`;
+      <p class="note">还没开始练，随便改。</p>`;
   }
 
   /**
@@ -2302,7 +2307,7 @@
           openDrawer(ds);
           return;
         }
-        if (dayMap()[ds]?.settled) {
+        if (isSettledDate(ds)) {
           toast("已经过去的日子不能交换");
           return;
         }
@@ -2357,7 +2362,7 @@
         const from = e.dataTransfer.getData("text/plain") || state.dragDate;
         const to = el.dataset.date;
         state._ignoreNextCalClick = true;
-        if (dayMap()[to]?.settled) {
+        if (isSettledDate(to)) {
           toast("已经过去的日子不能交换");
           return;
         }

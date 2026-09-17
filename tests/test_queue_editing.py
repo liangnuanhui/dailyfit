@@ -561,9 +561,9 @@ def test_row_consumed_tracks_is_the_one_way_to_count_eaten_slots():
 
     assert row_mains(skipped) == []
     assert row_consumed_tracks(skipped) == ["A"]
-    # 历史行和自定义主课行都不吃队列。
+    # 自定义主课行不吃队列。
     assert all(row_consumed_tracks(r) == []
-               for r in rows if r.get("fromHistory") or r["kind"] == "custom")
+               for r in rows if r["kind"] == "custom")
 
 
 def test_a_skipped_day_with_no_courses_left_eats_nothing():
