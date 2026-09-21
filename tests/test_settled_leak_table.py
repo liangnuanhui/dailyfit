@@ -91,6 +91,25 @@ def _future_course_changed(day: str):
     return check
 
 
+def _display_only(what: str, read: Callable[[dict], Any]):
+    """只改显示的写：**证明它真的写进去了，而且一节课都没挪。**
+
+    改名（`displayName`）和「引导展开过了」（`rotationHintSeen`）按设计不动任何一节课，
+    所以 `_future_course_changed` 对它们用不上——那条检查问的是「未来变了没有」，
+    这两个写路由的正确答案恰恰是「没变」。换成一对更严的：写的那个字段**确实变了**
+    （不是什么都没做），而从今天起两周的课**一节都没变**（不是偷偷改了排课）。
+    """
+    def check(before: dict, after: dict) -> None:
+        assert read(before) != read(after), f"{what} 没写进去，探针什么都没测到"
+
+        def courses(store):
+            return [(r["date"], r.get("kind"),
+                     tuple((m.get("video") or {}).get("id") for m in r.get("mains") or []))
+                    for r in build_schedule(store) if _d(0) <= r["date"] < _d(14)]
+        assert courses(after) == courses(before), f"{what} 居然挪了课"
+    return check
+
+
 def _still_settled(day: str):
     def check(before: dict, after: dict) -> None:
         assert settled_of(after["days"][day]) is not None, f"{day} 取消打卡后不再固定了"
@@ -218,6 +237,10 @@ LEAK_TABLE: dict[tuple[str, str], list[Probe]] = {
         Probe("§1.2 P4-E 改排课模式", "PATCH", "/api/settings",
               {"scheduleMode": "sequential"}, check=_future_course_changed(_d(0))),
         Probe("挪开练日", "PATCH", "/api/settings", {"startDate": _d(-10)}, status=409),
+        Probe("P6-B 记下「怎么轮着来」展开过了", "PATCH", "/api/settings",
+              {"rotationHintSeen": True},
+              check=_display_only("rotationHintSeen",
+                                  lambda s: s["settings"].get("rotationHintSeen"))),
     ],
     ("PATCH", "/api/playlists/{pid}"): [
         Probe("§1.2 P4-C 关掉跟练（旧：归档）", "PATCH", f"/api/playlists/{PLA}",
@@ -229,6 +252,13 @@ LEAK_TABLE: dict[tuple[str, str], list[Probe]] = {
               check=_future_course_changed(_d(0))),
         Probe("关掉一个本来就没跟练的片单", "PATCH", f"/api/playlists/{PLR}",
               {"following": False}),
+        Probe("P6-B 取消勾选一节（跟练中的片单）", "PATCH", f"/api/playlists/{PLB}",
+              {"excluded": ["yt:b1"]}, check=_future_course_changed(_d(0))),
+        Probe("P6-B 给片单改名", "PATCH", f"/api/playlists/{PLA}",
+              {"displayName": "力量"},
+              check=_display_only("displayName",
+                                  lambda s: s["library"]["playlists"]["yt:PLA"]
+                                  .get("displayName"))),
     ],
 }
 
@@ -283,6 +313,10 @@ def test_spec_rows_1_2_and_1_3_are_all_in_the_table():
     # P6-A 验收 §11 第 4 条点名的：开关跟练、改排列、改勾选、休息、改主课视频、交换
     for row in ("关掉跟练", "打开跟练", "调换顺序", "改勾选", "未来休息", "未来改主课视频",
                 "两个未来的日子交换"):
+        assert row in names, row
+    # P6-B 新增的两种写：取消勾选一节、给片单改名。改名只改显示，所以它带的是
+    # `_display_only`（写进去了 + 一节课都没挪），不是 `_future_course_changed`。
+    for row in ("P6-B 取消勾选一节", "P6-B 给片单改名", "P6-B 记下"):
         assert row in names, row
 
 

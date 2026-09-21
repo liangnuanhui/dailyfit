@@ -198,22 +198,58 @@ def video_view(store: dict[str, Any], video_id: str | None) -> dict[str, Any] | 
 
 
 
-def short_source_name(source_name: str) -> str:
-    """Map long playlist titles to short series labels."""
-    s = (source_name or "").strip()
-    if not s:
-        return ""
-    u = s.upper()
-    if "FORGE" in u:
-        return "FORGE"
-    if "LEVEL UP" in u:
-        return "Level Up"
-    if "HIIT IT HARD" in u or "HIIT HARD" in u:
-        return "HIIT Hard"
+def short_name(text: str) -> str:
+    """一个名字在页面上能占多长：超过 32 个字就截断。**这里没有任何片单名**。
+
+    P6-B 之前这个函数叫 `short_source_name`，开头是一张写死的映射表：标题里有
+    `FORGE` 就显示「FORGE」、有 `LEVEL UP` 就显示「Level Up」、有 `HIIT IT HARD`
+    就显示「HIIT Hard」。那张表只对原主人当时的三个片单成立——第四个片单
+    （PROJECT ROX）和以后导入的任何片单都走截断，于是同一个页面上有的片单有短
+    名字、有的没有，而用户一个字都改不了。P6-B 换成片单自己的 `displayName`
+    （用户可编辑），表删掉了。
+    """
+    s = (text or "").strip()
     return s if len(s) <= 32 else s[:29] + "…"
 
 
-def main_display_label(row: dict[str, Any]) -> str:
+def playlist_display_name(playlist: dict[str, Any] | None) -> str:
+    """片单在页面上的名字：用户起的短名字，没起就把 YouTube 全名截断。
+
+    只影响显示：排课、进度、已固定的日子都不读它。
+    """
+    if not playlist:
+        return ""
+    return str(playlist.get("displayName") or "").strip() or short_name(
+        str(playlist.get("title") or ""))
+
+
+def playlist_by_title(store: dict[str, Any], title: str) -> dict[str, Any] | None:
+    """按 YouTube 全名找片单。视频上的 ``sourceName`` 记的就是导入时那个片单的标题，
+    这是从一节课回到它所属片单的唯一线索（片库里的视频不带 ``playlistId`` 的老数据也有）。"""
+    if not title:
+        return None
+    for playlist in ((store or {}).get("library") or {}).get("playlists", {}).values():
+        if (playlist.get("title") or "") == title:
+            return playlist
+    return None
+
+
+def series_display_name(store: dict[str, Any] | None, video: dict[str, Any] | None) -> str:
+    """这节课属于哪个片单——显示用的名字。没有来源就是空串。
+
+    **先认 `sourceName` 再查片单**，不是反过来按视频 id 去片库里找：一节没有来源
+    的课（比如加练、或者片库里根本没有记录的视频）不该因为它恰好躺在某个片单的
+    ``videoIds`` 里就凭空长出一个片单标签——那正好会把「这节课取不到标题」这件事
+    盖住（线上 `yt:ptjqXKyhOwY` 就是这种）。
+    """
+    src = str((video or {}).get("sourceName") or "").strip()
+    if not src:
+        return ""
+    playlist = playlist_by_title(store or {}, src)
+    return playlist_display_name(playlist) if playlist is not None else short_name(src)
+
+
+def main_display_label(row: dict[str, Any], store: dict[str, Any] | None = None) -> str:
     """
     Human label for a schedule row's main session.
 
@@ -221,16 +257,25 @@ def main_display_label(row: dict[str, Any]) -> str:
     belongs to, not after where it was drawn from. Fall back to the playlist name
     (for days settled before P6 that is the old track name, kept as a snapshot) only
     when the video carries no series.
+
+    ``store`` 是可选的，因为 `app/legacy_tracks.py`（冻结的旧引擎，只给迁移测试用）
+    也调它，而那边没有必要知道片单的短名字。给了 store 就能把 `sourceName` 换成
+    用户起的名字。
     """
     main = row.get("main") or {}
     day = main.get("dayLabel")
     day_s = f" Day{day}" if day is not None else ""
 
-    src = short_source_name(main.get("sourceName") or "")
+    src = series_display_name(store, main)
     if src:
         return f"{src}{day_s}"
 
-    name = (row.get("playlistName") or "").strip()
+    # 这节课是从哪个片单排出来的。**认 id，不认名字**：名字是 P6 之前存下的轨道名
+    # 快照（`playlistId` 是 None），那时候没有片单，照原样显示。
+    from_list = ((store or {}).get("library") or {}).get("playlists", {}).get(
+        row.get("playlistId"))
+    name = playlist_display_name(from_list) if from_list is not None else (
+        row.get("playlistName") or "").strip()
     if day is not None and name:
         return f"{name}{day_s}"
 
@@ -254,7 +299,8 @@ def main_entry(
         "playlistName": playlist_name,
         "video": video,
     }
-    entry["label"] = main_display_label({"main": video, "playlistName": playlist_name})
+    entry["label"] = main_display_label(
+        {"main": video, "playlistId": playlist_id, "playlistName": playlist_name}, store)
     return entry
 
 
@@ -328,8 +374,12 @@ def _day_number(store: dict[str, Any], vid: str) -> int | None:
         return None
 
 
-def playlist_sequence(store: dict[str, Any], pid: str) -> list[str]:
+def playlist_sequence(store: dict[str, Any], pid: str, *,
+                      include_excluded: bool = False) -> list[str]:
     """一个片单**排课的顺序**（P6 spec §4.1）：取消勾选的不算，按标题里的 Day 数字排。
+
+    ``include_excluded=True`` 把取消勾选的也排进来，位置不变——片库那张勾选清单用它，
+    这样清单的顺序和排课的顺序是**同一套**，取消勾选也不会让一节课在清单里跳位置。
 
     **不按导入时存的顺序**：YouTube 返回的片单很多是倒序的（线上 FORGE 存的就是
     Day 24 → Day 1），而拿不到真实顺序（``playlistIndex`` 全是 None，交接文档 §8）。
@@ -340,7 +390,8 @@ def playlist_sequence(store: dict[str, Any], pid: str) -> list[str]:
     """
     playlist = ((store.get("library") or {}).get("playlists") or {}).get(pid) or {}
     excluded = set(playlist.get("excluded") or [])
-    courses = [v for v in playlist_courses(playlist) if v not in excluded]
+    courses = [v for v in playlist_courses(playlist)
+               if include_excluded or v not in excluded]
 
     def key(item: tuple[int, str]) -> tuple[int, int, int]:
         i, vid = item
@@ -526,7 +577,7 @@ def build_forward_schedule(
             "turns": turns,
             **tail(rec, extras_view(store, rec.get("extras") or []), is_completed(rec)),
         }
-        row["displayLabel"] = main_display_label(row)
+        row["displayLabel"] = main_display_label(row, store)
         return row
 
     # 训练日 / 休息日的行形状各只有一份：推算出来的和照固定记录出的必须逐键相同。
@@ -711,6 +762,10 @@ def playlist_progress(
     （「跟练中的片单进度」），片库页每个都显示——关掉跟练，练过的记录不会消失。
 
     ``missing``：这一遍还差哪几节，按排课顺序（``playlist_sequence``）。
+
+    ``courses``：**片库那张勾选清单**（P6-B，spec §5）——这个片单的每一节，按排课
+    顺序，取消勾选的也在里面，各自带着 ``excluded`` / ``titleMissing`` / ``practiced``。
+    它和 ``total`` 共一套顺序和一套「练过几次」，页面不用自己再算一遍。
     """
     schedule = schedule if schedule is not None else build_schedule(store)
     counts = practiced_counts(schedule)
@@ -722,26 +777,83 @@ def playlist_progress(
         sequence = playlist_sequence(store, pid)
         if not sequence:
             continue
+        excluded = set(playlist.get("excluded") or [])
         times = [counts.get(v, 0) for v in sequence]
         completed_rounds = min(times)
         current = completed_rounds + 1
         done = sum(1 for n in times if n >= current)
+        everything = playlist_sequence(store, pid, include_excluded=True)
         cards.append({
             "id": pid,
-            "name": playlist.get("title") or pid,
+            "name": playlist_display_name(playlist) or pid,
             "title": playlist.get("title") or pid,
+            "displayName": str(playlist.get("displayName") or "").strip(),
             "following": is_following(playlist),
             "round": current,
             "done": done,
             "total": len(sequence),
+            "totalCourses": len(everything),
             "percent": round(100 * done / len(sequence), 1),
             "completedRounds": completed_rounds,
             "missing": [
-                {"id": v, "title": (video_view(store, v) or {}).get("title") or v}
+                {"id": v, "title": course_title(store, v) or v}
                 for v, n in zip(sequence, times) if n < current
+            ],
+            "courses": [
+                {
+                    "id": v,
+                    "title": course_title(store, v) or "",
+                    "titleMissing": course_title(store, v) is None,
+                    "dayLabel": _day_number(store, v),
+                    "excluded": v in excluded,
+                    "practiced": counts.get(v, 0),
+                }
+                for v in everything
             ],
         })
     return cards
+
+
+def course_title(store: dict[str, Any], vid: str) -> str | None:
+    """这节课的标题，``None`` = **取不到**。
+
+    取不到有两种：片库里根本没有这个视频的记录（`video_view` 只好拿 id 当标题），
+    或者有记录但标题是空的。两种都是同一件事——YouTube 不肯给标题，多半这个视频
+    已经删除或设为私享。线上 HIIT IT HARD 的第一节（`yt:ptjqXKyhOwY`）就是前一种，
+    而它照样会被排到课上，所以片库里必须标出来（spec §5）。
+    """
+    video = ((store.get("library") or {}).get("videos") or {}).get(vid) or {}
+    title = str(video.get("title") or "").strip()
+    return title or None
+
+
+def today_stats(store: dict[str, Any],
+                schedule: list[dict[str, Any]] | None = None) -> dict[str, int]:
+    """首页那三个数。**三个都只说「跟练 + 一遍」这套模型里有意义的事**：
+
+    * ``remainingThisRound`` —— 跟练中的片单里，这一遍还没练过的节数合计；
+    * ``practicedCourses`` —— 打过卡的日子上一共练了多少节主课；
+    * ``practicedExtras`` —— 打过卡的日子上一共做了多少次加练。
+
+    P6-B 之前这三格是「计划总节数 / 已完成主课 / 加练次数」，三个都不可解释：
+
+    1. 「计划总节数」数的是**整个渲染窗口**（已固定的过去 + 往后 120 天）里的课。
+       线上是 158/162，窗口多长它就多大，和用户练到哪了没有关系。
+    2. 「已完成主课」只数 ``kind == "workout"`` 的行，**改过主课视频的日子一节都不算**
+       ——线上有 16 天是这么练的（P5 spec §12.4 也记过这个数字变化）。
+    3. 「加练次数」数的是整个窗口里的加练，**连还没到的日子上预先写好的加练都算**。
+
+    这里的两个「练过」和进度卡、下一节用的是同一套口径（``practiced_counts``：
+    行上 ``completed`` 为真的那一天，数它的主课和加练），所以三个数彼此对得上。
+    """
+    schedule = schedule if schedule is not None else build_schedule(store)
+    cards = playlist_progress(store, schedule)
+    done = [row for row in schedule if row.get("completed")]
+    return {
+        "remainingThisRound": sum(c["total"] - c["done"] for c in cards if c["following"]),
+        "practicedCourses": sum(len(row_mains(row)) for row in done),
+        "practicedExtras": sum(len(row.get("extras") or []) for row in done),
+    }
 
 
 # ---------------------------------------------------------------------------

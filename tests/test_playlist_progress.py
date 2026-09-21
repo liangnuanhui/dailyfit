@@ -341,10 +341,17 @@ def test_the_page_only_says_bian_about_how_many_times_a_playlist_was_practised()
     （练了几遍）同时出现。用户：「对于用户而言，多一个需要理解的词语，就是一种负担」。
 
     P6：「第 N 遍 · x/y」只由 `roundText` 一处拼出来，首页进度卡和片库的片单卡都调它
-    （P6 spec §6.1 要片库卡片也显示）。别处的 `遍` 一律不许。"""
+    （P6 spec §6.1 要片库卡片也显示）。别处的 `遍` 一律不许。
+
+    **P6-B 多了两处**：首页第一格「这一遍还剩」（`todayStatsHtml`）、片库那张勾选
+    清单「这一遍练哪几节」（`libraryPlaylistsHtml`）。两处都不是破例——它们说的
+    「这一遍」和进度卡逐字同义（片单里每一节都至少练过一次算一遍），数的也是同一套
+    `playlist_progress`。这条测试守的是**「遍」这个字只有一个意思**，不是「只在一个
+    函数里出现」。"""
     text = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
     allowed: set[int] = set()
-    for fn in ("function roundText(", "function playlistProgressHtml("):
+    for fn in ("function roundText(", "function playlistProgressHtml(",
+               "function todayStatsHtml(", "function libraryPlaylistsHtml("):
         start = text.index(fn)
         end = text.index("\n  }\n", start)
         allowed.update(range(text[:start].count("\n") + 1, text[:end].count("\n") + 2))

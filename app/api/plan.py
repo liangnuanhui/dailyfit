@@ -35,6 +35,10 @@ from app.settle import settled_days_in_use, unsettle_all
 
 router = APIRouter(tags=["plan"], dependencies=[Depends(require_auth)])
 
+# 片单短名字的上限。够写「力量」「HIIT」「帕梅拉 30 天」这种，又放不下一整个
+# YouTube 标题——再长就不是短名字了，卡片和日历格子也放不下。
+MAX_DISPLAY_NAME = 40
+
 
 def _saved(store: dict[str, Any], user_id: str, token: str | None) -> dict[str, Any]:
     save_store(store, user_id)
@@ -119,6 +123,10 @@ def patch_settings(
             raise ValueError("排课模式不能为空")
         settings["scheduleMode"] = data["scheduleMode"]
 
+    if "rotationHintSeen" in data:
+        # 「怎么轮着来」已经主动展开过一次（P6-B，spec §6.1）。纯记号，排课一格不变。
+        settings["rotationHintSeen"] = bool(data["rotationHintSeen"])
+
     return _saved(store, user_id, token)
 
 
@@ -136,6 +144,9 @@ def patch_playlist(
       再打开从上次练到的地方接着排（排课只看练过的记录）。
     * **`excluded`**：取消勾选的节。不参与排课、不算进「一遍」的总节数；练过的记录照样在。
       全部取消勾选是 400——一节都不剩的片单没有「下一节」。
+    * **`displayName`**：用户起的短名字（P6-B）。**只影响显示**——进度卡、日历、今日页、
+      片库卡都用它，排课、进度、已固定的日子一个字节都不碰。空串 = 不起名，显示回退到
+      YouTube 全名的截断。
 
     片单 id 形如 `yt:PL…`，前端用 `encodeURIComponent` 发过来。
     """
@@ -155,6 +166,12 @@ def patch_playlist(
         if courses and len(excluded) >= len(courses):
             raise ValueError("至少要留一节课")
         playlist["excluded"] = excluded
+
+    if "displayName" in data:
+        name = str(data["displayName"] or "").strip()
+        if len(name) > MAX_DISPLAY_NAME:
+            raise ValueError(f"名字最多 {MAX_DISPLAY_NAME} 个字")
+        playlist["displayName"] = name
 
     if "following" in data:
         if data["following"] is None:

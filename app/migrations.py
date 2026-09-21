@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Any
 
-STORE_VERSION = 7
+STORE_VERSION = 8
 
 # 一个片单要被队列覆盖到这个比例，才算「这条轨道是从它来的」（v4，spec §5.4）。
 PLAYLIST_COVERAGE = 0.9
@@ -632,6 +632,52 @@ def migrate_tracks_into_playlists(store: dict[str, Any]) -> dict[str, Any]:
     return stats
 
 
+def has_no_display_name(store: dict[str, Any]) -> bool:
+    """还有片单没有 ``displayName`` 这个键——v8 的形状判据（和 v7 的 `has_track_shape` 同一套）。"""
+    playlists = ((store.get("library") or {}).get("playlists") or {}).values()
+    return any("displayName" not in pl for pl in playlists)
+
+
+def migrate_add_display_name(store: dict[str, Any]) -> dict[str, Any]:
+    """v8：片单加一个用户可编辑的短名字，settings 加一个「引导展开过没有」的记号。
+
+    进度卡、日历标签、今日页、片库卡显示的一直是 YouTube 全名（「FORGE | 8 Week
+    Strength Training Program | …」），长到一个格子放不下。P6-B 之前是一张写死的
+    映射表（FORGE / Level Up / HIIT Hard）在代码里替它改名，只对原主人的三个片单
+    成立。现在片单自己带名字。
+
+    **只补空值，不替用户猜名字。** 把那张映射表的三条结论写进数据，等于把一个
+    临时的展示 hack 变成永久的用户数据，而且对第四个片单（PROJECT ROX）和以后
+    导入的任何片单仍然不成立。空着的显示照样有回退（`playlist_display_name`：
+    全名截断），用户什么时候想改什么时候改。
+
+    **幂等，不读今天的日期。** 已经有名字的一个字不动。
+    """
+    stats = {"playlists": 0, "alreadyNamed": 0}
+    playlists = store.setdefault("library", {}).setdefault("playlists", {})
+    for playlist in playlists.values():
+        if str(playlist.get("displayName") or "").strip():
+            stats["alreadyNamed"] += 1
+            playlist.setdefault("displayName", "")
+            continue
+        if "displayName" not in playlist:
+            stats["playlists"] += 1
+        playlist["displayName"] = str(playlist.get("displayName") or "")
+    store.setdefault("settings", {}).setdefault("rotationHintSeen", False)
+    return stats
+
+
+def _never(_store: dict[str, Any]) -> bool:
+    return False
+
+
+# 「版本号说跑过了，形状说没有」——哪几步能靠形状认出来（见 `run_migrations`）。
+SHAPE_CHECKS = {
+    7: has_track_shape,
+    8: has_no_display_name,
+}
+
+
 def run_migrations(store: dict[str, Any], *, stop_at: int = STORE_VERSION) -> dict[str, Any] | None:
     """Apply pending migrations in order. Returns stats, or None if up to date.
 
@@ -640,15 +686,6 @@ def run_migrations(store: dict[str, Any], *, stop_at: int = STORE_VERSION) -> di
     """
     version = int(store.get("version") or 1)
     target = min(stop_at, STORE_VERSION)
-    if version >= target:
-        # `meta.version` 是库级的（交接文档 §8）：owner 迁移到 v7 之后，别的用户的 store
-        # 读出来就已经标着 v7，迁移不会再为它跑。v7 删的是轨道，一个带着轨道的 store
-        # 被当成 v7 读，排课就空了。所以按形状再认一次；v7 迁移是幂等的。
-        if target < 7 or not has_track_shape(store):
-            return None
-        return {"from": version, "to": STORE_VERSION,
-                "tracksIntoPlaylists": migrate_tracks_into_playlists(store)}
-    stats: dict[str, Any] = {"from": version, "to": target}
     steps = (
         (2, "dropDatePins", migrate_date_pins_to_queue),
         (3, "namespaceIds", migrate_namespace_video_ids),
@@ -656,9 +693,22 @@ def run_migrations(store: dict[str, Any], *, stop_at: int = STORE_VERSION) -> di
         (5, "namespaceHistoryIds", migrate_history_video_ids),
         (6, "historyIntoDays", migrate_history_into_days),
         (7, "tracksIntoPlaylists", migrate_tracks_into_playlists),
+        (8, "displayNames", migrate_add_display_name),
     )
+    stats: dict[str, Any] = {"from": version, "to": target}
     for to, key, step in steps:
-        if version < to <= target:
+        if to > target:
+            continue
+        # 版本号说这一步没跑过 —— 正常路径。
+        due = version < to
+        # 版本号说跑过了，**形状说没有**。`meta.version` 是库级的（交接文档 §8）：
+        # owner 迁到 v7 / v8 之后，别的用户的 store 读出来已经标着新版本，迁移不会
+        # 再为它跑。v7 删的是轨道，一个带着轨道的 store 被当成 v7 读，排课就空了。
+        # 所以每一步都可以再声明一个**形状判据**；这些迁移都是幂等的。
+        rerun = not due and SHAPE_CHECKS.get(to, _never)(store)
+        if due or rerun:
             stats[key] = step(store)
+    if version >= target and len(stats) == 2:
+        return None
     store["version"] = target
     return stats

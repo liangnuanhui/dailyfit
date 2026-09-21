@@ -19,7 +19,8 @@ def _store():
     # 「version 不相等」上，掩盖真正要验的那件事。内容本身保持当前版的形状。
     return {
         "version": STORE_VERSION,
-        "settings": {"startDate": "2026-07-20", "playlistOrder": ["yt:PLA", "yt:PLB"]},
+        "settings": {"startDate": "2026-07-20", "playlistOrder": ["yt:PLA", "yt:PLB"],
+                     "rotationHintSeen": False},
         "library": {
             "videos": {
                 "yt:a1": {
@@ -37,9 +38,9 @@ def _store():
             },
             "playlists": {
                 "yt:PLA": {"id": "yt:PLA", "title": "甲", "url": "", "videoIds": ["yt:a1"],
-                           "following": True, "excluded": []},
+                           "following": True, "excluded": [], "displayName": ""},
                 "yt:PLB": {"id": "yt:PLB", "title": "乙", "url": "", "videoIds": ["bili:BV1x"],
-                           "following": True, "excluded": []},
+                           "following": True, "excluded": [], "displayName": ""},
             },
         },
         "days": {

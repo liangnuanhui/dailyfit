@@ -132,7 +132,10 @@ def test_the_history_rows_stop_showing_raw_ids():
     assert row["main"]["title"] == "历史第一节"
     assert row["main"]["url"] == "https://youtu.be/h1"
     assert row["main"]["durationSec"] == 1200
-    assert row["displayLabel"] == "Level Up Day1", row["displayLabel"]
+    # P6-B：标签用的是片单的名字（这里没起短名字，所以是 `sourceName` 原样）。
+    # 从前这里是「Level Up」——那是 `short_source_name` 里写死的一张映射表，
+    # 只对原主人那三个片单成立，P6-B 换成用户可编辑的 `displayName` 之后删了。
+    assert row["displayLabel"] == "NEW LEVEL UP Day1", row["displayLabel"]
 
 
 def test_history_extras_are_namespaced_too():

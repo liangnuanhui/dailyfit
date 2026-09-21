@@ -98,7 +98,9 @@ def test_override_keeps_video_keywords_and_source():
     assert row["overridden"] is True
     assert row["kind"] == "custom"
     assert row["main"]["keywords"] == ["下肢", "负重", "力量"]
-    assert row["displayLabel"] == "FORGE Day3"
+    # P6-B：`sourceName` 是这个视频导入时那个片单的标题，片库里没有同名片单就照
+    # 原样截断显示。从前这里是「FORGE」——写死的映射表，见 `schedule.short_name`。
+    assert row["displayLabel"] == "FORGE | 8 Week Strength Train… Day3"
     assert row["playlistId"] is None
 
 

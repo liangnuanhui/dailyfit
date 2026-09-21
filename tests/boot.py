@@ -105,9 +105,9 @@ def ab_store() -> dict:
 
 def playlist(pid: str, title: str, video_ids: list | None = None,
              following: bool = True) -> dict:
-    """store v7 的片单：视频列表 + 跟练开关 + 取消勾选的节。"""
+    """store v8 的片单：视频列表 + 跟练开关 + 取消勾选的节 + 用户起的短名字。"""
     return {"id": pid, "title": title, "url": "", "videoIds": list(video_ids or []),
-            "following": following, "excluded": []}
+            "following": following, "excluded": [], "displayName": ""}
 
 
 def seed_two_videos() -> None:

@@ -179,7 +179,7 @@ def test_the_migration_is_idempotent():
 def test_run_migrations_takes_a_v6_store_to_v7_and_again_changes_nothing():
     store = v6_store()
     stats = run_migrations(store)
-    assert STORE_VERSION == 7 and store["version"] == 7
+    assert store["version"] == STORE_VERSION
     assert stats["tracksIntoPlaylists"]["playlistOrder"] == ["yt:PB", "yt:PA", "yt:PA"]
     once = deepcopy(store)
     assert run_migrations(store) is None
