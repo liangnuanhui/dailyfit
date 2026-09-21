@@ -102,10 +102,12 @@ def _display_only(what: str, read: Callable[[dict], Any]):
     def check(before: dict, after: dict) -> None:
         assert read(before) != read(after), f"{what} 没写进去，探针什么都没测到"
 
+        # 比**整张**日历，不是前两周：取消勾选一节还没轮到的课，前两周可能一节都不变，
+        # 那样这条检查就成了摆设（真拿这个变异试过）。
         def courses(store):
             return [(r["date"], r.get("kind"),
                      tuple((m.get("video") or {}).get("id") for m in r.get("mains") or []))
-                    for r in build_schedule(store) if _d(0) <= r["date"] < _d(14)]
+                    for r in build_schedule(store)]
         assert courses(after) == courses(before), f"{what} 居然挪了课"
     return check
 
