@@ -175,8 +175,12 @@ def test_the_hardcoded_forge_level_up_hiit_table_is_gone():
     assert playlist_display_name({"title": "NEW LEVEL UP 2.0 CHALLENGE 💦"}) != "Level Up"
     assert playlist_display_name({"title": "HIIT IT HARD - The Comeback"}) != "HIIT Hard"
 
-    # 那张表的三个**输出**在代码里一个都不许再出现（`app/keywords.py` 里从标题抽关键词
-    # 的正则不在此列：它清理的是视频标题，和片单叫什么名字无关）。
+    # 那张表的三个**输出**在代码里一个都不许再出现（两个例外，各有理由）：
+    #
+    # * `app/keywords.py`：从标题抽关键词的正则，清理的是视频标题，和片单叫什么名字无关；
+    # * `app/migrations.py` 里 `_LEGACY_DISPLAY_NAMES` 那一个赋值：v8 拿它把「今天屏幕上
+    #   已经是什么」固化成初始的 `displayName`（见那里的注释）。它是**一次性的历史包袱**，
+    #   只活在迁移里——所以只豁免这一个赋值语句，`migrations.py` 的其余部分照样禁。
     banned = {"FORGE", "Level Up", "HIIT Hard", "HIIT IT HARD", "LEVEL UP"}
     offenders = []
     for path in sorted((ROOT / "app").rglob("*.py")):
@@ -188,11 +192,24 @@ def test_the_hardcoded_forge_level_up_hiit_table_is_gone():
                                   ast.ClassDef))
                 and getattr(n, "body", None) and isinstance(n.body[0], ast.Expr)
                 and isinstance(getattr(n.body[0], "value", None), ast.Constant)}
+        legacy = [n for n in ast.walk(tree) if isinstance(n, ast.Assign)
+                  and path.name == "migrations.py"
+                  and any(isinstance(t, ast.Name) and t.id == "_LEGACY_DISPLAY_NAMES"
+                          for t in n.targets)]
+        exempt = {id(n) for a in legacy for n in ast.walk(a)}
         for node in ast.walk(tree):
             if (isinstance(node, ast.Constant) and isinstance(node.value, str)
-                    and id(node) not in docs and node.value.strip() in banned):
+                    and id(node) not in docs and id(node) not in exempt
+                    and node.value.strip() in banned):
                 offenders.append((str(path.relative_to(ROOT)), node.lineno, node.value))
     assert offenders == [], offenders
+
+    # 豁免必须窄到只有那一张表：显示路径上一个片单名都不许有。
+    import app.schedule as schedule_mod
+
+    sched_src = (ROOT / "app" / "schedule.py").read_text(encoding="utf-8")
+    assert "_LEGACY_DISPLAY_NAMES" not in sched_src, "映射表又长回显示路径了"
+    assert not hasattr(schedule_mod, "short_source_name")
 
     from tests.test_playlist_progress import _js_code_lines
     js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
@@ -396,34 +413,92 @@ def test_the_plan_page_opens_the_rotation_step_once_and_remembers():
 # ---------------------------------------------------------------------------
 
 
+# 线上四个片单的真实标题。前三个在 P6-B 之前由那张写死的映射表改名，屏幕上分别是
+# 「FORGE」「HIIT Hard」「Level Up」；第四个认不出来，走的就是截断。
+PROD_TITLES = {
+    "yt:PL1": LONG,
+    "yt:PL2": "HIIT IT HARD - The Comeback Challenge",
+    "yt:PL3": "NEW LEVEL UP 2.0 CHALLENGE 💦",
+    "yt:PL4": "🔥 PROJECT ROX 🔥|  HYROX at Home | Hybrid Training",
+}
+# 迁移前这四个片单在日历格子、进度卡上显示的名字（空 = 那时候就是截断）。
+ON_SCREEN_BEFORE = {
+    "yt:PL1": "FORGE",
+    "yt:PL2": "HIIT Hard",
+    "yt:PL3": "Level Up",
+    "yt:PL4": "",
+}
+
+
 def _v7_store() -> dict:
     store = models.empty_store()
     store["version"] = 7
     store["settings"] = {"startDate": "2026-07-14", "playlistOrder": ["yt:PL1"]}
     store["library"]["playlists"] = {
-        "yt:PL1": {"id": "yt:PL1", "title": LONG, "url": "", "videoIds": ["yt:v1"],
-                   "following": True, "excluded": []},
-        "yt:PL2": {"id": "yt:PL2", "title": "HIIT IT HARD", "url": "",
-                   "videoIds": ["yt:v2"], "following": False, "excluded": []},
+        pid: {"id": pid, "title": title, "url": "", "videoIds": [f"yt:v{pid[-1]}"],
+              "following": pid == "yt:PL1", "excluded": []}
+        for pid, title in PROD_TITLES.items()
     }
     return store
 
 
-def test_v8_gives_every_playlist_an_empty_name_and_guesses_nothing():
-    """**不替用户猜名字**：迁移只补空值。原主人那三个片单的短名字曾经写死在代码里，
-    迁移替他填上去很诱人——但那是把一个 5 行的映射表变成永久数据，而且对第四个片单
-    仍然不成立。"""
+def test_v8_keeps_the_name_that_is_already_on_the_screen():
+    """**迁移前后页面一个字不变。** 那张写死的映射表（FORGE / Level Up / HIIT Hard）
+    删得对——它只认原主人当时的三个片单，用户一个字都改不了。但删掉它的同时不把结论
+    写进数据，上线那一刻每一格日历、每张进度卡都会从「FORGE」变成
+    「FORGE | 8 Week Strength Train…」，用户得先手动改三个片单才能回到前一天的样子。
+    所以 v8 拿它再用最后一次：**固化的是已经在屏幕上的东西**，而且从此可改。"""
     store = _v7_store()
     stats = run_migrations(store)
     assert store["version"] == STORE_VERSION == 8
     named = stats["displayNames"]
-    assert named["playlists"] == 2 and named["alreadyNamed"] == 0
-    for pl in store["library"]["playlists"].values():
-        assert pl["displayName"] == ""
+    assert (named["playlists"], named["named"], named["kept"]) == (4, 3, 0)
+
+    for pid, before in ON_SCREEN_BEFORE.items():
+        pl = store["library"]["playlists"][pid]
+        assert pl["displayName"] == before, pid
+        # 显示出来的名字就是迁移前屏幕上那个；认不出来的照旧回退到截断。
+        assert playlist_display_name(pl) == (before or short_name(PROD_TITLES[pid]))
     assert store["settings"]["rotationHintSeen"] is False
 
 
-def test_v8_is_idempotent_and_keeps_a_name_the_user_already_typed():
+def test_v8_leaves_the_calendar_label_of_an_unrecognised_playlist_alone():
+    """认不出来的片单（PROJECT ROX，以及以后导入的任何片单）留空 —— 和今天一样走截断，
+    迁移**没有**替它编一个名字。"""
+    store = _v7_store()
+    run_migrations(store)
+    rox = store["library"]["playlists"]["yt:PL4"]
+    assert rox["displayName"] == ""
+    assert playlist_display_name(rox) == short_name(PROD_TITLES["yt:PL4"])
+
+
+def test_v8_leaves_every_calendar_label_exactly_as_it_was():
+    """逐格比：迁移之后日历上的标签，就是迁移之前屏幕上的那几个字。"""
+    store = _v7_store()
+    store["settings"]["playlistOrder"] = ["yt:PL1", "yt:PL2", "yt:PL3"]
+    for pid in ("yt:PL1", "yt:PL2", "yt:PL3"):
+        store["library"]["playlists"][pid]["following"] = True
+        vid = f"yt:{pid[-1]}v1"
+        store["library"]["playlists"][pid]["videoIds"] = [vid]
+        store["library"]["videos"][vid] = {
+            "id": vid, "title": "Day 1", "url": "", "durationSec": 600,
+            "keywords": [], "dayLabel": 1, "sourceName": PROD_TITLES[pid]}
+    run_migrations(store)
+    labels = {r["displayLabel"] for r in build_schedule(store)[:9] if r.get("main")}
+    assert labels == {"FORGE Day1", "HIIT Hard Day1", "Level Up Day1"}
+    assert {c["name"] for c in playlist_progress(store) if c["following"]} == {
+        "FORGE", "HIIT Hard", "Level Up"}
+
+
+def test_v8_does_not_overwrite_a_name_the_user_already_typed():
+    store = _v7_store()
+    store["library"]["playlists"]["yt:PL1"]["displayName"] = "力量"
+    stats = run_migrations(store)["displayNames"]
+    assert (stats["playlists"], stats["kept"]) == (3, 1)
+    assert store["library"]["playlists"]["yt:PL1"]["displayName"] == "力量"
+
+
+def test_v8_twice_is_the_same_as_once():
     store = _v7_store()
     run_migrations(store)
     store["library"]["playlists"]["yt:PL1"]["displayName"] = "力量"
@@ -431,6 +506,29 @@ def test_v8_is_idempotent_and_keeps_a_name_the_user_already_typed():
     once = deepcopy(store)
     assert run_migrations(store) is None
     assert store == once
+    # 连形状补跑那条路也走一遍：形状说「都有了」，一个字都不该动。
+    assert not has_no_display_name(store)
+    run_migrations(store)
+    assert store == once
+
+
+def test_v8_never_refills_a_name_the_user_cleared():
+    """用户把「FORGE」删掉、回到全名截断，是一个有效的选择。形状判据问的是
+    **键在不在**，不是值空不空——所以重跑（包括新导入一个片单触发的形状补跑）
+    不会把他刚删掉的名字又填回去。"""
+    store = _v7_store()
+    run_migrations(store)
+    store["library"]["playlists"]["yt:PL1"]["displayName"] = ""
+    assert not has_no_display_name(store)
+    assert run_migrations(store) is None
+
+    # 新导入一个片单、代码还没给它补上键：形状补跑只补这个新的，清空过的那个不动。
+    store["library"]["playlists"]["yt:PL9"] = {
+        "id": "yt:PL9", "title": "FORGE 2", "url": "", "videoIds": [],
+        "following": False, "excluded": []}
+    assert has_no_display_name(store)
+    run_migrations(store)
+    assert store["library"]["playlists"]["yt:PL1"]["displayName"] == ""
 
 
 def test_v8_runs_again_for_a_store_stamped_v8_that_never_got_the_field():
@@ -441,9 +539,10 @@ def test_v8_runs_again_for_a_store_stamped_v8_that_never_got_the_field():
     store["version"] = 8
     assert has_no_display_name(store)
     stats = run_migrations(store)
-    assert stats is not None and stats["displayNames"]["playlists"] == 2
+    assert stats is not None and stats["displayNames"]["playlists"] == 4
     assert not has_no_display_name(store)
-    assert all(pl["displayName"] == "" for pl in store["library"]["playlists"].values())
+    assert {pid: pl["displayName"]
+            for pid, pl in store["library"]["playlists"].items()} == ON_SCREEN_BEFORE
 
 
 def test_v8_does_not_read_todays_date_and_moves_no_course():
@@ -455,3 +554,4 @@ def test_v8_does_not_read_todays_date_and_moves_no_course():
     run_migrations(store)
     assert [(r["date"], (r.get("main") or {}).get("id"))
             for r in build_schedule(store)] == before
+

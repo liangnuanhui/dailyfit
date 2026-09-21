@@ -633,9 +633,42 @@ def migrate_tracks_into_playlists(store: dict[str, Any]) -> dict[str, Any]:
 
 
 def has_no_display_name(store: dict[str, Any]) -> bool:
-    """还有片单没有 ``displayName`` 这个键——v8 的形状判据（和 v7 的 `has_track_shape` 同一套）。"""
+    """还有片单**没有** ``displayName`` 这个键——v8 的形状判据（和 v7 的 `has_track_shape` 同一套）。
+
+    判的是**键在不在**，不是名字空不空。用户把名字清空了，键还在（空串），所以
+    重跑一次不会把他刚删掉的名字又填回去。
+    """
     playlists = ((store.get("library") or {}).get("playlists") or {}).values()
     return any("displayName" not in pl for pl in playlists)
+
+
+# P6-B 之前，片单在页面上的名字是一张写死的映射表算出来的（`schedule.short_source_name`
+# 和 `app.js` 的 `shortSourceName` 各一份）：标题里含左边这个串，屏幕上就显示右边那个名字。
+# 表删了——它只认原主人当时的三个片单，第四个片单和以后导入的都走截断，而用户一个字
+# 都改不了。但**屏幕上已经在显示的东西不能因为一次重构就变样**：不把这三条写进数据，
+# 上线那一刻日历每一格、两张进度卡都会从「FORGE」变成「FORGE | 8 Week Strength Train…」，
+# 用户得先手动改三个片单才能回到前一天的样子。
+#
+# 所以这张表在这里**再用最后一次**，把它的结论固化成初始的 `displayName`，然后随着这个
+# 迁移一起变成历史包袱。它只活在这个函数里：显示路径（`schedule.short_name` /
+# `app.js` 的 `shortName`）里不许再有任何片单名，`tests/test_subsets_and_names.py` 守着。
+_LEGACY_DISPLAY_NAMES = (
+    ("FORGE", "FORGE"),
+    ("LEVEL UP", "Level Up"),
+    ("HIIT IT HARD", "HIIT Hard"),
+    ("HIIT HARD", "HIIT Hard"),
+)
+
+
+def legacy_display_name(title: str | None) -> str:
+    """这个标题在 P6-B 之前的屏幕上显示成什么。认不出来就是空串（那时候它走的就是截断）。"""
+    upper = str(title or "").strip().upper()
+    if not upper:
+        return ""
+    for needle, name in _LEGACY_DISPLAY_NAMES:
+        if needle in upper:
+            return name
+    return ""
 
 
 def migrate_add_display_name(store: dict[str, Any]) -> dict[str, Any]:
@@ -646,23 +679,28 @@ def migrate_add_display_name(store: dict[str, Any]) -> dict[str, Any]:
     映射表（FORGE / Level Up / HIIT Hard）在代码里替它改名，只对原主人的三个片单
     成立。现在片单自己带名字。
 
-    **只补空值，不替用户猜名字。** 把那张映射表的三条结论写进数据，等于把一个
-    临时的展示 hack 变成永久的用户数据，而且对第四个片单（PROJECT ROX）和以后
-    导入的任何片单仍然不成立。空着的显示照样有回退（`playlist_display_name`：
-    全名截断），用户什么时候想改什么时候改。
+    **初始值 = 这个片单今天已经在屏幕上显示的那个名字**（`legacy_display_name`，
+    就是那张即将作废的映射表）。这不是替用户猜名字，是保住迁移前后页面一个字不变：
+    不填，上线当天每一格日历、每张进度卡都会变成截断的全名，用户必须先手动改三个
+    片单才能回到前一天的样子。填了，名字从此是他随时能改的数据，不再是代码里的 if。
 
-    **幂等，不读今天的日期。** 已经有名字的一个字不动。
+    认不出来的片单（PROJECT ROX 和以后导入的任何片单）**留空**，照旧回退到
+    `playlist_display_name` 的全名截断——和迁移前一模一样。
+
+    **幂等，不读今天的日期。** 判据是「有没有 `displayName` 这个键」：已经有名字的
+    一个字不动，用户手动清空过的（键在、值是空串）也不动，重跑填不回去。
     """
-    stats = {"playlists": 0, "alreadyNamed": 0}
+    stats = {"playlists": 0, "named": 0, "kept": 0}
     playlists = store.setdefault("library", {}).setdefault("playlists", {})
     for playlist in playlists.values():
-        if str(playlist.get("displayName") or "").strip():
-            stats["alreadyNamed"] += 1
-            playlist.setdefault("displayName", "")
+        if "displayName" in playlist:
+            stats["kept"] += 1
             continue
-        if "displayName" not in playlist:
-            stats["playlists"] += 1
-        playlist["displayName"] = str(playlist.get("displayName") or "")
+        name = legacy_display_name(playlist.get("title"))
+        playlist["displayName"] = name
+        stats["playlists"] += 1
+        if name:
+            stats["named"] += 1
     store.setdefault("settings", {}).setdefault("rotationHintSeen", False)
     return stats
 
