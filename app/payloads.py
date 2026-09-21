@@ -34,6 +34,7 @@ from app.schedule import (
     playlist_progress,
     review_months,
     review_weeks,
+    today_stats,
 )
 
 
@@ -51,6 +52,10 @@ def state_payload(store: dict[str, Any], user_id: str) -> dict[str, Any]:
         # 每个片单练到第几遍（P5-A3），带 `following`：今日页只显示跟练中的，片库页全显示。
         # P6 之前这里还有一个按轨道的 `progress`（计划页的课表状态），随轨道删了。
         "playlistProgress": playlist_progress(store, schedule),
+        # 首页那三个数（P6-B）：这一遍还剩多少节、练过多少节课、做过多少次加练。
+        # 在这里算而不是在页面上算：它们和进度卡、下一节共用「练过」的口径，
+        # 三份实现就是三个会各自漂走的数。
+        "todayStats": today_stats(store, schedule),
         "today": today,
         "todayRow": today_row,
         # Reuse schedule — avoid a second full simulation on every /api/state

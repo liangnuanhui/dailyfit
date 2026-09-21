@@ -116,6 +116,8 @@ DEFAULT_STORE: dict[str, Any] = {
         # 于是每个新注册的用户拿到的不是「空」，是**别人的空**。P6 删了轨道，片单由用户
         # 自己导入、自己打开跟练。
         "playlistOrder": [],
+        # 「怎么轮着来」在排课页主动展开过一次了（P6-B，spec §6.1）。新账号当然没看过。
+        "rotationHintSeen": False,
     },
     "library": {"videos": {}, "playlists": {}},
     "days": {},

@@ -32,6 +32,18 @@
     modeDraft: null,
     /** 「自己排」那一档展开着没有（P4-D 的界面简化）。 */
     planManual: false,
+    /**
+     * 片库里哪几张「这一遍练哪几节」的清单是展开着的（P6-B）。
+     * 每改一次勾选都会重新渲染整页，不记着它，用户每点一下清单就自己合上。
+     */
+    openPicks: [],
+    /**
+     * 片库里哪几张卡把改名输入框叫出来了（P6-B）。改名是想用的时候才找的东西，
+     * 平时不占位置；同 `openPicks`，每次写入都会重渲染，不记着它就自己合上了。
+     */
+    openRename: [],
+    /** 排课页的「怎么轮着来」这一步是不是展开着 —— `null` = 还没决定，看 `rotationHintDue()`。 */
+    rotationOpen: null,
     /** Review page duration unit: "min" (default) or "h". */
     reviewUnit: "min",
     reviewRangeStart: "",
@@ -591,14 +603,42 @@
       .replace(/"/g, "&quot;");
   }
 
-  function shortSourceName(sourceName) {
-    const s = String(sourceName || "").trim();
-    if (!s) return "";
-    const u = s.toUpperCase();
-    if (u.includes("FORGE")) return "FORGE";
-    if (u.includes("LEVEL UP")) return "Level Up";
-    if (u.includes("HIIT IT HARD") || u.includes("HIIT HARD")) return "HIIT Hard";
+  /**
+   * 一个名字在页面上能占多长。**这里没有任何片单名**。
+   *
+   * P6-B 之前这个函数叫 `shortSourceName`，开头是一张写死的映射表：标题里有 FORGE 就
+   * 显示「FORGE」、有 LEVEL UP 就显示「Level Up」、有 HIIT IT HARD 就显示「HIIT Hard」。
+   * 那张表只对原主人当时的三个片单成立，第四个片单和以后导入的任何片单都走截断——
+   * 同一个页面上有的片单有短名字、有的没有，而用户一个字都改不了。现在片单自己带名字
+   * （`displayName`，在片库里改），服务端 `app/schedule.py` 那一份也一起删了。
+   */
+  function shortName(text) {
+    const s = String(text || "").trim();
     return s.length <= 32 ? s : s.slice(0, 29) + "…";
+  }
+
+  /** 片单在页面上的名字：用户起的短名字，没起就把 YouTube 全名截断。 */
+  function displayNameOf(pl) {
+    if (!pl) return "";
+    return String(pl.displayName || "").trim() || shortName(pl.title || "");
+  }
+
+  /** 按 YouTube 全名找片单——视频上的 `sourceName` 记的就是导入时那个片单的标题。 */
+  function playlistByTitle(title) {
+    const t = String(title || "").trim();
+    if (!t) return null;
+    return Object.values(playlists()).find((p) => (p.title || "") === t) || null;
+  }
+
+  /**
+   * 这节课属于哪个片单——显示用的名字，没有来源就是空串。
+   * 和服务端 `series_display_name` 同一套：先认 `sourceName`，再拿它去片库里换名字。
+   */
+  function seriesName(video) {
+    const src = String(video?.sourceName || "").trim();
+    if (!src) return "";
+    const pl = playlistByTitle(src);
+    return pl ? displayNameOf(pl) : shortName(src);
   }
 
   /** Every main course of a day. One entry normally, 2+ when a day was merged. */
@@ -617,6 +657,15 @@
       : [];
   }
 
+  /**
+   * 一行日历上的片单名。认 `playlistId`，认不出来才用行上那个名字快照
+   * （P6 之前固定下来的日子存的是轨道名，那时候还没有片单）。
+   */
+  function rowPlaylistName(row) {
+    const pl = playlists()[row?.playlistId];
+    return pl ? displayNameOf(pl) : shortName(row?.playlistName || "");
+  }
+
   function mainsCountLabel(n) {
     return n === 2 ? "两节" : `${n} 节`;
   }
@@ -627,9 +676,10 @@
     // Backend precomputes the label from the video's own series
     if (entry.label) return entry.label;
     const day = main.dayLabel != null ? ` Day${main.dayLabel}` : "";
-    const src = shortSourceName(main.sourceName);
+    const src = seriesName(main);
     if (src) return `${src}${day}`.trim();
-    const name = entry.playlistName || row?.playlistName || "";
+    const pl = playlists()[entry.playlistId || row?.playlistId];
+    const name = pl ? displayNameOf(pl) : entry.playlistName || row?.playlistName || "";
     if (day && name) return `${name}${day}`.trim();
     return (main.title || "").slice(0, 72) || name || "—";
   }
@@ -669,21 +719,25 @@
     return mainsOf(row).flatMap((m) => m.video?.keywords || []);
   }
 
-  /** Courses, not rows: a merged day holds 2+ courses. */
-  function countCourses(rows) {
-    return rows.reduce(
-      (n, r) => n + (r.kind === "workout" ? mainsOf(r).length || 1 : 0),
-      0
-    );
+  /**
+   * 日历格子里那一行片单名。格子只有几十像素宽，所以这里比别处截得更短
+   * （`CELL_NAME_MAX`）——名字长到把「D12」挤出格子，这一格就没法看了。
+   * 真想让它好看，去片库给片单起个短名字。
+   */
+  const CELL_NAME_MAX = 12;
+
+  function cellName(name) {
+    const s = String(name || "").trim();
+    return s.length <= CELL_NAME_MAX ? s : s.slice(0, CELL_NAME_MAX - 1) + "…";
   }
 
-  /** Short playlist/series name for calendar cells. */
   function calendarSeriesHead(row, entry) {
     const main = (entry ? entry.video : row?.main) || {};
+    const pid = (entry ? entry.playlistId : row?.playlistId) || "";
     const listName = (entry ? entry.playlistName : row?.playlistName) || "";
     const day = main.dayLabel != null ? ` D${main.dayLabel}` : "";
-    const src = shortSourceName(main.sourceName);
-    if (src) return `${src}${day}`;
+    const src = seriesName(main);
+    if (src) return `${cellName(src)}${day}`;
 
     // A day with its video changed (改主课视频)
     if (row.kind === "custom") {
@@ -693,16 +747,10 @@
       return title.length > 14 ? title.slice(0, 12) + "…" : title;
     }
 
-    // Fallback: infer from title, then playlist name
-    const t = `${main.title || ""} ${listName}`.toUpperCase();
-    if (t.includes("FORGE")) return `FORGE${day}`;
-    if (t.includes("HIIT IT HARD") || t.includes("HIIT HARD") || t.includes("COMEBACK"))
-      return `HIIT Hard${day}`;
-    if (t.includes("LEVEL UP")) return `Level Up${day}`;
-    if (listName) {
-      const shortName = listName.includes("→") ? listName.split("→")[0].trim() : listName;
-      return `${shortName}${day}`;
-    }
+    // 这节课是从哪个片单排出来的。P6 之前固定下来的日子只留了个名字快照，照原样用。
+    const pl = playlists()[pid];
+    const name = pl ? displayNameOf(pl) : listName;
+    if (name) return `${cellName(name)}${day}`;
     return day ? day.trim() : "训练";
   }
 
@@ -823,7 +871,7 @@
             // A 并课 day draws from two playlists, so one pill would mislead.
             row.playlistName && mains.length <= 1
               ? `<span class="pill" title="${escapeHtml(row.playlistName)}">${escapeHtml(
-                  shortSourceName(row.playlistName)
+                  rowPlaylistName(row)
                 )}</span>`
               : ""
           }
@@ -1167,6 +1215,32 @@
       .join("");
   }
 
+  /**
+   * 首页那三个数（P6-B）。**三个都只说「跟练 + 一遍」这套模型里有意义的事**，
+   * 而且每一个都能用底下那行小字一句话说清楚。服务端算好（`schedule.today_stats`），
+   * 这里只负责画：它们和进度卡、下一节共用同一套「练过」的口径。
+   *
+   * 换掉的三个是「计划总节数 / 已完成主课 / 加练次数」：
+   * 第一个数的是整个渲染窗口（已固定的过去 + 往后 120 天）里的课，线上是 158，
+   * 窗口多长它就多大；第二个只数普通训练日，改过主课视频的日子（线上 16 天）一节
+   * 都不算；第三个连还没到的日子上预先写好的加练都数进去。
+   */
+  function todayStatsHtml(stats) {
+    const s = stats || {};
+    const box = (label, value, sub, color) => `
+      <div class="stat">
+        <div class="label">${label}</div>
+        <div class="value"${color ? ` style="color:${color}"` : ""}>${value ?? "—"}</div>
+        <div class="sub">${sub}</div>
+      </div>`;
+    return `
+      <div class="grid-3">
+        ${box("这一遍还剩", s.remainingThisRound, "跟练中的片单里，这一遍还没练过的节数")}
+        ${box("练过的课", s.practicedCourses, "打过卡的日子上一共练了多少节")}
+        ${box("加练", s.practicedExtras, "打过卡的日子上一共多练了多少次", "var(--sky)")}
+      </div>`;
+  }
+
   function renderToday() {
     const { today, todayRow, playlistProgress } = state.data;
     const row =
@@ -1233,23 +1307,7 @@
         </div>
       </div>
       <div class="stack">
-        <div class="grid-3">
-          <div class="stat">
-            <div class="label">计划总节数</div>
-            <div class="value">${countCourses(schedule())}</div>
-          </div>
-          <div class="stat">
-            <div class="label">已完成主课</div>
-            <div class="value">${countCourses(schedule().filter((r) => r.completed))}</div>
-          </div>
-          <div class="stat">
-            <div class="label">加练次数</div>
-            <div class="value" style="color:var(--sky)">${schedule().reduce(
-              (n, r) => n + (r.extras?.length || 0),
-              0
-            )}</div>
-          </div>
-        </div>
+        ${todayStatsHtml(state.data.todayStats)}
         <div class="grid-2">
           <div class="card hero">
             <div class="card-head">
@@ -1260,7 +1318,7 @@
                   : isRest
                     ? "休息"
                     : row?.playlistName
-                      ? escapeHtml(shortSourceName(row.playlistName))
+                      ? escapeHtml(rowPlaylistName(row))
                       : row?.kind === "custom"
                         ? "自选视频"
                         : "—"
@@ -1420,10 +1478,9 @@
     return state.data.store.library?.playlists || {};
   }
 
-  /** 片单在排课卡上的名字：短名优先（FORGE / HIIT Hard 这种），没有就用标题。 */
+  /** 片单在排课卡上的名字：用户起的短名字，没起就把 YouTube 全名截断。 */
   function playlistName(pid) {
-    const title = playlists()[pid]?.title || pid;
-    return shortSourceName(title) || title;
+    return displayNameOf(playlists()[pid]) || pid;
   }
 
   function currentOrder() {
@@ -1518,22 +1575,51 @@
         <h3 style="margin:16px 0 6px">① 从哪天开始</h3>
         ${startDateStepHtml(settings)}
 
-        <h3 style="margin:18px 0 6px">② 怎么轮着来</h3>
-        ${
-          order.length
-            ? `<p class="note">现在是：<b>${escapeHtml(now)}</b></p>`
-            : `<p class="note">还没有片单参与排课。去片库打开跟练，就能开始排课。</p>`
-        }
-        ${modes}
-        <div class="top-actions" style="flex-wrap:wrap;gap:8px;margin-top:10px">
-          <button class="btn primary" type="button" id="order-save" ${
-            dirty ? "" : "disabled"
-          }>保存，按这个排</button>
-          <button class="btn ghost" type="button" id="order-reset" ${
-            dirty ? "" : "hidden"
-          }>不改了</button>
-        </div>
+        <details class="rotation-step" id="rotation-step" ${
+          state.rotationOpen ?? (rotationHintDue() || dirty || mode === "manual")
+            ? "open"
+            : ""
+        }>
+          <summary>
+            <h3 style="margin:18px 0 6px">② 怎么轮着来</h3>
+            ${
+              order.length
+                ? `<p class="note">现在是：<b>${escapeHtml(now)}</b></p>`
+                : `<p class="note">还没有片单参与排课。去片库打开跟练，就能开始排课。</p>`
+            }
+          </summary>
+          ${
+            rotationHintDue()
+              ? `<p class="note" style="border-color:var(--acid)">你现在跟着练两个以上的片单了。
+                   默认是轮流来，下面随时能改。</p>`
+              : ""
+          }
+          ${modes}
+          <div class="top-actions" style="flex-wrap:wrap;gap:8px;margin-top:10px">
+            <button class="btn primary" type="button" id="order-save" ${
+              dirty ? "" : "disabled"
+            }>保存，按这个排</button>
+            <button class="btn ghost" type="button" id="order-reset" ${
+              dirty ? "" : "hidden"
+            }>不改了</button>
+          </div>
+        </details>
       </div>`;
+  }
+
+  /**
+   * 这一次要不要把「怎么轮着来」主动展开（P6 spec §6.1）。
+   *
+   * **不做一步一步的引导流程**：打开就能用（默认轮流来），想改随时去排课。只有
+   * **第一次**出现两个以上跟练中片单的时候展开一次——一个片单的时候没什么可轮的，
+   * 展开只是多一屏要读的东西。展开过就把记号存回服务端（`settings.rotationHintSeen`），
+   * 之后这一步默认收起来，点一下标题就能打开。
+   */
+  function rotationHintDue() {
+    return (
+      followedPlaylists().length > 1 &&
+      !state.data.store.settings.rotationHintSeen
+    );
   }
 
   /**
@@ -1682,6 +1768,24 @@
     // 根本不渲染（`startDateStepHtml`），拿它当判据会让整张卡一个按钮都不绑
     // ——排课模式、顺序、队列编辑器全变成点了没反应的死按钮，还不报错。
     if (!root || !$("#order-save", root)) return;
+
+    const step = $("#rotation-step", root);
+    if (step) {
+      step.addEventListener("toggle", () => {
+        state.rotationOpen = step.open;
+      });
+      // 主动展开过了就记下来，别每次进排课页都弹。记号存服务端（这台设备之外也算数），
+      // 存不上就算了：下次再展开一次，比让这一页报错强。
+      if (rotationHintDue())
+        api("/api/settings", {
+          method: "PATCH",
+          body: JSON.stringify({ rotationHintSeen: true }),
+        })
+          .then((data) => {
+            state.data = data;
+          })
+          .catch(() => {});
+    }
 
     const startSave = $("#plan-start-save", root);
     if (startSave)
@@ -2284,6 +2388,35 @@
    * 没开跟练的片单也显示「第 N 遍 · x/y」：关掉跟练，练过的记录不会消失。
    * 空片单（一节课都没有）没有「一遍」可言，只显示节数。
    */
+  /**
+   * 片单卡上那张「这一遍练哪几节」的清单（P6 spec §5）。
+   *
+   * 顺序**和排课完全一样**（服务端 `playlist_sequence`，按标题里的 Day 数字），取消
+   * 勾选的也留在原位——否则取消一节会让别的课在清单里跳位置，用户对不上自己刚点了哪个。
+   *
+   * **取不到标题的课要一眼看得见。** 线上 HIIT IT HARD 的第一节就是这种：片库里根本
+   * 没有它的记录，日历上只能显示一串 id，而它照样会被排到课上。这里给它一句人话，
+   * 让用户知道该不该取消勾选。
+   */
+  function courseChecklistHtml(card) {
+    return (card.courses || [])
+      .map((c) => {
+        const day = c.dayLabel != null ? `Day ${c.dayLabel}` : "—";
+        const title = c.titleMissing
+          ? `<i style="color:var(--ember)">这节课在 YouTube 上取不到标题，多半已经删除或设为私享</i>`
+          : escapeHtml(c.title);
+        return `
+        <label class="course-pick${c.excluded ? " off" : ""}${
+          c.titleMissing ? " missing" : ""
+        }">
+          <input type="checkbox" data-pick="${escapeHtml(c.id)}"
+                 data-pl="${escapeHtml(card.id)}" ${c.excluded ? "" : "checked"} />
+          <span><b>${day}</b> ${title}</span>
+        </label>`;
+      })
+      .join("");
+  }
+
   function libraryPlaylistsHtml() {
     const cards = Object.fromEntries(
       (state.data.playlistProgress || []).map((c) => [c.id, c])
@@ -2294,19 +2427,69 @@
       .map((p) => {
         const card = cards[p.id];
         const on = !!p.following;
+        const total = card ? card.totalCourses : new Set(p.videoIds || []).size;
+        const picked = card ? card.total : total;
+        const missing = card
+          ? (card.courses || []).filter((c) => c.titleMissing && !c.excluded).length
+          : 0;
+        // 卡片平时只说四件事：叫什么、跟不跟练、第几遍、几节。改名是「想用的时候才
+        // 找得到」的东西——一行常驻说明乘以四张卡就是四行噪音，而绝大多数时候
+        // （名字已经起好了）它一个字的信息量都没有。
+        // 只有一种情况值得主动说话：**没起名字，而全名长到日历格子放不下**。
+        const tooLong = !p.displayName && shortName(p.title || "").length > CELL_NAME_MAX;
+        const renaming = state.openRename.includes(p.id) || tooLong;
         return `
       <div class="track">
         <div class="track-top">
-          <strong>${escapeHtml(p.title || p.id)}</strong>
-          <label class="follow-switch${on ? " on" : ""}">
-            <input type="checkbox" data-follow="${escapeHtml(p.id)}" ${on ? "checked" : ""} />
-            <span>跟练</span>
-          </label>
+          <strong title="${escapeHtml(p.title || p.id)}">${escapeHtml(
+            displayNameOf(p) || p.id
+          )}</strong>
+          <span class="track-tools">
+            <button class="linkish" type="button" data-rename-open="${escapeHtml(p.id)}">${
+              renaming ? "收起" : "改名"
+            }</button>
+            <label class="follow-switch${on ? " on" : ""}">
+              <input type="checkbox" data-follow="${escapeHtml(p.id)}" ${on ? "checked" : ""} />
+              <span>跟练</span>
+            </label>
+          </span>
         </div>
         <div class="track-top" style="margin-top:6px">
           <span>${card ? roundText(card) : "还没有课"}</span>
-          <span>${new Set(p.videoIds || []).size} 节</span>
+          <span>共 ${total} 节 · 要练 ${picked} 节</span>
         </div>
+        ${
+          renaming
+            ? `<div class="rename-row">
+                 <input type="text" data-rename="${escapeHtml(p.id)}" maxlength="40"
+                        value="${escapeHtml(p.displayName || "")}"
+                        placeholder="${escapeHtml(shortName(p.title || ""))}" />
+                 <button class="btn ghost" type="button" data-rename-save="${escapeHtml(
+                   p.id
+                 )}">改名字</button>
+               </div>${
+                 tooLong
+                   ? `<p class="note" style="margin:6px 0 0">这个名字在日历格子里放不下，起个短的吧（两三个字最好）；页面各处都会用它。</p>`
+                   : ""
+               }`
+            : ""
+        }
+        ${
+          card
+            ? `<details class="picks" data-picks="${escapeHtml(p.id)}"${
+                 state.openPicks.includes(p.id) || missing ? " open" : ""
+               }>
+                 <summary>这一遍练哪几节（要练 ${picked} 节）${
+                   missing
+                     ? `<span class="pill ember" style="margin-left:8px">${missing} 节取不到标题</span>`
+                     : ""
+                 }</summary>
+                 <div class="course-picks">${courseChecklistHtml(card)}</div>
+                 <p class="note" style="margin:8px 0 0">取消勾选的课不排进日历，也不算进这一遍的总数；
+                   练过的记录都留着，什么时候勾回来什么时候算回来。</p>
+               </details>`
+            : ""
+        }
       </div>`;
       })
       .join("");
@@ -2334,6 +2517,75 @@
         } catch (e) {
           box.checked = !on;
           box.disabled = false;
+          toast(e.message);
+        }
+      };
+    });
+
+    // 「这一遍练哪几节」：发的是**整份**新的取消勾选列表，不是增量（服务端约定）。
+    $$("[data-pick]", root).forEach((box) => {
+      box.onchange = async () => {
+        const pid = box.dataset.pl;
+        const card = (state.data.playlistProgress || []).find((c) => c.id === pid);
+        if (!card) return;
+        const excluded = (card.courses || [])
+          .filter((c) => (c.id === box.dataset.pick ? !box.checked : c.excluded))
+          .map((c) => c.id);
+        box.disabled = true;
+        try {
+          await planApi(`/api/playlists/${encodeURIComponent(pid)}`, "PATCH", { excluded });
+        } catch (e) {
+          box.checked = !box.checked;
+          box.disabled = false;
+          // 一节都不剩是 400，服务端的那句话就是人话，原样弹出来。
+          toast(e.message);
+        }
+      };
+    });
+
+    $$("[data-picks]", root).forEach((box) => {
+      // 取不到标题的那一节多半排在最后（它没有 Day 数字），而清单是一个有限高的滚动区。
+      // 展开了却要用户自己滚 29 行去找，等于没标出来——直接滚到它。
+      const missing = $(".course-pick.missing", box);
+      if (box.open && missing && missing.parentElement)
+        missing.parentElement.scrollTop = Math.max(0, missing.offsetTop - 40);
+      box.addEventListener("toggle", () => {
+        const pid = box.dataset.picks;
+        const open = new Set(state.openPicks);
+        box.open ? open.add(pid) : open.delete(pid);
+        state.openPicks = [...open];
+      });
+    });
+
+    // 「改名」只是把输入框叫出来 / 收回去，不发请求。记在 state 里，因为每次写入
+    // 都会整页重渲染（和 `state.openPicks` 同一个理由）。
+    $$("[data-rename-open]", root).forEach((btn) => {
+      btn.onclick = () => {
+        const pid = btn.dataset.renameOpen;
+        const open = new Set(state.openRename);
+        open.has(pid) ? open.delete(pid) : open.add(pid);
+        state.openRename = [...open];
+        renderLibrary();
+        $(`[data-rename="${CSS.escape(pid)}"]`)?.focus();
+      };
+    });
+
+    $$("[data-rename-save]", root).forEach((btn) => {
+      btn.onclick = async () => {
+        const pid = btn.dataset.renameSave;
+        const input = $(`[data-rename="${CSS.escape(pid)}"]`, root);
+        btn.disabled = true;
+        // 改完就收回去——卡片回到安静的样子。先收再发：`planApi` 成功后立刻重渲染，
+        // 等它回来再改 state 就晚了一步。
+        state.openRename = state.openRename.filter((id) => id !== pid);
+        try {
+          await planApi(`/api/playlists/${encodeURIComponent(pid)}`, "PATCH", {
+            displayName: input.value,
+          });
+          toast(input.value.trim() ? `以后就叫「${input.value.trim()}」` : "改回用全名");
+        } catch (e) {
+          state.openRename = [...state.openRename, pid];
+          btn.disabled = false;
           toast(e.message);
         }
       };

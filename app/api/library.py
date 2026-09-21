@@ -154,6 +154,8 @@ def _import_write(
             "videoIds": list(dict.fromkeys([*(prev.get("videoIds") or []), *incoming])),
             "following": bool(prev.get("following")),
             "excluded": list(prev.get("excluded") or []),
+            # 用户起的短名字：重新导入不覆盖它（YouTube 标题变了也一样，spec §6.4）。
+            "displayName": str(prev.get("displayName") or ""),
         }
 
     ids = []

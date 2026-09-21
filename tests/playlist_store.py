@@ -36,7 +36,7 @@ def add_playlist(store: dict, pid: str, ids: list[str], *, title: str | None = N
             video(store, vid, day=i if days else None)
     store["library"]["playlists"][pid] = {
         "id": pid, "title": title or pid, "url": "", "videoIds": list(ids),
-        "following": following, "excluded": [],
+        "following": following, "excluded": [], "displayName": "",
     }
     if following and pid not in store["settings"]["playlistOrder"]:
         store["settings"]["playlistOrder"].append(pid)

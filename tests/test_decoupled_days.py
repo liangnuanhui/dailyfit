@@ -9,7 +9,7 @@ P6 之前这个文件还钉着轨道模型下的交换、改课表里这一节�
 from copy import deepcopy
 
 from app.legacy_tracks import build_forward_schedule, consuming_slots, track_queue
-from app.migrations import run_migrations
+from app.migrations import STORE_VERSION, run_migrations
 from app.schedule import find_day
 
 
@@ -142,7 +142,7 @@ def test_a_v1_store_goes_all_the_way_to_followed_playlists():
     """整条链走到 v7：两条轨道没有来源片单（v1 的库里没有片单），不猜，记进统计。"""
     store = pinned_store()
     stats = run_migrations(store)
-    assert store["version"] == 7 and "tracks" not in store
+    assert store["version"] == STORE_VERSION and "tracks" not in store
     assert store["settings"]["playlistOrder"] == []
     assert {t["id"] for t in stats["tracksIntoPlaylists"]["unlinkedTracks"]} == {"A", "B"}
 

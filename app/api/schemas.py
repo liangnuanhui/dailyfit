@@ -163,6 +163,9 @@ class SettingsPatch(BaseModel):
     startDate: str | None = None
     playlistOrder: list[str] | None = None
     scheduleMode: str | None = None
+    # 「怎么轮着来」在排课页主动展开过一次了（P6-B，spec §6.1）。页面自己发过来一次
+    # 就不再发；存在 settings 里，因为它是这个人的一次性状态，不是片单的属性。
+    rotationHintSeen: bool | None = None
 
     @field_validator("startDate")
     @classmethod
@@ -187,14 +190,16 @@ class SettingsPatch(BaseModel):
 
 
 class PlaylistPatch(BaseModel):
-    """`PATCH /api/playlists/{pid}`：跟练开关、取消勾选的节（P6 spec §5、§8）。
+    """`PATCH /api/playlists/{pid}`：跟练开关、取消勾选的节、短名字（P6 spec §5、§8）。
 
     `excluded` 是**整份**新的取消勾选列表，不是增量；里面的 id 必须是这个片单的节。
+    `displayName` 是用户起的短名字，空串 = 不起名（显示回退到 YouTube 全名的截断）。
     """
 
     model_config = ConfigDict(extra="forbid")
     following: bool | None = None
     excluded: list[str] | None = None
+    displayName: str | None = None
 
 
 class DayPatch(BaseModel):
