@@ -2401,7 +2401,9 @@
           ? `<i style="color:var(--ember)">这节课在 YouTube 上取不到标题，多半已经删除或设为私享</i>`
           : escapeHtml(c.title);
         return `
-        <label class="course-pick${c.excluded ? " off" : ""}">
+        <label class="course-pick${c.excluded ? " off" : ""}${
+          c.titleMissing ? " missing" : ""
+        }">
           <input type="checkbox" data-pick="${escapeHtml(c.id)}"
                  data-pl="${escapeHtml(card.id)}" ${c.excluded ? "" : "checked"} />
           <span><b>${day}</b> ${title}</span>
@@ -2448,8 +2450,11 @@
             p.id
           )}">改名字</button>
         </div>
-        <p class="note" style="margin:6px 0 0">
-          起个短名字，进度卡、日历、今日页都用它；留空就用 YouTube 上的全名。</p>
+        <p class="note" style="margin:6px 0 0">${
+          !p.displayName && shortName(p.title || "").length > CELL_NAME_MAX
+            ? "这个名字在日历格子里放不下，起个短的吧（两三个字最好）；页面各处都会用它。"
+            : "起个短名字，页面各处都用它；留空就用 YouTube 上的全名。"
+        }</p>
         ${
           card
             ? `<details class="picks" data-picks="${escapeHtml(p.id)}"${
@@ -2520,6 +2525,11 @@
     });
 
     $$("[data-picks]", root).forEach((box) => {
+      // 取不到标题的那一节多半排在最后（它没有 Day 数字），而清单是一个有限高的滚动区。
+      // 展开了却要用户自己滚 29 行去找，等于没标出来——直接滚到它。
+      const missing = $(".course-pick.missing", box);
+      if (box.open && missing && missing.parentElement)
+        missing.parentElement.scrollTop = Math.max(0, missing.offsetTop - 40);
       box.addEventListener("toggle", () => {
         const pid = box.dataset.picks;
         const open = new Set(state.openPicks);

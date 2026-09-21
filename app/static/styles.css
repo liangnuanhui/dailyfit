@@ -1192,6 +1192,7 @@
     .course-pick input { accent-color: var(--acid); margin-top: 3px; }
     .course-pick b { color: var(--faint); font-weight: 600; margin-right: 4px; }
     .course-pick.off { opacity: 0.5; }
+    .course-pick.missing { border-color: var(--ember); }
 
     /* 排课页 ②「怎么轮着来」：平时收着，第一次跟练两个以上片单时主动展开一次 */
     .rotation-step > summary { cursor: pointer; list-style: none; }
