@@ -555,3 +555,63 @@ def test_v8_does_not_read_todays_date_and_moves_no_course():
     assert [(r["date"], (r.get("main") or {}).get("id"))
             for r in build_schedule(store)] == before
 
+# ---------------------------------------------------------------------------
+# 六、片库卡要安静
+# ---------------------------------------------------------------------------
+
+
+def _library_card_js() -> str:
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    return js.split("function libraryPlaylistsHtml()")[1].split(
+        "function bindLibraryPlaylists(")[0]
+
+
+def test_the_library_card_says_nothing_about_renaming_unless_it_has_to():
+    """四张卡片、四行「起个短名字，页面各处都用它」，全是噪音——尤其名字被迁移填好
+    之后，那一行一个字的信息量都没有。一眼扫过去该看到的是：片单名 + 跟练开关 +
+    进度 + 节数。只有真的需要提醒时（没起名字、而全名长到日历格子放不下）才说话。"""
+    card = _library_card_js()
+    assert "起个短名字，页面各处都用它" not in card, "常驻那行说明还在"
+    # 唯一还留着的那句提醒必须挂在条件上，不是常驻。
+    hint = "这个名字在日历格子里放不下"
+    assert hint in card
+    before = card.split(hint)[0]
+    assert "tooLong" in before.rsplit("${", 1)[-1] or "tooLong ?" in before[-200:], \
+        "提醒没有挂在「放不下」这个条件上"
+    assert "const tooLong = !p.displayName" in card and "CELL_NAME_MAX" in card
+
+
+def test_the_rename_box_only_shows_up_when_you_ask_for_it():
+    """改名输入框留着，但平时不占位置——想用的时候点一下「改名」才出来。"""
+    card = _library_card_js()
+    assert "data-rename-open" in card, "没有把改名叫出来的入口"
+    assert "state.openRename.includes(p.id) || tooLong" in card, \
+        "输入框不是按需出现（或者「放不下」时没有主动展开）"
+    assert card.index("renaming") < card.index('data-rename="'), \
+        "输入框没有挂在 renaming 上"
+
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "openRename: []" in js, "state 里没有记住展开的卡（重渲染会自己合上）"
+    bind = js.split("function bindLibraryPlaylists(")[1].split("\n  function ")[0]
+    assert "data-rename-open" in bind, "「改名」没有绑事件"
+    assert "state.openRename.filter" in bind, "改完没有收回去"
+
+
+def test_the_card_is_quiet_until_you_open_something():
+    """判据：安静状态下卡片上一行说明都没有。片单名 + 跟练开关 + 进度 + 节数，完。
+
+    卡片模板里现在有两段 `class="note"`：一段挂在「放不下」这个条件上，另一段在
+    「这一遍练哪几节」那个收起的 `<details>` 里面。两段都不是常驻——这条就是在钉
+    这件事，谁再往卡片上加一句常驻说明都会红。
+    """
+    card = _library_card_js()
+    picks_at = card.index('<details class="picks"')
+    at = card.find('class="note"')
+    seen = 0
+    while at >= 0:
+        seen += 1
+        if at < picks_at:  # 在收起的清单外面 —— 必须挂在「放不下」那个条件上
+            assert "tooLong" in card[max(0, at - 160):at], card[max(0, at - 160):at + 60]
+        at = card.find('class="note"', at + 1)
+    assert seen == 2, seen
+    assert card.count('<div class="rename-row">') == 1

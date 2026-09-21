@@ -37,6 +37,11 @@
      * 每改一次勾选都会重新渲染整页，不记着它，用户每点一下清单就自己合上。
      */
     openPicks: [],
+    /**
+     * 片库里哪几张卡把改名输入框叫出来了（P6-B）。改名是想用的时候才找的东西，
+     * 平时不占位置；同 `openPicks`，每次写入都会重渲染，不记着它就自己合上了。
+     */
+    openRename: [],
     /** 排课页的「怎么轮着来」这一步是不是展开着 —— `null` = 还没决定，看 `rotationHintDue()`。 */
     rotationOpen: null,
     /** Review page duration unit: "min" (default) or "h". */
@@ -2427,34 +2432,48 @@
         const missing = card
           ? (card.courses || []).filter((c) => c.titleMissing && !c.excluded).length
           : 0;
+        // 卡片平时只说四件事：叫什么、跟不跟练、第几遍、几节。改名是「想用的时候才
+        // 找得到」的东西——一行常驻说明乘以四张卡就是四行噪音，而绝大多数时候
+        // （名字已经起好了）它一个字的信息量都没有。
+        // 只有一种情况值得主动说话：**没起名字，而全名长到日历格子放不下**。
+        const tooLong = !p.displayName && shortName(p.title || "").length > CELL_NAME_MAX;
+        const renaming = state.openRename.includes(p.id) || tooLong;
         return `
       <div class="track">
         <div class="track-top">
           <strong title="${escapeHtml(p.title || p.id)}">${escapeHtml(
             displayNameOf(p) || p.id
           )}</strong>
-          <label class="follow-switch${on ? " on" : ""}">
-            <input type="checkbox" data-follow="${escapeHtml(p.id)}" ${on ? "checked" : ""} />
-            <span>跟练</span>
-          </label>
+          <span class="track-tools">
+            <button class="linkish" type="button" data-rename-open="${escapeHtml(p.id)}">${
+              renaming ? "收起" : "改名"
+            }</button>
+            <label class="follow-switch${on ? " on" : ""}">
+              <input type="checkbox" data-follow="${escapeHtml(p.id)}" ${on ? "checked" : ""} />
+              <span>跟练</span>
+            </label>
+          </span>
         </div>
         <div class="track-top" style="margin-top:6px">
           <span>${card ? roundText(card) : "还没有课"}</span>
           <span>共 ${total} 节 · 要练 ${picked} 节</span>
         </div>
-        <div class="rename-row">
-          <input type="text" data-rename="${escapeHtml(p.id)}" maxlength="40"
-                 value="${escapeHtml(p.displayName || "")}"
-                 placeholder="${escapeHtml(shortName(p.title || ""))}" />
-          <button class="btn ghost" type="button" data-rename-save="${escapeHtml(
-            p.id
-          )}">改名字</button>
-        </div>
-        <p class="note" style="margin:6px 0 0">${
-          !p.displayName && shortName(p.title || "").length > CELL_NAME_MAX
-            ? "这个名字在日历格子里放不下，起个短的吧（两三个字最好）；页面各处都会用它。"
-            : "起个短名字，页面各处都用它；留空就用 YouTube 上的全名。"
-        }</p>
+        ${
+          renaming
+            ? `<div class="rename-row">
+                 <input type="text" data-rename="${escapeHtml(p.id)}" maxlength="40"
+                        value="${escapeHtml(p.displayName || "")}"
+                        placeholder="${escapeHtml(shortName(p.title || ""))}" />
+                 <button class="btn ghost" type="button" data-rename-save="${escapeHtml(
+                   p.id
+                 )}">改名字</button>
+               </div>${
+                 tooLong
+                   ? `<p class="note" style="margin:6px 0 0">这个名字在日历格子里放不下，起个短的吧（两三个字最好）；页面各处都会用它。</p>`
+                   : ""
+               }`
+            : ""
+        }
         ${
           card
             ? `<details class="picks" data-picks="${escapeHtml(p.id)}"${
@@ -2538,17 +2557,34 @@
       });
     });
 
+    // 「改名」只是把输入框叫出来 / 收回去，不发请求。记在 state 里，因为每次写入
+    // 都会整页重渲染（和 `state.openPicks` 同一个理由）。
+    $$("[data-rename-open]", root).forEach((btn) => {
+      btn.onclick = () => {
+        const pid = btn.dataset.renameOpen;
+        const open = new Set(state.openRename);
+        open.has(pid) ? open.delete(pid) : open.add(pid);
+        state.openRename = [...open];
+        renderLibrary();
+        $(`[data-rename="${CSS.escape(pid)}"]`)?.focus();
+      };
+    });
+
     $$("[data-rename-save]", root).forEach((btn) => {
       btn.onclick = async () => {
         const pid = btn.dataset.renameSave;
         const input = $(`[data-rename="${CSS.escape(pid)}"]`, root);
         btn.disabled = true;
+        // 改完就收回去——卡片回到安静的样子。先收再发：`planApi` 成功后立刻重渲染，
+        // 等它回来再改 state 就晚了一步。
+        state.openRename = state.openRename.filter((id) => id !== pid);
         try {
           await planApi(`/api/playlists/${encodeURIComponent(pid)}`, "PATCH", {
             displayName: input.value,
           });
           toast(input.value.trim() ? `以后就叫「${input.value.trim()}」` : "改回用全名");
         } catch (e) {
+          state.openRename = [...state.openRename, pid];
           btn.disabled = false;
           toast(e.message);
         }

@@ -1145,6 +1145,28 @@
     .follow-switch.on { border-color: var(--acid); color: var(--acid); background: var(--acid-dim); }
 
     /* 片单改名（P6-B）：进度卡、日历、今日页显示的都是这个名字 */
+    /* 片单卡右上角：一个安静的「改名」+「跟练」开关。改名平时只是两个字。 */
+    /* 名字长到换行时，别把右边这两样挤成竖排。 */
+    .track-top > strong { min-width: 0; overflow-wrap: anywhere; }
+    .track-tools {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      flex: 0 0 auto;
+      white-space: nowrap;
+    }
+    .linkish {
+      border: 0;
+      background: none;
+      padding: 0;
+      cursor: pointer;
+      font: 12px "IBM Plex Sans", sans-serif;
+      color: var(--faint);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+    .linkish:hover { color: var(--text); }
+
     .rename-row { display: flex; gap: 8px; margin-top: 10px; }
     .rename-row input {
       flex: 1;
