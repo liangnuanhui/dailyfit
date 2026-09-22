@@ -33,6 +33,7 @@ from app.schedule import (
     hydrate_store_extras,
     playlist_progress,
     review_months,
+    review_stats,
     review_weeks,
     today_stats,
 )
@@ -61,5 +62,9 @@ def state_payload(store: dict[str, Any], user_id: str) -> dict[str, Any]:
         # Reuse schedule — avoid a second full simulation on every /api/state
         "reviewWeeks": review_weeks(store, 12, schedule),
         "reviewMonths": review_months(store, 12, schedule),
+        # 回顾页新加的四样（P7-B）：连着练了几天、每个片单练了多少、一遍用了多久、
+        # 哪几段断了。**服务端算好**——前端再算一份就是第二套口径，这个项目在
+        # `PROVIDERS` 表和短名字映射表上各漂开过一次。同样复用上面这份 schedule。
+        "reviewStats": review_stats(store, schedule, date.fromisoformat(today)),
         "auth": auth.auth_status(None),  # filled by handler with real token
     }

@@ -347,11 +347,17 @@ def test_the_page_only_says_bian_about_how_many_times_a_playlist_was_practised()
     清单「这一遍练哪几节」（`libraryPlaylistsHtml`）。两处都不是破例——它们说的
     「这一遍」和进度卡逐字同义（片单里每一节都至少练过一次算一遍），数的也是同一套
     `playlist_progress`。这条测试守的是**「遍」这个字只有一个意思**，不是「只在一个
-    函数里出现」。"""
+    函数里出现」。
+
+    **P7-B 又多一处**：回顾页「一遍用了多久」（`reviewRoundsHtml`）。同一个意思——
+    判定哪天练满一遍用的就是 P5-A3 那个 `min(每一节练过的次数)`（服务端
+    `schedule.review_rounds`，和 `playlist_progress` 的 `completedRounds` 同一个
+    `min`）。这里说「这一遍从哪天到哪天」，用户不用学第二个词。"""
     text = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
     allowed: set[int] = set()
     for fn in ("function roundText(", "function playlistProgressHtml(",
-               "function todayStatsHtml(", "function libraryPlaylistsHtml("):
+               "function todayStatsHtml(", "function libraryPlaylistsHtml(",
+               "function reviewRoundsHtml("):
         start = text.index(fn)
         end = text.index("\n  }\n", start)
         allowed.update(range(text[:start].count("\n") + 1, text[:end].count("\n") + 2))
