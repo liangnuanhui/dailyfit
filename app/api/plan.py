@@ -147,6 +147,10 @@ def patch_playlist(
     * **`displayName`**：用户起的短名字（P6-B）。**只影响显示**——进度卡、日历、今日页、
       片库卡都用它，排课、进度、已固定的日子一个字节都不碰。空串 = 不起名，显示回退到
       YouTube 全名的截断。
+    * **`order`**：用户自己排的顺序（P7-A，spec §3.3）。**整份**，不是逐条插队；
+      里面的 id 必须是这个片单的节、不许重复。**空数组 = 撤掉手动顺序**，回到按标题
+      里的 Day 数字排。这条改的是**未来**：已经过去的日子是固定记录，排课不重算它们
+      （守着这条的是 `tests/test_settled_leak_table.py`）。
 
     片单 id 形如 `yt:PL…`，前端用 `encodeURIComponent` 发过来。
     """
@@ -172,6 +176,23 @@ def patch_playlist(
         if len(name) > MAX_DISPLAY_NAME:
             raise ValueError(f"名字最多 {MAX_DISPLAY_NAME} 个字")
         playlist["displayName"] = name
+
+    if "order" in data:
+        courses = playlist_courses(playlist)
+        order = list(data["order"] or [])
+        dupes = [v for v in dict.fromkeys(order) if order.count(v) > 1]
+        if dupes:
+            raise ValueError(f"顺序里有重复的课：{'、'.join(dupes[:5])}")
+        unknown = [v for v in order if v not in courses]
+        if unknown:
+            raise ValueError(f"这些课不在这个片单里：{'、'.join(unknown[:5])}")
+        # 空数组 = 撤掉手动顺序（回到按 Day 数字排），所以键直接删掉而不是存 `[]`：
+        # `manual_order()` 的判据是「这个列表空不空」，两种写法等价，但删掉之后
+        # store 里不会留一个看起来像「排过、只是排空了」的痕迹。
+        if order:
+            playlist["order"] = order
+        else:
+            playlist.pop("order", None)
 
     if "following" in data:
         if data["following"] is None:

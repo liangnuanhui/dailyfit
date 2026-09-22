@@ -73,6 +73,9 @@ class VideoIn(_Open):
     dayLabel: int | None = None
     sourceName: str | None = None
     playlistId: str | None = None
+    # 官方序号。`_Open` 本来就放行未知字段，写出来是因为 P7-A 起 `_import_write`
+    # **确实读它**（spec §3.3）——一个被读的字段不该只活在 `extra="allow"` 里。
+    playlistIndex: int | None = None
 
 
 class ExtraIn(_Open):
@@ -126,6 +129,24 @@ class EnrichIn(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     videoIds: list[str] | None = None
+
+
+class SyncIn(BaseModel):
+    """`POST /api/library/sync`（P7-A，spec §3.2 / §3.5 ②）：同步一个片单。
+
+    `dryRun` 缺省 **True**，而且这个缺省值是承重的：这条路由是整个仓库里唯一会从
+    `videoIds` 里**删东西**的写路径，默认行为必须是「只报告」。页面先用它拿一份
+    「这次会改什么」给用户看，用户点头之后再发一次 `dryRun: false`
+    （spec §6.1：手动同步按下去之前界面要说清楚会改什么）。
+
+    `allowBulkRemovals`：一次移除超过 `sync_playlists.bulk_removal_limit()` 节时
+    才需要，缺省 False。dry-run 里不看它——只报告的那一趟没有需要放行的东西。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    playlistId: str = ""
+    dryRun: bool = True
+    allowBulkRemovals: bool = False
 
 
 class SwapIn(BaseModel):
@@ -190,16 +211,19 @@ class SettingsPatch(BaseModel):
 
 
 class PlaylistPatch(BaseModel):
-    """`PATCH /api/playlists/{pid}`：跟练开关、取消勾选的节、短名字（P6 spec §5、§8）。
+    """`PATCH /api/playlists/{pid}`：跟练开关、取消勾选的节、短名字、手动顺序。
 
     `excluded` 是**整份**新的取消勾选列表，不是增量；里面的 id 必须是这个片单的节。
     `displayName` 是用户起的短名字，空串 = 不起名（显示回退到 YouTube 全名的截断）。
+    `order` 是**整份**手动顺序（P7 spec §3.3），空数组 = 撤掉手动顺序、回到按 Day
+    数字排。
     """
 
     model_config = ConfigDict(extra="forbid")
     following: bool | None = None
     excluded: list[str] | None = None
     displayName: str | None = None
+    order: list[str] | None = None
 
 
 class DayPatch(BaseModel):
