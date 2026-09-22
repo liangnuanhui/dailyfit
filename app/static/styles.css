@@ -833,6 +833,67 @@
       margin-left: 6px;
     }
 
+    /* —— 回顾页那四块事实（P7-B）——
+       两行一条：第一行是名字和那个数，第二行是这条数怎么来的。名字和数各占一列，
+       说明横跨整行——这样 400px 宽也不用靠 `…` 把名字截掉，也不会有横向滚动。 */
+    .review-facts { margin-top: 16px; }
+    .review-streak { margin-top: 16px; }
+    .review-streak .grid-3 { margin-top: 8px; }
+    .fact-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 2px 12px;
+      align-items: baseline;
+      padding: 9px 2px;
+      border-bottom: 1px solid var(--line);
+      font-size: 14px;
+    }
+    .fact-row:last-of-type { border-bottom: 0; padding-bottom: 2px; }
+    .fact-name {
+      min-width: 0;
+      overflow-wrap: anywhere;
+      font-weight: 600;
+    }
+    .fact-dim { color: var(--muted); font-weight: 500; }
+    .fact-num {
+      color: var(--sky);
+      font-weight: 600;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .fact-meta {
+      grid-column: 1 / -1;
+      font-size: 12px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .gap-row {
+      display: grid;
+      grid-template-columns: auto auto minmax(0, 1fr);
+      gap: 10px;
+      align-items: baseline;
+      padding: 8px 2px;
+      border-bottom: 1px solid var(--line);
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+    }
+    .gap-row:last-of-type { border-bottom: 0; padding-bottom: 2px; }
+    /* 断了几天用的是休息日那支冷灰（`.pill.rest` 同一个色），不是 `--ember`：
+       橙色在这个页面上是「改课」的警示色，九行橙色的「1 天」会把一份事实读成一串
+       告警。断开不是错误，只是没练。 */
+    .gap-days { color: #c4cad8; font-weight: 600; }
+    .gap-note { color: var(--faint); font-size: 12px; text-align: right; }
+    .review-note {
+      margin: 12px 0 0;
+      font-size: 12px;
+      color: var(--faint);
+    }
+    .review-empty {
+      margin: 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
     /* Import strip */
     .import-box {
       display: flex;

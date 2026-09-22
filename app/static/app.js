@@ -2198,9 +2198,132 @@
     bindOpen($("#view-log"));
   }
 
+  /**
+   * 回顾页新加的四块（P7-B，P7 spec §4.1）。
+   *
+   * **四块的每一个数都来自 `state.data.reviewStats`，这里一个都不算。** 服务端
+   * （`app/schedule.py` 的 `review_stats`）算好放进 payload：前端再算一份就是第二
+   * 套口径，这个项目在 `PROVIDERS` 表和短名字映射表上各漂开过一次。所以下面只有
+   * 取值、排版和空状态，没有任何一个 `for` 循环在数日子。
+   */
+  function md(date) {
+    return String(date || "").slice(5).replace("-", "/");
+  }
+
+  function span(a, b) {
+    return a === b ? md(a) : `${md(a)} – ${md(b)}`;
+  }
+
+  function emptyLine(text) {
+    return `<p class="review-empty">${escapeHtml(text)}</p>`;
+  }
+
+  function reviewPlaylistsHtml(rows) {
+    const body = rows
+      .map(
+        (r) => `<div class="fact-row">
+          <strong class="fact-name">${escapeHtml(r.name)}</strong>
+          <span class="fact-num">${fmtDuration(r.durationSec)}</span>
+          <span class="fact-meta">${escapeHtml(roundText(r))} · 练过 ${r.courses} 节 / ${
+          r.sessions
+        } 次${r.following ? " · 跟练中" : ""}</span>
+        </div>`
+      )
+      .join("");
+    return `<div class="card">
+      <div class="card-head"><h2>片单练了多少</h2></div>
+      ${body || emptyLine("还没有练过任何片单里的课。")}
+    </div>`;
+  }
+
+  function reviewRoundsHtml(rows) {
+    // 「一遍 = 片单里每一节都至少练过一次」（P5-A3，用户定的）——和进度卡、
+    // 首页「这一遍还剩」是同一个「遍」，不是第二个要学的词。
+    const shown = rows.slice(0, 12);
+    const body = shown
+      .map(
+        (r) => `<div class="fact-row">
+          <strong class="fact-name">${escapeHtml(r.name)} <span class="fact-dim">第 ${
+          r.round
+        } 遍</span></strong>
+          <span class="fact-num">${r.days} 天</span>
+          <span class="fact-meta">${span(r.start, r.end)} · 其中练了 ${r.practiceDays} 天</span>
+        </div>`
+      )
+      .join("");
+    const more =
+      rows.length > shown.length
+        ? `<p class="review-empty">更早还有 ${rows.length - shown.length} 遍。</p>`
+        : "";
+    return `<div class="card">
+      <div class="card-head"><h2>一遍用了多久</h2></div>
+      ${body || emptyLine("还没有练满过一遍（一遍 = 片单里每一节都至少练过一次）。")}
+      ${more}
+    </div>`;
+  }
+
+  function reviewStreakHtml(s) {
+    if (!s.practiceDays) {
+      return `<div class="card review-streak">
+        <div class="card-head"><h2>连着练的日子</h2></div>
+        ${emptyLine("还没有练过的日子。")}
+      </div>`;
+    }
+    const cur = s.current.days
+      ? span(s.current.start, s.current.end)
+      : `上次练 ${md(s.lastDay)}`;
+    return `<div class="card review-streak">
+      <div class="card-head"><h2>连着练的日子</h2></div>
+      <div class="grid-3">
+        <div class="stat">
+          <div class="label">当前连着</div>
+          <div class="value" style="font-size:28px">${s.current.days} 天</div>
+          <div class="sub">${escapeHtml(cur)}</div>
+        </div>
+        <div class="stat">
+          <div class="label">最长连着</div>
+          <div class="value" style="font-size:28px;color:var(--sky)">${s.longest.days} 天</div>
+          <div class="sub">${escapeHtml(span(s.longest.start, s.longest.end))}</div>
+        </div>
+        <div class="stat">
+          <div class="label">练过的日子</div>
+          <div class="value" style="font-size:28px">${s.practiceDays} 天</div>
+          <div class="sub">${escapeHtml(md(s.firstDay))} 起</div>
+        </div>
+      </div>
+      <p class="review-note">休息算断，只数真的练了的日子；今天还没过完，不算。</p>
+    </div>`;
+  }
+
+  function reviewGapsHtml(gaps) {
+    const shown = gaps.slice(0, 12);
+    const body = shown
+      .map(
+        (g) => `<div class="gap-row">
+          <span class="gap-span">${escapeHtml(span(g.start, g.end))}</span>
+          <span class="gap-days">${g.days} 天</span>
+          <span class="gap-note">${
+            g.restDays ? `休息 ${g.restDays} 天` : "没有记录"
+          }${g.open ? " · 到昨天" : ""}</span>
+        </div>`
+      )
+      .join("");
+    const more =
+      gaps.length > shown.length
+        ? `<p class="review-empty">更早还有 ${gaps.length - shown.length} 段。</p>`
+        : "";
+    return `<div class="card">
+      <div class="card-head"><h2>断开的日子</h2></div>
+      ${body || emptyLine("开练到现在还没有断开过。")}
+      ${more}
+    </div>`;
+  }
+
   function renderReview() {
     const weeks = state.data.reviewWeeks || [];
     const months = state.data.reviewMonths || [];
+    // 连续天数 / 片单合计 / 一遍的起止 / 断档段：服务端算好的，前端只排版（见上面那段注释）。
+    const stats = state.data.reviewStats || {};
     const today = state.data.today;
     if (!state.reviewRangeStart) state.reviewRangeStart = `${today.slice(0, 8)}01`;
     if (!state.reviewRangeEnd) state.reviewRangeEnd = today;
@@ -2367,6 +2490,14 @@
             </div>
           </div>
         </div>
+      </div>
+      ${reviewStreakHtml(stats.streaks || {})}
+      <div class="grid-2 review-facts">
+        <div class="stack">
+          ${reviewPlaylistsHtml(stats.playlists || [])}
+          ${reviewRoundsHtml(stats.rounds || [])}
+        </div>
+        ${reviewGapsHtml(stats.gaps || [])}
       </div>`;
 
     $$("[data-unit]", $("#view-review")).forEach((btn) => {
