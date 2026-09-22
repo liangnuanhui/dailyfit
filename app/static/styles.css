@@ -1216,6 +1216,54 @@
     .course-pick.off { opacity: 0.5; }
     .course-pick.missing { border-color: var(--ember); }
 
+    /* P7-A：同步 + 自己排顺序 */
+    .picks-tools {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-top: 8px;
+    }
+    .picks-tools .btn { padding: 5px 10px; font-size: 12px; }
+    .course-pick.order { cursor: default; }
+    .order-tools { display: inline-flex; flex-direction: column; gap: 2px; flex: 0 0 auto; }
+    .order-tools .linkish {
+      text-decoration: none;
+      font-size: 13px;
+      line-height: 1.1;
+      padding: 1px 4px;
+      border-radius: 6px;
+      color: var(--muted);
+    }
+    .order-tools .linkish:hover:not(:disabled) { background: var(--bg-elev); color: var(--text); }
+    .order-tools .linkish:disabled { opacity: 0.25; cursor: default; }
+
+    /* 同步的确认框：点下去之前把这次会改什么说清楚（spec §6.1） */
+    .sync-plan {
+      margin-top: 10px;
+      padding: 12px;
+      border-radius: 12px;
+      background: var(--bg-soft);
+      border: 1px solid var(--line);
+      font-size: 13px;
+    }
+    .sync-plan.danger { border-color: var(--ember); }
+    .sync-plan ul { margin: 8px 0 0; padding-left: 18px; line-height: 1.6; }
+    .sync-plan li.gone { color: #ffb090; }
+    .sync-plan .btn { padding: 6px 12px; font-size: 13px; }
+    .note.sync-bad { color: #ffb090; }
+
+    /* 「查看」之后那一行确认（P7-A：导入前的挑选清单删了） */
+    .found {
+      margin-top: 14px;
+      padding: 12px;
+      border-radius: 12px;
+      background: var(--bg-soft);
+      border: 1px solid var(--line);
+      font-size: 14px;
+    }
+    .found p { margin: 0; }
+
     /* 排课页 ②「怎么轮着来」：平时收着，第一次跟练两个以上片单时主动展开一次 */
     .rotation-step > summary { cursor: pointer; list-style: none; }
     .rotation-step > summary::-webkit-details-marker { display: none; }

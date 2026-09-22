@@ -1,17 +1,17 @@
 r"""P2b-1 第二段（上）：路由抄进 `app/api/*.py` 之后的形状和行为。
 
 **口径（数字每次加删路由都要跟着改，见下面 `SPEC_TABLE` 前的账）：**
-`app/api/*.py` 里的 `@router.` **20** 条（auth 7 / state 4 / days 3 / library 3 /
+`app/api/*.py` 里的 `@router.` **21** 条（auth 7 / state 4 / days 3 / library **4** /
 plan 2），加 `app/asgi.py` 的三条兜底（`/`、`/index.html`、`/{rel:path}`）= 实际
-注册的 **23** 条 `APIRoute`，也正是 `SPEC_TABLE` 的行数；再加 `/static`
-（`Mount`，不是 `APIRoute`）= **24**。写这个文件时是 22 条，P5-A 时是 28 条。
+注册的 **24** 条 `APIRoute`，也正是 `SPEC_TABLE` 的行数；再加 `/static`
+（`Mount`，不是 `APIRoute`）= **25**。写这个文件时是 22 条，P5-A 时是 28 条。
 
 **别用 `grep '@router\.' app/api/` 数这 20 条**——它数出来是 **22**。多出来的两行都在
 `app/api/deps.py`，都不是路由：`:114` 是 `store_guard` docstring 里的用法示例
 （`@router.get("/api/state")`），`:118` 是同一段正文里提到的 `@router.*`。
 以前 spec 和这个文件对不上的那笔 18/17 糊涂账，八成就是这么数出来的。
 要数就把行首钉死、并且绕开 `deps.py`：`grep -c '^@router\.' app/api/*.py`
-（auth 7 / state 4 / days 3 / library 3 / plan 2 = 20，`deps.py` 是 0）。
+（auth 7 / state 4 / days 3 / library 4 / plan 2 = 21，`deps.py` 是 0）。
 真正的权威还是下面 `SPEC_TABLE` 和 `test_*` 里对真实注册路由的断言——
 这些数字只是给读的人一个分母。
 
@@ -76,14 +76,15 @@ FREE = deps.UNLOCKED
 #   P4-C 编排 +5            26 行
 #   P4-D 队列编辑 +1        27 行
 #   P5-A 补回错过的课 +1    28 行
-#   P6-A 去掉轨道 -6 +1     23 行  ← 今天（删 `POST /api/tracks`、`PATCH/DELETE
+#   P6-A 去掉轨道 -6 +1     23 行（删 `POST /api/tracks`、`PATCH/DELETE
 #                                 /api/tracks/{tid}`、`POST /api/tracks/{tid}/rounds`、
 #                                 `PATCH /api/tracks/{tid}/rounds/current`、
 #                                 `POST /api/days/restore`；加 `PATCH /api/playlists/{pid}`）
+#   P7-A 同步片单 +1         24 行  ← 今天（加 `POST /api/library/sync`）
 #
-# 这 23 行里 `/static/<rel>` 是 `StaticFiles` 挂载，没有 endpoint 函数，所以它不在这个
+# 这 24 行里 `/static/<rel>` 是 `StaticFiles` 挂载，没有 endpoint 函数，所以它不在这个
 # dict 里，由 `test_every_route_in_the_spec_table_is_registered` 单独断言。
-# 其余 **22** 行都在，也就是 `SPEC_TABLE` 的长度、以及实际注册的 `APIRoute` 条数。
+# 其余 **23** 行都在，也就是 `SPEC_TABLE` 的长度、以及实际注册的 `APIRoute` 条数。
 # 原编号保留，缺号处即删掉的那几条；P3-B 之后新增的用 `+n` 编号。
 SPEC_TABLE: dict[tuple[str, str], str] = {
     # #   方法      路径                              鉴权  锁
@@ -110,6 +111,9 @@ SPEC_TABLE: dict[tuple[str, str], str] = {
     #    test_parse_still_needs_a_login_even_though_it_needs_no_lock。锁形态照 spec。
     ("POST", "/api/library/import"): SELF,              # 14 是  自管锁 api/library
     ("POST", "/api/library/enrich-durations"): SELF,    # 15 是  自管锁 api/library
+    # P7-A 唯一的新路由。**自管锁**：它要上网（`parse_url`），和 import / enrich 同
+    # 一个两段式。标成全程锁 = 一次同步冻住整站，而且测试全绿、页面正常。
+    ("POST", "/api/library/sync"): SELF,                # +13 是 自管锁 api/library
     ("POST", "/api/days/swap"): FULL,                   # 17 是  全程锁 api/days
     ("POST", "/api/days/complete"): FULL,               # 18 是  全程锁 api/days
     ("PATCH", "/api/days/{date_str}"): FULL,            # 22 是  全程锁 api/days
@@ -219,8 +223,9 @@ def test_full_lock_routes_actually_wrap_the_handler():
 
 def test_every_route_in_the_spec_table_is_registered():
     """spec §5 那张表（原 22 行 → P3-0 删 5 条后 17 行 → P3-B/P3-C 各 +2 后 21 行
-    → P4-C +5 后 26 行 → P4-D +1 后 27 行 → P5-A +1 后 28 行，其中 27 行在 `SPEC_TABLE` 里、
-    `/static` 单独查）：**多一条少一条都要红**。
+    → P4-C +5 后 26 行 → P4-D +1 后 27 行 → P5-A +1 后 28 行 → P6-A -6 +1 后 23 行
+    → P7-A +1 后 24 行，其中 23 行在 `SPEC_TABLE` 里、`/static` 单独查）：
+    **多一条少一条都要红**。
 
     §6 点名的迁移风险就是「路由是一条条手抄的，容易漏掉某个 `if path ==` 分支」。
     """
@@ -230,12 +235,13 @@ def test_every_route_in_the_spec_table_is_registered():
     mounts = [r for r in asgi_app.routes if isinstance(r, Mount) and r.path == "/static"]
     assert len(mounts) == 1, [getattr(r, "path", None) for r in asgi_app.routes]
 
-    # 23 = SPEC_TABLE 的 22 行 + `/static` 这个 Mount，也就是上面那笔账的今天值
+    # 24 = SPEC_TABLE 的 23 行 + `/static` 这个 Mount，也就是上面那笔账的今天值
     # （17 = P3-0 之后剩下的那张表；+2 = P3-B 的两条 Google 登录路由；
     #  +2 = P3-C 的两条 GitHub 登录路由；+5 = P4-C 的五条编排路由；
     #  +1 = P4-D 的队列编辑器；+1 = P5-A 的补回错过的课；
-    #  -6 +1 = P6-A 删掉轨道那五条和补回，加上片单那一条）。
-    assert len(SPEC_TABLE) + len(mounts) == 23
+    #  -6 +1 = P6-A 删掉轨道那五条和补回，加上片单那一条；
+    #  +1 = P7-A 的 `POST /api/library/sync`）。
+    assert len(SPEC_TABLE) + len(mounts) == 24
 
 
 def test_routers_are_registered_before_the_bare_path_fallback():

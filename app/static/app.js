@@ -42,10 +42,24 @@
      * 平时不占位置；同 `openPicks`，每次写入都会重渲染，不记着它就自己合上了。
      */
     openRename: [],
+    /**
+     * 手动排序的草稿（P7-A，spec §3.3）：`{片单 id: [课 id, …]}`。
+     * 同 `orderDraft` 的理由：每点一下 ↑↓ 只改这个数组，「保存顺序」才发一次
+     * PATCH——每次点击都发一次会在服务端排成一串中间状态，而且每次都要整页重渲染。
+     */
+    orderDrafts: {},
+    /**
+     * 同步的「这次会改什么」（P7-A，spec §6.1）：`{片单 id: 计划}`。
+     * 点「同步」先拿一份 dry-run 的计划放这里、画成一句人话给用户看；
+     * 用户点头之后才发真的那一次。**不给用户看清楚就不许删数据。**
+     */
+    syncPlans: {},
     /** 排课页的「怎么轮着来」这一步是不是展开着 —— `null` = 还没决定，看 `rotationHintDue()`。 */
     rotationOpen: null,
     /** Review page duration unit: "min" (default) or "h". */
     reviewUnit: "min",
+    /** 刚「查看」过的那个链接（P7-A）：重渲染之后输入框里还留着它。 */
+    parseUrl: "",
     reviewRangeStart: "",
     reviewRangeEnd: "",
   };
@@ -632,9 +646,18 @@
 
   /**
    * 这节课属于哪个片单——显示用的名字，没有来源就是空串。
-   * 和服务端 `series_display_name` 同一套：先认 `sourceName`，再拿它去片库里换名字。
+   *
+   * 和服务端 `series_display_name` 同一套（P7-A，spec §3.4）：**先认视频自己的
+   * `playlistId`，认不到再退回 `sourceName`**。`sourceName` 记的是导入时那个片单的
+   * 标题，片单在 YouTube 上改了名再同步，它就是旧标题，标签会退回旧标题的截断。
+   *
+   * 认的是视频**自己的字段**，不是「在哪个片单的 `videoIds` 里出现过」：后者会让
+   * 加练、片库里根本没有记录的视频凭空长出一个片单标签，正好盖住「这节课取不到
+   * 标题」这件事。
    */
   function seriesName(video) {
+    const pid = String(video?.playlistId || "").trim();
+    if (pid && playlists()[pid]) return displayNameOf(playlists()[pid]);
     const src = String(video?.sourceName || "").trim();
     if (!src) return "";
     const pl = playlistByTitle(src);
@@ -2368,7 +2391,9 @@
     }
     $("#enrich-all").onclick = async () => {
       try {
-        toast("正在用 yt-dlp 补全时长，请稍候…");
+        // 「yt-dlp」是实现细节，而且今天多数时候根本不走它（配了
+        // `YOUTUBE_API_KEY` 就走官方接口）。界面上说的是用户看得见的那件事。
+        toast("正在补全时长，请稍候…");
         state.data = await api("/api/library/enrich-durations", {
           method: "POST",
           body: "{}",
@@ -2417,6 +2442,123 @@
       .join("");
   }
 
+  /**
+   * 排顺序的草稿（P7-A，spec §3.3）：没在排就是 `null`。
+   *
+   * 初始值 = **屏幕上现在这张清单的顺序**，也就是服务端 `playlist_sequence` 排出来的
+   * 那一份（没手动排过就是按 Day 数字）。spec 的原话是「初始值 = 当前按 Day 数字排出
+   * 来的顺序」；照清单来是同一件事，而且多覆盖一种情况：已经手动排过一次、想再调。
+   */
+  function orderDraftOf(card) {
+    return state.orderDrafts[card.id] || null;
+  }
+
+  function courseOrderHtml(card) {
+    const draft = orderDraftOf(card);
+    if (!draft) return "";
+    const byId = Object.fromEntries((card.courses || []).map((c) => [c.id, c]));
+    return draft
+      .map((vid, i) => {
+        const c = byId[vid] || { id: vid, title: "", titleMissing: true };
+        const title = c.titleMissing
+          ? `<i style="color:var(--ember)">取不到标题</i>`
+          : escapeHtml(c.title);
+        return `
+        <div class="course-pick order${c.excluded ? " off" : ""}">
+          <span class="order-tools">
+            <button class="linkish" type="button" data-move="up"
+                    data-pl="${escapeHtml(card.id)}" data-vid="${escapeHtml(vid)}"
+                    ${i === 0 ? "disabled" : ""} title="往前挪一位">↑</button>
+            <button class="linkish" type="button" data-move="down"
+                    data-pl="${escapeHtml(card.id)}" data-vid="${escapeHtml(vid)}"
+                    ${i === draft.length - 1 ? "disabled" : ""} title="往后挪一位">↓</button>
+          </span>
+          <span><b>${i + 1}.</b> ${title}</span>
+        </div>`;
+      })
+      .join("");
+  }
+
+  /** 「上次检查：… · 移除 1 节 · 更新 3 节」（P7-A，spec §3.5 ③）。**绝不静默。** */
+  function lastSyncLine(card) {
+    const last = card && card.lastSync;
+    if (!last) return "";
+    const when = String(last.at || "").slice(0, 10) || "刚刚";
+    if (!last.ok) {
+      return `<p class="note sync-bad" style="margin:6px 0 0">上次检查（${escapeHtml(
+        when
+      )}）没成功：${escapeHtml(last.error || "原因不明")}</p>`;
+    }
+    const bits = [];
+    if (last.added) bits.push(`新增 ${last.added} 节`);
+    if (last.updated) bits.push(`更新 ${last.updated} 节`);
+    if (last.recorded) bits.push(`补上 ${last.recorded} 节标题`);
+    if (last.removed) bits.push(`移除 ${last.removed} 节`);
+    return `<p class="note" style="margin:6px 0 0">上次检查：${escapeHtml(when)}${
+      bits.length ? " · " + bits.join(" · ") : " · 没什么要改的"
+    }</p>`;
+  }
+
+  /**
+   * 同步的确认框（P7-A，spec §6.1）：**点下去之前把这次会改什么说清楚**。
+   *
+   * 这是全站唯一一个会删数据的操作，所以它是两步的：先 dry-run 拿一份计划画在这里，
+   * 用户看过再点「就这么改」。没有这一步就没有「用户知道自己删了什么」。
+   */
+  function syncPlanHtml(pid) {
+    const plan = state.syncPlans[pid];
+    if (!plan) return "";
+    const rows = [];
+    (plan.removed || []).forEach((r) =>
+      rows.push(`<li class="gone">移除 ${escapeHtml(
+        (r.title || r.id).slice(0, 60)
+      )}<br/><span style="color:var(--faint)">YouTube 上已经没有这一节了</span></li>`)
+    );
+    (plan.added || []).forEach((r) =>
+      rows.push(`<li>新增 ${escapeHtml((r.title || r.id).slice(0, 60))}</li>`)
+    );
+    (plan.recorded || []).forEach((r) =>
+      rows.push(`<li>补上标题 ${escapeHtml((r.title || r.id).slice(0, 60))}</li>`)
+    );
+    (plan.updated || []).forEach((r) => {
+      if (r.titleTo)
+        rows.push(`<li>改标题 ${escapeHtml(String(r.titleTo).slice(0, 60))}</li>`);
+      else rows.push(`<li>改时长 ${escapeHtml(r.id)}：${fmtMin(r.durationTo)}</li>`);
+    });
+    if (plan.titleChanged)
+      rows.push(`<li>片单在 YouTube 上改名成「${escapeHtml(plan.title)}」</li>`);
+
+    return `
+      <div class="sync-plan${plan.bulkRemoval ? " danger" : ""}">
+        <p><b>这次会改什么</b></p>
+        ${
+          rows.length
+            ? `<ul>${rows.join("")}</ul>`
+            : `<p class="note">和 YouTube 上一模一样，没什么要改的。</p>`
+        }
+        ${
+          plan.bulkRemoval
+            ? `<p class="note sync-bad">一次要移除 ${plan.removed.length} 节，
+                 超过了平时的上限（${plan.bulkRemovalLimit} 节）。多半是 YouTube
+                 那边出了岔子，确认过再继续。</p>`
+            : ""
+        }
+        <p class="note">练过的记录一节都不会丢；移除只是把它从这个片单里去掉，
+          已经练过的那几天照样显示。</p>
+        <div class="top-actions" style="margin-top:10px;gap:10px">
+          ${
+            rows.length
+              ? `<button class="btn primary" type="button"
+                   data-sync-apply="${escapeHtml(pid)}">就这么改</button>`
+              : ""
+          }
+          <button class="btn ghost" type="button" data-sync-cancel="${escapeHtml(
+            pid
+          )}">${rows.length ? "先不改" : "知道了"}</button>
+        </div>
+      </div>`;
+  }
+
   function libraryPlaylistsHtml() {
     const cards = Object.fromEntries(
       (state.data.playlistProgress || []).map((c) => [c.id, c])
@@ -2448,6 +2590,9 @@
             <button class="linkish" type="button" data-rename-open="${escapeHtml(p.id)}">${
               renaming ? "收起" : "改名"
             }</button>
+            <button class="linkish" type="button" data-sync="${escapeHtml(
+              p.id
+            )}">同步</button>
             <label class="follow-switch${on ? " on" : ""}">
               <input type="checkbox" data-follow="${escapeHtml(p.id)}" ${on ? "checked" : ""} />
               <span>跟练</span>
@@ -2458,6 +2603,8 @@
           <span>${card ? roundText(card) : "还没有课"}</span>
           <span>共 ${total} 节 · 要练 ${picked} 节</span>
         </div>
+        ${card ? lastSyncLine(card) : ""}
+        ${syncPlanHtml(p.id)}
         ${
           renaming
             ? `<div class="rename-row">
@@ -2477,16 +2624,50 @@
         ${
           card
             ? `<details class="picks" data-picks="${escapeHtml(p.id)}"${
-                 state.openPicks.includes(p.id) || missing ? " open" : ""
+                 state.openPicks.includes(p.id) || missing || orderDraftOf(card)
+                   ? " open"
+                   : ""
                }>
                  <summary>这一遍练哪几节（要练 ${picked} 节）${
+                   card.manualOrder
+                     ? `<span class="pill sky" style="margin-left:8px">自己排的顺序</span>`
+                     : ""
+                 }${
                    missing
                      ? `<span class="pill ember" style="margin-left:8px">${missing} 节取不到标题</span>`
                      : ""
                  }</summary>
-                 <div class="course-picks">${courseChecklistHtml(card)}</div>
-                 <p class="note" style="margin:8px 0 0">取消勾选的课不排进日历，也不算进这一遍的总数；
-                   练过的记录都留着，什么时候勾回来什么时候算回来。</p>
+                 <div class="picks-tools">
+                   <button class="linkish" type="button" data-order-open="${escapeHtml(
+                     p.id
+                   )}">${orderDraftOf(card) ? "不排了" : "自己排顺序"}</button>
+                   ${
+                     orderDraftOf(card)
+                       ? `<button class="btn ghost" type="button" data-order-save="${escapeHtml(
+                           p.id
+                         )}">保存这个顺序</button>`
+                       : ""
+                   }
+                   ${
+                     card.manualOrder && !orderDraftOf(card)
+                       ? `<button class="linkish" type="button" data-order-reset="${escapeHtml(
+                           p.id
+                         )}">改回按 Day 排</button>`
+                       : ""
+                   }
+                 </div>
+                 <div class="course-picks">${
+                   orderDraftOf(card)
+                     ? courseOrderHtml(card)
+                     : courseChecklistHtml(card)
+                 }</div>
+                 <p class="note" style="margin:8px 0 0">${
+                   orderDraftOf(card)
+                     ? `用 ↑ ↓ 排成你想练的顺序，再点「保存这个顺序」。保存的是<b>整份</b>顺序，
+                        以后这个片单就按它排，不再看标题里的 Day 数字。`
+                     : `取消勾选的课不排进日历，也不算进这一遍的总数；
+                        练过的记录都留着，什么时候勾回来什么时候算回来。`
+                 }</p>
                </details>`
             : ""
         }
@@ -2570,6 +2751,138 @@
       };
     });
 
+    // ---- 同步（P7-A，spec §3.5 ②）：两步，先看清楚再动手 ----
+    $$("[data-sync]", root).forEach((btn) => {
+      btn.onclick = async () => {
+        const pid = btn.dataset.sync;
+        btn.disabled = true;
+        btn.textContent = "检查中…";
+        try {
+          // 第一步：dry-run。服务端的缺省就是它，这里不必显式传。
+          const resp = await api("/api/library/sync", {
+            method: "POST",
+            body: JSON.stringify({ playlistId: pid }),
+          });
+          state.data = resp;
+          state.syncPlans = { ...state.syncPlans, [pid]: resp.syncPlan };
+          renderLibrary();
+        } catch (e) {
+          btn.disabled = false;
+          btn.textContent = "同步";
+          toast(e.message);
+        }
+      };
+    });
+
+    $$("[data-sync-apply]", root).forEach((btn) => {
+      btn.onclick = async () => {
+        const pid = btn.dataset.syncApply;
+        const plan = state.syncPlans[pid];
+        btn.disabled = true;
+        btn.textContent = "改中…";
+        try {
+          state.data = await api("/api/library/sync", {
+            method: "POST",
+            body: JSON.stringify({
+              playlistId: pid,
+              dryRun: false,
+              // 用户刚在确认框里逐条看过要移除哪几节，所以这里放行成批移除。
+              // 那道闸拦的是**悄悄**删（cron 没有人看着），不是拦这一次。
+              allowBulkRemovals: !!(plan && plan.bulkRemoval),
+            }),
+          });
+          const done = state.syncPlans;
+          delete done[pid];
+          state.syncPlans = { ...done };
+          toast(state.data.syncPlan?.message || "同步完成");
+          render();
+        } catch (e) {
+          btn.disabled = false;
+          btn.textContent = "就这么改";
+          toast(e.message);
+        }
+      };
+    });
+
+    $$("[data-sync-cancel]", root).forEach((btn) => {
+      btn.onclick = () => {
+        const rest = { ...state.syncPlans };
+        delete rest[btn.dataset.syncCancel];
+        state.syncPlans = rest;
+        renderLibrary();
+      };
+    });
+
+    // ---- 手动排顺序（P7-A，spec §3.3）----
+    $$("[data-order-open]", root).forEach((btn) => {
+      btn.onclick = () => {
+        const pid = btn.dataset.orderOpen;
+        const drafts = { ...state.orderDrafts };
+        if (drafts[pid]) delete drafts[pid];
+        else {
+          const card = (state.data.playlistProgress || []).find((c) => c.id === pid);
+          // 初始值 = 屏幕上现在这张清单的顺序（服务端 `playlist_sequence`）。
+          drafts[pid] = (card?.courses || []).map((c) => c.id);
+        }
+        state.orderDrafts = drafts;
+        if (!state.openPicks.includes(pid))
+          state.openPicks = [...state.openPicks, pid];
+        renderLibrary();
+      };
+    });
+
+    $$("[data-move]", root).forEach((btn) => {
+      btn.onclick = () => {
+        const pid = btn.dataset.pl;
+        const vid = btn.dataset.vid;
+        const draft = [...(state.orderDrafts[pid] || [])];
+        const i = draft.indexOf(vid);
+        const j = btn.dataset.move === "up" ? i - 1 : i + 1;
+        if (i < 0 || j < 0 || j >= draft.length) return;
+        [draft[i], draft[j]] = [draft[j], draft[i]];
+        state.orderDrafts = { ...state.orderDrafts, [pid]: draft };
+        renderLibrary();
+      };
+    });
+
+    $$("[data-order-save]", root).forEach((btn) => {
+      btn.onclick = async () => {
+        const pid = btn.dataset.orderSave;
+        btn.disabled = true;
+        try {
+          await planApi(`/api/playlists/${encodeURIComponent(pid)}`, "PATCH", {
+            order: state.orderDrafts[pid] || [],
+          });
+          const rest = { ...state.orderDrafts };
+          delete rest[pid];
+          state.orderDrafts = rest;
+          toast("以后这个片单按你排的顺序练");
+          renderLibrary();
+        } catch (e) {
+          btn.disabled = false;
+          toast(e.message);
+        }
+      };
+    });
+
+    $$("[data-order-reset]", root).forEach((btn) => {
+      btn.onclick = async () => {
+        const pid = btn.dataset.orderReset;
+        btn.disabled = true;
+        try {
+          // 空数组 = 撤掉手动顺序（服务端约定）。
+          await planApi(`/api/playlists/${encodeURIComponent(pid)}`, "PATCH", {
+            order: [],
+          });
+          toast("改回按标题里的 Day 数字排");
+          renderLibrary();
+        } catch (e) {
+          btn.disabled = false;
+          toast(e.message);
+        }
+      };
+    });
+
     $$("[data-rename-save]", root).forEach((btn) => {
       btn.onclick = async () => {
         const pid = btn.dataset.renameSave;
@@ -2592,110 +2905,145 @@
     });
   }
 
+  /**
+   * 片库 / 导入页。
+   *
+   * ## P7-A：导入前那张挑选清单整个删了（用户裁定 2026-09-22）
+   *
+   * 以前这一页是 `grid-2`：左边「解析预览」常驻半页宽，粘链接之前里面只有一行灰字
+   * 「解析后在此勾选并导入（默认批量补全 duration）」；粘了链接之后变成一张逐条勾选
+   * 的清单。用户原话：
+   *
+   * > 解析预览 / 解析后在此勾选并导入（默认批量补全 duration）——这是什么意思啊？
+   * > 我作为开发者都看不懂，用户更看不懂了，这里是预览什么啊？而且，目前预览一直
+   * > 保留大片的空白（占位），有必要吗？
+   *
+   * 三个毛病，全都真：
+   *
+   * 1. **措辞是开发者自言自语。**「解析」是代码里的 `parse`，「duration」是字段名，
+   *    中文界面里留着英文。
+   * 2. **那两句话今天是假的。**「默认用 yt-dlp 批量补全全部 duration（较慢但完整）」
+   *    和「playlist 可能需数分钟」写的是 P2b-0.3 之前的世界；线上早就走官方 Data
+   *    API 了，实测解析一个 24 节的片单 **0.7 秒**。
+   * 3. **常驻空占位。** 没粘链接时那半页宽什么都不装。
+   *
+   * 裁定是**整个删掉挑选清单**：P6-B 之后片库里每个片单已经能逐节勾选了，导入前再来
+   * 一张挑选清单，等于同一件事两个地方能做、两套界面要记。现在「查看」之后只给一行
+   * 确认（读到几节、叫什么）+ 一个「放进片库」；不想练的节放进片库之后在片单卡里
+   * 取消勾选——那张清单会在导入后**自动展开**。
+   *
+   * **代价，写在这里**：原来有一条启发式会自动不勾介绍片
+   * （`!v.dayLabel && /challenge|intro/i.test(title)`），删掉之后**介绍片会被导进来
+   * 并且默认勾上**。归宿是用户在片库里自己取消勾选（P6-B spec §5 点名的三种用途之一
+   * 就是「介绍视频」）。线上 HIIT 那一节 `yt:ptjqXKyhOwY` 正是这么来的、也已经被用户
+   * 手动取消勾选了。
+   */
   function renderLibrary() {
     const parsed = state.parseResult;
-    let preview = `<p style="color:var(--faint);font-size:13px">解析后在此勾选并导入（默认批量补全 duration）</p>`;
-    if (parsed?.videos?.length) {
-      const withD = parsed.videos.filter((v) => v.durationSec != null).length;
-      preview = `
-        <div style="margin-bottom:10px">
-          <span class="pill acid">${escapeHtml(parsed.type)}</span>
-          <strong style="margin-left:8px">${escapeHtml(parsed.title || "")}</strong>
-          <span style="color:var(--muted);font-size:12px"> · ${parsed.videos.length} 条 · 时长 ${withD}/${parsed.videos.length}</span>
-        </div>
-        <div style="max-height:280px;overflow:auto;display:flex;flex-direction:column;gap:6px" id="parse-checks">
-          ${parsed.videos
-            .map((v, i) => {
-              const skip = !v.dayLabel && /challenge|intro/i.test(v.title || "");
-              return `<label style="display:flex;gap:10px;align-items:flex-start;padding:10px;border-radius:10px;background:var(--bg-elev);border:1px solid var(--line);font-size:13px">
-                <input type="checkbox" data-idx="${i}" ${skip ? "" : "checked"} />
-                <span>
-                  <b>${v.dayLabel != null ? "Day " + v.dayLabel : "—"}</b>
-                  ${escapeHtml((v.title || "").slice(0, 70))}
-                  <br/><span style="color:var(--faint)">${(v.keywords || []).join(" ")} · ${fmtMin(
-                v.durationSec
-              )}</span>
-                </span>
-              </label>`;
-            })
-            .join("")}
-        </div>
-        <div class="top-actions" style="margin-top:14px;flex-wrap:wrap;gap:10px">
+    // 没查过就**根本不渲染**这一块 —— 不留占位（用户原话：「一直保留大片的空白」）。
+    const found = parsed?.videos?.length
+      ? `
+      <div class="found">
+        <p>读到 ${parsed.videos.length} 节：<b>${escapeHtml(
+          (parsed.title || "").slice(0, 70)
+        )}</b></p>
+        <div class="top-actions" style="margin-top:10px;gap:10px">
           <button class="btn primary" type="button" data-import>放进片库</button>
+          <button class="btn ghost" type="button" id="parse-clear">换一个链接</button>
         </div>
-        <p class="note" style="margin-top:10px">放进片库之后，在右边打开「跟练」才会排进日历。</p>`;
-    }
+        <p class="note" style="margin-top:10px">放进片库之后，在下面取消不想练的节；
+          想让它排进日历，打开「跟练」。</p>
+      </div>`
+      : "";
 
     $("#view-library").innerHTML = `
       <div class="topbar">
         <div>
-          <h1>片库 / 导入</h1>
-          <p>解析 Playlist/单集时默认用 yt-dlp <b>批量补全全部 duration</b>（较慢但完整）。</p>
+          <h1>片库</h1>
+          <p>粘一个 YouTube 片单链接，把它放进片库；打开「跟练」才会排进日历。</p>
         </div>
       </div>
       <div class="card" style="margin-bottom:16px">
-        <h2 style="margin-bottom:12px">添加链接</h2>
+        <h2 style="margin-bottom:12px">添加片单</h2>
         <div class="import-box">
-          <input id="parse-url" type="url" placeholder="YouTube playlist / watch?v=… 或 B 站 视频 / 合集 / 收藏夹" />
-          <button class="btn primary" type="button" id="parse-btn">解析 + 补全时长</button>
+          <input id="parse-url" type="url"
+                 value="${escapeHtml(state.parseUrl || "")}"
+                 placeholder="YouTube 片单 / 单集链接，或 B 站视频 / 合集 / 收藏夹" />
+          <button class="btn primary" type="button" id="parse-btn">查看</button>
         </div>
+        ${found}
       </div>
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-head"><h2>解析预览</h2></div>
-          <div id="parse-preview">${preview}</div>
-        </div>
-        <div class="card">
-          <h2>片单</h2>
-          ${libraryPlaylistsHtml()}
-        </div>
+      <div class="card">
+        <h2>片单</h2>
+        ${libraryPlaylistsHtml()}
       </div>`;
 
     $("#parse-btn").onclick = async () => {
       const url = $("#parse-url").value.trim();
-      if (!url) return toast("请输入 URL");
+      if (!url) return toast("先粘一个链接");
+      const btn = $("#parse-btn");
+      btn.disabled = true;
+      btn.textContent = "查看中…";
       try {
-        toast("解析并补全时长中（playlist 可能需数分钟）…");
         state.parseResult = await api("/api/parse", {
           method: "POST",
           body: JSON.stringify({ url, enrichDurations: true }),
         });
-        const n = state.parseResult.videos?.length || 0;
-        const d = (state.parseResult.videos || []).filter((v) => v.durationSec != null).length;
-        toast(`解析到 ${n} 条，时长 ${d}/${n}`);
+        // 每次写入都会整页重渲染，输入框里那个链接不记着就没了 —— 而它正是「我刚
+        // 看的是哪个链接」这句话的答案（同 `state.openPicks` 的理由）。
+        state.parseUrl = url;
         renderLibrary();
       } catch (e) {
-        toast("解析失败: " + e.message);
+        btn.disabled = false;
+        btn.textContent = "查看";
+        toast("打不开这个链接：" + e.message);
       }
     };
+
+    if ($("#parse-clear"))
+      $("#parse-clear").onclick = () => {
+        state.parseResult = null;
+        state.parseUrl = "";
+        renderLibrary();
+      };
 
     $$("[data-import]", $("#view-library")).forEach((btn) => {
       btn.onclick = async () => {
         if (!state.parseResult) return;
-        const idxs = $$("#parse-checks input:checked").map((c) => +c.dataset.idx);
-        const videos = idxs.map((i) => state.parseResult.videos[i]).filter(Boolean);
-        if (!videos.length) return toast("请至少勾选一条");
+        // 解析到的**全部**视频都发过去。挑哪几节练是片库里那张勾选清单的事。
+        const videos = state.parseResult.videos || [];
+        if (!videos.length) return toast("这个链接里一节课都没有");
+        const isPlaylist = state.parseResult.type === "playlist";
+        const pid = state.parseResult.playlistId;
+        btn.disabled = true;
+        btn.textContent = "放进去…";
         try {
-          toast("导入中（将再次确保时长）…");
           state.data = await api("/api/library/import", {
             method: "POST",
             body: JSON.stringify({
               enrichDurations: true,
               videos,
-              playlist:
-                state.parseResult.type === "playlist"
-                  ? {
-                      id: state.parseResult.playlistId,
-                      title: state.parseResult.title,
-                      url: state.parseResult.url,
-                    }
-                  : null,
+              playlist: isPlaylist
+                ? {
+                    id: pid,
+                    title: state.parseResult.title,
+                    url: state.parseResult.url,
+                  }
+                : null,
             }),
           });
           const st = state.data.importStats || {};
-          toast(`已导入 ${st.count || videos.length} 条，时长 ${st.withDuration || "?"}`);
+          state.parseResult = null;
+          state.parseUrl = "";
+          // 导入完把这个片单的勾选清单**自动展开**：挑哪几节练现在只有这一个地方，
+          // 用户放进片库之后要做的下一件事就在里面。
+          if (isPlaylist && pid && !state.openPicks.includes(pid))
+            state.openPicks = [...state.openPicks, pid];
+          toast(`放进片库 ${st.count || videos.length} 节。不想练的在下面取消勾选`);
           render();
         } catch (e) {
+          btn.disabled = false;
+          btn.textContent = "放进片库";
           toast(e.message);
         }
       };

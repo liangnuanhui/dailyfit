@@ -237,11 +237,27 @@ def playlist_by_title(store: dict[str, Any], title: str) -> dict[str, Any] | Non
 def series_display_name(store: dict[str, Any] | None, video: dict[str, Any] | None) -> str:
     """这节课属于哪个片单——显示用的名字。没有来源就是空串。
 
-    **先认 `sourceName` 再查片单**，不是反过来按视频 id 去片库里找：一节没有来源
-    的课（比如加练、或者片库里根本没有记录的视频）不该因为它恰好躺在某个片单的
-    ``videoIds`` 里就凭空长出一个片单标签——那正好会把「这节课取不到标题」这件事
-    盖住（线上 `yt:ptjqXKyhOwY` 就是这种）。
+    **先认视频自己的 `playlistId`，认不到再退回 `sourceName`**（P7 spec §3.4，还的是
+    交接文档 §8 那笔债）。`sourceName` 记的是**导入时那个片单的标题**：片单在
+    YouTube 上改了名再重新导入，片单的 `title` 更新了，老视频的 `sourceName` 还是
+    旧标题，于是这些课的标签退回「旧标题的截断」，而不是用户起的短名字。而同步
+    （P7-A）本来就是「YouTube 上变了」的场合，不先还这笔债，同步只会把它放大。
+
+    **认的是视频自己的字段，不是「在哪个片单的 `videoIds` 里出现过」**——债务表
+    那句警告要当真：按 id 去各个片单的 `videoIds` 里搜，会让加练、片库里根本没有
+    记录的视频凭空长出一个片单标签，正好盖住「这节课取不到标题」这件事。
+    线上 `yt:ptjqXKyhOwY` 就是这种：它在 HIIT 的 `videoIds` 里，片库里没有记录，
+    `video_view` 只好现编一个占位（没有 `playlistId`、`sourceName` 是空串），
+    于是这里照样返回空串，日历上仍然一眼看得出它取不到标题。
+
+    `playlistId` 指着一个已经从片库里删掉的片单时也退回 `sourceName`：那个 id
+    换不出名字，而旧标题至少是句人话。
     """
+    playlists = ((store or {}).get("library") or {}).get("playlists") or {}
+    pid = str((video or {}).get("playlistId") or "").strip()
+    if pid and pid in playlists:
+        return playlist_display_name(playlists[pid])
+
     src = str((video or {}).get("sourceName") or "").strip()
     if not src:
         return ""
@@ -374,31 +390,56 @@ def _day_number(store: dict[str, Any], vid: str) -> int | None:
         return None
 
 
+def manual_order(playlist: dict[str, Any] | None) -> list[str]:
+    """用户在片库里排过的顺序（P7 spec §3.3）。没排过就是空列表。
+
+    **整份顺序，不是逐条插队**：一旦保存，这个片单就整份走手动顺序。理由是可解释性
+    ——「这个片单我自己排」比「Day 数字和手动顺序混在一起、谁赢看情况」好懂得多，
+    而用户的原话正是「我自己排就可以」（spec §5 第 5 条）。
+    """
+    return [str(v) for v in ((playlist or {}).get("order") or []) if v]
+
+
 def playlist_sequence(store: dict[str, Any], pid: str, *,
                       include_excluded: bool = False) -> list[str]:
-    """一个片单**排课的顺序**（P6 spec §4.1）：取消勾选的不算，按标题里的 Day 数字排。
+    """一个片单**排课的顺序**（P6 spec §4.1、P7 spec §3.3）。
 
     ``include_excluded=True`` 把取消勾选的也排进来，位置不变——片库那张勾选清单用它，
     这样清单的顺序和排课的顺序是**同一套**，取消勾选也不会让一节课在清单里跳位置。
 
-    **不按导入时存的顺序**：YouTube 返回的片单很多是倒序的（线上 FORGE 存的就是
-    Day 24 → Day 1），而拿不到真实顺序（``playlistIndex`` 全是 None，交接文档 §8）。
+    三条规则，从上到下第一条命中的赢：
 
+    0. **用户在片库里手动排过**这个片单（``playlist["order"]``）→ 用手动顺序。
+       手动顺序里已经不在片单里的节自动跳过，片单里而手动顺序没提到的节
+       （同步之后新接进来的那几节）接在末尾、保持 ``videoIds`` 的先后。
     1. 有 Day 数字的按数字从小到大，数字相同的保持导入顺序；
     2. 没有 Day 数字的排在后面，彼此保持导入顺序；
     3. 一个数字都没有的片单，完全是导入顺序（2 的特例）。
+
+    **官方序号（``playlistIndex``）不是排序依据**，哪怕 P7-A 之后它有值了：
+    线上 FORGE 的官方第 1 条是 Day 24（这个片单在 YouTube 上是倒序的），用户已经
+    裁定「官方没有顺序」（spec §5 第 5 条）。没手动排过的片单仍然按 Day 数字排，
+    P6 那条规则一个字没改。
     """
     playlist = ((store.get("library") or {}).get("playlists") or {}).get(pid) or {}
     excluded = set(playlist.get("excluded") or [])
-    courses = [v for v in playlist_courses(playlist)
-               if include_excluded or v not in excluded]
+    courses = playlist_courses(playlist)
 
-    def key(item: tuple[int, str]) -> tuple[int, int, int]:
-        i, vid = item
-        n = _day_number(store, vid)
-        return (0, n, i) if n is not None else (1, 0, i)
+    manual = manual_order(playlist)
+    if manual:
+        known = set(courses)
+        ordered = [v for v in dict.fromkeys(manual) if v in known]
+        seen = set(ordered)
+        ordered += [v for v in courses if v not in seen]
+    else:
+        def key(item: tuple[int, str]) -> tuple[int, int, int]:
+            i, vid = item
+            n = _day_number(store, vid)
+            return (0, n, i) if n is not None else (1, 0, i)
 
-    return [vid for _i, vid in sorted(enumerate(courses), key=key)]
+        ordered = [vid for _i, vid in sorted(enumerate(courses), key=key)]
+
+    return [v for v in ordered if include_excluded or v not in excluded]
 
 
 def is_following(playlist: dict[str, Any] | None) -> bool:
@@ -789,6 +830,10 @@ def playlist_progress(
             "title": playlist.get("title") or pid,
             "displayName": str(playlist.get("displayName") or "").strip(),
             "following": is_following(playlist),
+            # P7-A：片库那张清单要能说「这个片单我自己排过」，以及「上次检查是什么
+            # 时候、改了什么 / 为什么失败」（spec §3.3、§3.5 ③）。两个都只影响显示。
+            "manualOrder": bool(manual_order(playlist)),
+            "lastSync": playlist.get("lastSync") or None,
             "round": current,
             "done": done,
             "total": len(sequence),

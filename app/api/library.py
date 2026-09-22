@@ -1,13 +1,14 @@
-"""视频库三条 POST：`/api/parse`、`/api/library/{import,enrich-durations}`。
+"""视频库四条 POST：`/api/parse`、`/api/library/{import,enrich-durations,sync}`。
 
 spec §5 第 13-16 行原本是四条（第 16 行 `/api/export/md` 已随 Markdown 导出一起
-删除，P3-0）：**剩下三条路由三种锁形态**，一条都不许改：
+删除，P3-0），P7-A 又加回一条 `sync`：**四条路由两种锁形态**，一条都不许改：
 
 | 路由 | 鉴权 | 锁 |
 | --- | --- | --- |
 | `POST /api/parse` | **是**（spec 说否，spec 错了，见下） | **无锁**（`@unlocked`） |
 | `POST /api/library/import` | 是 | **自管锁**（`@self_locked`，函数体里自己取） |
 | `POST /api/library/enrich-durations` | 是 | **自管锁** |
+| `POST /api/library/sync`（P7-A） | 是 | **自管锁** |
 
 **⚠️ 给自管锁那两条打 `@store_guard`，就等于把 P2b-0.5 白做**：锁会重新罩住整个
 请求，一次导入又能冻住整站——而且测试全绿、页面正常、`/docs` 里一条不少，只有
@@ -47,24 +48,37 @@ spec 多半是把「无锁集合」`UNLOCKED_API`（`app/server.py:86-88`，里�
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
 from app import auth
 from app.api.deps import require_auth, self_locked, token_from, unlocked
-from app.api.schemas import EnrichIn, ImportIn, ParseIn
+from app.api.schemas import EnrichIn, ImportIn, ParseIn, SyncIn
 from app.models import load_store, save_store, store_lock
 from app.payloads import state_payload
 from app.providers import (
+    ParseError,
     enrich_durations,
     merge_enriched_durations,
     parse_or_library,
+    parse_url,
     playlist_url,
     select_library_batch,
     split_id,
     watch_url,
 )
+from app.sync_playlists import (
+    SyncError,
+    bulk_removal_limit,
+    describe,
+    plan_sync,
+    record_failure,
+    sync_playlist,
+)
+
+log = logging.getLogger("forgeboard.sync")
 # 三条都要鉴权（`/api/parse` 也要——见上面那段警告），所以挂在 router 上。
 router = APIRouter(tags=["library"], dependencies=[Depends(require_auth)])
 
@@ -185,6 +199,14 @@ def _import_write(
             or playlist.get("title")
             or prev.get("sourceName")
             or "",
+            # P7-A（spec §3.3）：官方序号解析时一直拿到了，写库时被漏掉——线上 81 条
+            # 里 0 条有值，而交接文档 §8 那条债写的是「走 Data API 导入的视频
+            # `playlistIndex` 是正确的 1-based 序号」，对解析结果成立、对库里的数据
+            # 是假话。补上这一个键。**排课不读它**：线上 FORGE 的官方第 1 条是
+            # Day 24（这个片单在 YouTube 上是倒序的），用户已经裁定官方序号没有意义。
+            "playlistIndex": v.get("playlistIndex")
+            if v.get("playlistIndex") is not None
+            else prev.get("playlistIndex"),
         }
         ids.append(vid)
 
@@ -234,4 +256,95 @@ def enrich(body: EnrichIn | None = None,
         "requested": len(batch),
         "withDuration": filled,
     }
+    return payload
+
+
+@router.post("/api/library/sync")
+@self_locked
+def library_sync(body: SyncIn | None = None,
+                 user_id: str = Depends(require_auth),
+                 token: str | None = Depends(token_from)):
+    """同步一个片单：让片库反映 YouTube 上现在的样子（P7-A，spec §3.2 / §3.5 ②）。
+
+    **自管锁，和 `/api/library/import` 逐字同一个两段式**，理由也一样：`parse_url`
+    要上网，一个 29 节的片单在 Data API 上 0.6 秒、在 yt-dlp 回退路径上可以几分钟。
+    把它罩进 `@store_guard` 就等于把 P2b-0.5 白做（交接文档 §8 那次「50 个视频握着
+    锁 200 秒、整站冻结三分半」）。形状是：
+
+        联网（锁外，一次 `parse_url`）→ 进锁 → **重新** `load_store()` → 写一次
+
+    进锁之后计划要在**刚读出来的**那份 store 上重算（`sync_playlist` 自己做这件
+    事），不许拿联网之前的快照去写：上网那几秒里用户可能取消了勾选、改了名字。
+
+    --------------------------------------------------------------------
+    ## `dryRun` 缺省 True，而且这是承重的
+
+    这是整个仓库里唯一会从 `videoIds` 里**删东西**的写路径（spec §6.1）。默认只
+    报告，页面拿这份报告给用户看清「这次会改什么」，用户点头之后再发一次
+    `dryRun: false`。`dryRun` 的那一趟**一个字节都不写**——连 `lastSync` 都不写。
+
+    成批移除（超过 `bulk_removal_limit()`）要 `allowBulkRemovals: true` 才会写。
+    「YouTube 上忽然少了一半」更像是上游出了岔子，不该由一个后台任务自己拍板。
+
+    失败（网络不通、配额用完）会往 `playlists[pid].lastSync` 写一行、往日志打一行，
+    再抛 502。**不能静默跳过**（spec §3.5）。
+    """
+    body = body or SyncIn()
+    pid = (body.playlistId or "").strip()
+    if not pid:
+        raise HTTPException(400, {"error": "要同步哪个片单？"})
+
+    # 锁外：先确认这个片单在片库里、拿到它的 URL。**这次 load_store 是唯一的一次
+    # 持锁读，而且在慢调用之前就放掉**（和 `enrich` 那条一样）。
+    with store_lock():
+        store = load_store(user_id)
+    playlist = ((store.get("library") or {}).get("playlists") or {}).get(pid)
+    if playlist is None:
+        raise HTTPException(404, {"error": "片库里没有这个片单"})
+    url = playlist.get("url") or playlist_url(pid)
+    if not url:
+        raise HTTPException(400, {"error": "这个片单没有可以再打开的链接，同步不了"})
+
+    # 锁外的慢调用。
+    try:
+        parsed = parse_url(url)
+    except ParseError as e:
+        message = str(e) or "解析失败"
+        log.warning("同步失败 %s: %s", pid, message)
+        with store_lock():
+            store = load_store(user_id)
+            row = record_failure(store, pid, message)
+            if row is not None:
+                save_store(store, user_id)
+        raise HTTPException(502, {"error": f"同步失败：{message}"}) from None
+
+    with store_lock():
+        store = load_store(user_id)
+        try:
+            plan = plan_sync(store, pid, parsed)
+        except SyncError as e:
+            message = str(e)
+            log.warning("同步失败 %s: %s", pid, message)
+            if record_failure(store, pid, message) is not None:
+                save_store(store, user_id)
+            raise HTTPException(502, {"error": f"同步失败：{message}"}) from None
+
+        plan["dryRun"] = bool(body.dryRun)
+        plan["message"] = describe(plan)
+        plan["bulkRemovalLimit"] = bulk_removal_limit(
+            len(playlist.get("videoIds") or []))
+        if not body.dryRun:
+            if plan["bulkRemoval"] and not body.allowBulkRemovals:
+                raise HTTPException(409, {
+                    "error": f"这次要移除 {len(plan['removed'])} 节，超过了一次"
+                             f" {plan['bulkRemovalLimit']} 节的上限。"
+                             "多半是 YouTube 那边出了岔子，先看看再决定。"})
+            plan = {**plan, **sync_playlist(store, pid, parsed)}
+            plan["dryRun"] = False
+            plan["message"] = describe(plan)
+            save_store(store, user_id)
+            log.info("同步 %s: %s", pid, plan["message"])
+        payload = state_payload(store, user_id)
+    payload["auth"] = auth.auth_status(token)
+    payload["syncPlan"] = plan
     return payload

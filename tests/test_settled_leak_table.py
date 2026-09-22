@@ -126,6 +126,58 @@ def _fake_enrich(videos, limit=None):
     return [{**v, "durationSec": 321} for v in videos]
 
 
+# P7-A：同步那条路由的探针要打的是**真的删东西**那一趟。`real_shaped()` 的 `yt:PLB`
+# 有 40 节（`yt:b1` … `yt:b40`，标题 `YT:BN`、`dayLabel` = N），这份假 YouTube：
+#
+#   * 少了 `yt:b40` —— YouTube 上没有了，被移出 `videoIds`（片库记录保留）；
+#   * 多了 `yt:bnew` —— 接到末尾；
+#   * `yt:b1` 改了标题，而且新标题里**没有 Day 数字** —— 重新抽一次 `dayLabel` 得到
+#     `None`，于是它从队头挪到队尾。这就是 `_future_course_changed` 要的那半：
+#     不这么设计，一个 40 节的片单只在尾巴上加减，前两周一节课都不会变，那条检查
+#     就成了摆设（P6-B 的 `_display_only` 踩过同一个坑）。
+#   * 其余每一节的标题 / 时长和片库里**一模一样** —— 「两边都有但没变」不该被算成
+#     一次更新。
+#
+# 移除 1 节远低于 `bulk_removal_limit(40)` = 20，所以不需要 `allowBulkRemovals`。
+def _fake_sync_parse(url):
+    ids = [f"yt:b{i}" for i in range(1, 40)] + ["yt:bnew"]
+    titles = {"yt:b1": "改过的标题，这次没有 Day 数字", "yt:bnew": "Day 99 新接进来的"}
+    return {
+        "type": "playlist",
+        "playlistId": "yt:PLB",
+        "title": "HIIT",
+        "url": url,
+        "videos": [
+            {"id": vid, "title": titles.get(vid, vid.upper()), "durationSec": 600}
+            for vid in ids
+        ],
+    }
+
+
+def _sync_removed_b40(before: dict, after: dict) -> None:
+    """同步**真的**把 `yt:b40` 移出了片单，而它的片库记录还在（spec §3.2.1）。"""
+    pl = after["library"]["playlists"]["yt:PLB"]
+    assert "yt:b40" not in pl["videoIds"], pl["videoIds"][-3:]
+    assert "yt:b40" in after["library"]["videos"], "片库里那条记录被删了，已固定的日子要靠它"
+    assert "yt:bnew" in pl["videoIds"], "新增那一节没接进来，探针什么都没测到"
+    b1 = after["library"]["videos"]["yt:b1"]
+    assert b1["title"] == "改过的标题，这次没有 Day 数字", b1
+    assert b1["dayLabel"] is None, "标题变了没有重新抽 Day 数字（spec §3.2 第二行）"
+    assert pl["lastSync"]["removed"] == 1, pl["lastSync"]
+    assert pl["lastSync"]["updated"] == 1, pl["lastSync"]
+
+
+def _sync_wrote_nothing(before: dict, after: dict) -> None:
+    """dry-run：片库**一个字节都不改**，连「上次检查」都不写（spec §6.1）。
+
+    比的是 `store["library"]`，不是整份 store：`state_payload` 对**任何**请求都会
+    先 `hydrate_store_extras` 一次，把加练缺的 `url` / `keywords` 补齐再落盘
+    （`app/payloads.py`）。那次写和同步没关系，`GET /api/state` 那条探针也会触发
+    它。这里要证的是「dry-run 没动片单和片库」，所以就比那一块。
+    """
+    assert after["library"] == before["library"], "dry-run 改了片库"
+
+
 # ---------------------------------------------------------------------------
 # 表：每条注册的路由 → 探针。**加路由必须在这里登记。**
 # ---------------------------------------------------------------------------
@@ -171,6 +223,25 @@ LEAK_TABLE: dict[tuple[str, str], list[Probe]] = {
     ("POST", "/api/library/enrich-durations"): [
         Probe("补时长", "POST", "/api/library/enrich-durations", {},
               patch=(library_routes, "enrich_durations", _fake_enrich))],
+    # P7-A：**这一期唯一会真的删线上数据的写路由**（spec §6.1）。两条探针：
+    # 真写那一趟要「过去一格不变 + 未来真的变了」，dry-run 那一趟要「什么都没写」。
+    ("POST", "/api/library/sync"): [
+        Probe("P7-A 同步片单（移除 YouTube 上已经没有的那一节）", "POST",
+              "/api/library/sync",
+              {"playlistId": "yt:PLB", "dryRun": False},
+              patch=(library_routes, "parse_url", _fake_sync_parse),
+              check=_sync_removed_b40),
+        Probe("P7-A 同步片单（真的改到了未来的课）", "POST", "/api/library/sync",
+              {"playlistId": "yt:PLB", "dryRun": False},
+              patch=(library_routes, "parse_url", _fake_sync_parse),
+              check=_future_course_changed(_d(0))),
+        Probe("P7-A 同步的 dry-run 一个字节都不写", "POST", "/api/library/sync",
+              {"playlistId": "yt:PLB"},
+              patch=(library_routes, "parse_url", _fake_sync_parse),
+              check=_sync_wrote_nothing),
+        Probe("同步一个片库里没有的片单", "POST", "/api/library/sync",
+              {"playlistId": "yt:PLnope"}, status=404),
+    ],
 
     # --- 日子：spec §1.3 那张表逐行 ---
     ("PATCH", "/api/days/{date_str}"): [
@@ -261,6 +332,17 @@ LEAK_TABLE: dict[tuple[str, str], list[Probe]] = {
               check=_display_only("displayName",
                                   lambda s: s["library"]["playlists"]["yt:PLA"]
                                   .get("displayName"))),
+        # P7-A 手动排序（spec §3.3）。倒着排 `yt:PLA` 的 20 节：它今天按 Day 数字
+        # 排的是 a1 → a20，手动排成 a20 → a1，未来的课必然变。
+        Probe("P7-A 手动排序（整份倒过来）", "PATCH", f"/api/playlists/{PLA}",
+              {"order": [f"yt:a{i}" for i in range(20, 0, -1)]},
+              check=_future_course_changed(_d(0))),
+        Probe("P7-A 撤掉手动排序（空数组）", "PATCH", f"/api/playlists/{PLA}",
+              {"order": []}),
+        Probe("P7-A 手动排序里有不属于这个片单的课", "PATCH", f"/api/playlists/{PLA}",
+              {"order": ["yt:a1", "yt:b1"]}, status=400),
+        Probe("P7-A 手动排序里有重复", "PATCH", f"/api/playlists/{PLA}",
+              {"order": ["yt:a1", "yt:a1"]}, status=400),
     ],
 }
 
@@ -319,6 +401,13 @@ def test_spec_rows_1_2_and_1_3_are_all_in_the_table():
     # P6-B 新增的两种写：取消勾选一节、给片单改名。改名只改显示，所以它带的是
     # `_display_only`（写进去了 + 一节课都没挪），不是 `_future_course_changed`。
     for row in ("P6-B 取消勾选一节", "P6-B 给片单改名", "P6-B 记下"):
+        assert row in names, row
+    # P7-A 这一期唯一会**真的删数据**的写（spec §6.1 点名要求登记探针），加上手动排序。
+    # 「同步」那条必须同时有两半：真写那一趟带 `_future_course_changed`（证明过去
+    # 不变不是因为什么都没做），dry-run 那一趟证明它一个字节都不写。
+    for row in ("P7-A 同步片单（移除", "P7-A 同步片单（真的改到了未来",
+                "P7-A 同步的 dry-run", "P7-A 手动排序（整份倒过来）",
+                "P7-A 撤掉手动排序"):
         assert row in names, row
 
 
