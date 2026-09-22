@@ -1068,5 +1068,244 @@ def review_months(
     return months
 
 
+# ---------------------------------------------------------------------------
+# 回顾页那四样（P7-B，P7 spec §4.1）。**都从 `days` 现算，服务端算好放进 payload**：
+# 前端自己再算一遍一定会和这里漂开（`PROVIDERS` 表、短名字映射表都是这么漂的）。
+#
+# 「练过」只有一个判据，就是上面 `completed_duration_by_day`：周 / 月柱状图、区间总
+# 时长、进度卡（`practiced_counts`）用的都是它。所以休息日有加练算练过（`rest_row`
+# 把「加了就算」折进了 `completed`），打了卡却一节课都没有的日子不算。
+#
+# **今天既不算练过、也不算断了**：这一天还没过完。今天真练了它就进当前连续（练了是
+# 事实），没练不算断（还不是事实）。
+# ---------------------------------------------------------------------------
+
+
+def _practice_days(
+    schedule: list[dict[str, Any]], today: date | None = None
+) -> list[str]:
+    """真的练了的日子，按日期。`today` 之后的一概不算。"""
+    end = (today or date.today()).isoformat()
+    return sorted(d for d in completed_duration_by_day(schedule) if d <= end)
+
+
+def _runs(days: list[str]) -> list[list[str]]:
+    """把日期切成一段段连着的。"""
+    out: list[list[str]] = []
+    for s in days:
+        d = parse_date(s)
+        if out and parse_date(out[-1][-1]) + timedelta(days=1) == d:
+            out[-1].append(s)
+        else:
+            out.append([s])
+    return out
+
+
+def _span(run: list[str] | None) -> dict[str, Any]:
+    if not run:
+        return {"days": 0, "start": None, "end": None}
+    return {"days": len(run), "start": run[0], "end": run[-1]}
+
+
+def review_streaks(
+    schedule: list[dict[str, Any]], today: date | None = None
+) -> dict[str, Any]:
+    """连着练了几天：当前一段 + 历史最长（spec §4.1 第 1 条）。
+
+    **休息算断**（用户裁定 2026-09-22）：只看有没有真的练，主动点「休息」的日子
+    也会清零。所以这个数字经常是 1 或 2 ——**它不是一个需要「保住」的东西**
+    （spec §4.1 原话），页面上按事实写，别做成打卡游戏。
+
+    「当前」= 到今天或昨天为止的那一段。今天还没过完，所以今天没练不算断了；
+    昨天也没练，当前就是 0（那一段已经结束，它只在「最长」里留着）。
+    """
+    today = today or date.today()
+    days = _practice_days(schedule, today)
+    runs = _runs(days)
+    live = {today.isoformat(), (today - timedelta(days=1)).isoformat()}
+    current = runs[-1] if runs and runs[-1][-1] in live else None
+    return {
+        "current": _span(current),
+        "longest": _span(max(runs, key=len) if runs else None),
+        "practiceDays": len(days),
+        "firstDay": days[0] if days else None,
+        "lastDay": days[-1] if days else None,
+    }
+
+
+def review_gaps(
+    schedule: list[dict[str, Any]], today: date | None = None
+) -> list[dict[str, Any]]:
+    """哪几段断了：连着没练的日子，新→旧（spec §4.1 第 4 条）。
+
+    窗口是**第一次练到昨天**：开练之前没有「断」可言，今天还没过完。所以今天没练
+    不会凭空多出一段。挨着昨天的那一段 ``open`` = True —— 它还没结束。
+
+    ``restDays`` 是这一段里主动点了休息的天数；差额是没记录的日子（线上
+    2026-07-23 就是一天：迁移 v6 写下的已固定空日子，日历上根本没有它）。
+    """
+    today = today or date.today()
+    days = _practice_days(schedule, today)
+    if not days:
+        return []
+    practised = set(days)
+    rests = {row["date"] for row in schedule if row.get("kind") == "rest"}
+    gaps: list[dict[str, Any]] = []
+    run: list[str] = []
+    d = parse_date(days[0])
+    last = today - timedelta(days=1)
+    while d <= last:
+        s = d.isoformat()
+        if s in practised:
+            if run:
+                gaps.append(run)
+                run = []
+        else:
+            run.append(s)
+        d += timedelta(days=1)
+    if run:
+        gaps.append(run)
+    out = [
+        {
+            "start": g[0],
+            "end": g[-1],
+            "days": len(g),
+            "restDays": sum(1 for s in g if s in rests),
+            "open": g[-1] == last.isoformat(),
+        }
+        for g in gaps
+    ]
+    out.reverse()
+    return out
+
+
+def review_playlists(
+    store: dict[str, Any], schedule: list[dict[str, Any]] | None = None
+) -> list[dict[str, Any]]:
+    """每个片单练了多少（spec §4.1 第 2 条）。
+
+    **第几遍、x/y 直接取 `playlist_progress`，不另算一遍**（spec 点名：「和首页进度卡
+    同一套算法，不要再写一份」）。这里只加三个它没有的合计：
+
+    * ``sessions`` —— 这个片单的课一共练过多少次（同一节练两遍算两次）；
+    * ``courses``  —— 练过的节数（去重）；
+    * ``durationSec`` —— 那些次数 × 各自的时长。
+
+    三个都只数**参与排课的节**（`playlist_sequence`，取消勾选的不算），和
+    ``total`` / ``done`` 共一套范围：取消勾选的节不在 ``total`` 里，那它也不该
+    出现在时长里，否则同一张卡上的数彼此对不上。线上四个片单的 ``excluded`` 里
+    一节都没练过，所以这个选择今天看不见。
+
+    出现在列表里的是**跟练中的 + 练过的**；导入了没跟练也没练过的不出现。
+    """
+    schedule = schedule if schedule is not None else build_schedule(store)
+    counts = practiced_counts(schedule)
+    videos = (store.get("library") or {}).get("videos") or {}
+    rows = []
+    for card in playlist_progress(store, schedule):
+        sequence = playlist_sequence(store, card["id"])
+        times = [counts.get(v, 0) for v in sequence]
+        sessions = sum(times)
+        if not sessions and not card["following"]:
+            continue
+        rows.append({
+            **{k: card[k] for k in (
+                "id", "name", "title", "displayName", "following",
+                "round", "done", "total", "percent", "completedRounds")},
+            "sessions": sessions,
+            "courses": sum(1 for n in times if n),
+            "durationSec": sum(
+                n * int((videos.get(v) or {}).get("durationSec") or 0)
+                for v, n in zip(sequence, times)
+            ),
+        })
+    rows.sort(key=lambda r: not r["following"])   # 跟练中的排前面，其余保持片库顺序
+    return rows
+
+
+def review_rounds(
+    store: dict[str, Any], schedule: list[dict[str, Any]] | None = None
+) -> list[dict[str, Any]]:
+    """一遍用了多久：每练满一遍，记它从哪天到哪天（spec §4.1 第 3 条）。
+
+    判定哪天练满照 **P5-A3 的定义**（片单里每一节都至少练过一次）：逐日累加
+    「练过几次」，``min(每一节)`` 从 N-1 变成 N 的那一天，就是第 N 遍练满的日子。
+    这和 `playlist_progress` 的 ``completedRounds`` 是同一个 ``min``，所以列表长度
+    恒等于卡片上的 ``completedRounds``。
+
+    一遍的**起点** = 这一遍第一次练到这个片单的那天（不是上一遍结束的第二天）：
+    中间隔的那几天没练这个片单，算进「用了多久」只会让这个数说谎。``days`` 是起止
+    之间的日历天数（含两端），``practiceDays`` 是其中真的练了这个片单的天数。
+
+    **按今天的片单判定**：节数用今天的 `playlist_sequence`。片单同步之后加了 / 删了
+    节，过去那几遍会按新的节数重算——和进度卡一样（`playlist_progress` 也是按今天
+    的片单数 `done`/`total`），一个片单只有一套「一遍是哪些节」。
+
+    新→旧，和「训练记录」那一页同一个方向。
+    """
+    schedule = schedule if schedule is not None else build_schedule(store)
+    daily: list[tuple[str, dict[str, int]]] = []
+    for row in schedule:
+        counts: dict[str, int] = {}
+        count_practised_row(counts, row)
+        if counts:
+            daily.append((row["date"], counts))
+
+    out: list[dict[str, Any]] = []
+    playlists = (store.get("library") or {}).get("playlists") or {}
+    for pid, playlist in playlists.items():
+        sequence = playlist_sequence(store, pid)
+        if not sequence:
+            continue
+        members = set(sequence)
+        running: dict[str, int] = {}
+        completed = 0
+        start: str | None = None
+        practice_days = 0
+        for day, counts in daily:
+            touched = False
+            for vid, n in counts.items():
+                if vid in members:
+                    running[vid] = running.get(vid, 0) + n
+                    touched = True
+            if touched:
+                start = start or day
+                practice_days += 1
+            while min(running.get(v, 0) for v in sequence) > completed:
+                completed += 1
+                out.append({
+                    "playlistId": pid,
+                    "name": playlist_display_name(playlist) or pid,
+                    "round": completed,
+                    "start": start,
+                    "end": day,
+                    "days": (parse_date(day) - parse_date(start)).days + 1,
+                    "practiceDays": practice_days,
+                })
+                start, practice_days = None, 0
+    out.sort(key=lambda r: (r["end"], r["round"]), reverse=True)
+    return out
+
+
+def review_stats(
+    store: dict[str, Any],
+    schedule: list[dict[str, Any]] | None = None,
+    today: date | None = None,
+) -> dict[str, Any]:
+    """回顾页新加的四样，一次算完（`/api/state` 的 ``reviewStats``）。
+
+    **服务端算好**，前端只负责画。别在页面上再算一份——见本节开头的注释。
+    """
+    schedule = schedule if schedule is not None else build_schedule(store)
+    today = today or date.today()
+    return {
+        "today": today.isoformat(),
+        "streaks": review_streaks(schedule, today),
+        "playlists": review_playlists(store, schedule),
+        "rounds": review_rounds(store, schedule),
+        "gaps": review_gaps(schedule, today),
+    }
+
+
 def find_day(schedule: list[dict[str, Any]], date_str: str) -> dict[str, Any] | None:
     return next((r for r in schedule if r["date"] == date_str), None)
