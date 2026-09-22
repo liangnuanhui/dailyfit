@@ -29,8 +29,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
       # P2b-1 起 HTTP 层是 FastAPI + Uvicorn，测试在 import 期就 import 它们。
@@ -48,7 +48,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # 写入版本徽章用元数据（分支@短 SHA），避免「同一天多次更新看不出哪一版」
       - name: Write build-info.json
@@ -75,8 +75,15 @@ jobs:
           PY
 
       # 用官方推荐方式加载私钥（避免 echo 弄坏多行密钥 → libcrypto error）
+      #
+      # v0.9.1 → v0.10.0 只为了 Node 20 的弃用告警。**它是第三方 action，而且
+      # 部署的私钥从它这里来，输入参数改一个名字就是部署当场挂掉**，所以升级前
+      # 逐条比过两个 tag 的 `action.yml`：六个输入（`ssh-private-key` /
+      # `ssh-auth-sock` / `log-public-key` / `ssh-agent-cmd` / `ssh-add-cmd` /
+      # `git-cmd`）连描述和默认值都逐字节相同，`runs.using` 从 node20 变成 node24，
+      # 别的没动；release note 的原话也是「upgrades from node 20 to node 24」。
       - name: Start ssh-agent with deploy key
-        uses: webfactory/ssh-agent@v0.9.1
+        uses: webfactory/ssh-agent@v0.10.0
         with:
           ssh-private-key: ${{ secrets.VPS_SSH_KEY }}
 
