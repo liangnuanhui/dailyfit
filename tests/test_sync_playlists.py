@@ -169,12 +169,24 @@ def test_a_renamed_playlist_gets_the_new_title_but_keeps_the_users_short_name():
 
 
 def test_syncing_an_identical_playlist_changes_nothing_and_says_so():
+    """内容一样就是一样。**但第一次同步还要补官方序号，那也要说一句。**
+
+    线上 81 条视频里 0 条有 `playlistIndex`（spec §2.1），所以第一次同步每个片单都
+    会写一批序号——这是一次真的写库，让它看起来像「什么都没做」就是另一种静默。
+    """
     store = _store()
     before = {k: v for k, v in store["library"]["playlists"][PID].items()}
     plan = plan_sync(store, PID, _parsed(["yt:v1", "yt:v2", "yt:v3"]))
     assert plan["changed"] is False
-    assert describe(plan) == "和 YouTube 上一模一样，没什么要改的"
+    assert plan["reindexed"] == 3
+    assert "顺手补上 3 条官方序号" in describe(plan)
     assert store["library"]["playlists"][PID] == before
+
+    # 序号也已经补过之后：真的一个字都不用改。
+    sync_playlist(store, PID, _parsed(["yt:v1", "yt:v2", "yt:v3"]))
+    again = plan_sync(store, PID, _parsed(["yt:v1", "yt:v2", "yt:v3"]))
+    assert (again["changed"], again["reindexed"]) == (False, 0)
+    assert describe(again) == "和 YouTube 上一模一样，没什么要改的"
 
 
 # ---------------------------------------------------------------------------
