@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- **测试怎么跑**：`python3 -m tests.run <关键字>` 跑匹配的 suite，`python3 -m tests.run` 跑全量。没有 pytest，**不许引入**。测试是普通函数，用 `assert`。
+- **测试怎么跑**：`.venv/bin/python -m tests.run <关键字>` 跑匹配的 suite，不带参数跑全量。**必须走 `.venv/bin/python`**——系统 python3 没装 uvicorn，`tests/boot.py` 直接 ImportError。没有 pytest，**不许引入**；测试是普通函数，用 `assert`。前端另外跑 `node --check app/static/app.js`。
 - **`model_dump(exclude_unset=True)` 和字段处理次序不许动**（`app/api/days.py:101-105` 的注释）：「没传」和「传了 null」是两件事。新代码只许**插进**现有次序，不许重排。
 - **`PLAN_KEYS = ("status", "restReason", "courseCount", "mainOverrideVideoId")`**（`app/settle.py:47`）保持原样，本期不增删。
 - **`MAX_COURSE_COUNT = 10`**（`app/api/schemas.py:42`）；`DayPatch.courseCount` 的 `Field(ge=1, le=MAX_COURSE_COUNT)` 不动，越界仍然是 400。
@@ -565,7 +565,7 @@ MSG
 
 ---
 
-## Task 3: 删掉「＋ 并入下一节」，「拆开」对已打卡的今天开放
+## Task 3: 「拆开」对已打卡的今天开放，收尾文档与文案锁
 
 **Files:**
 - Modify: `app/static/app.js`（`openDrawer` 的 `settled` 那一支）
@@ -577,40 +577,68 @@ MSG
 - Consumes: Task 2 的 `mergeTargetOf`、`data-act="merge-into-prev"`；Task 1 放开的「今天可以降低 `courseCount`」
 - Produces: 无（终点任务）
 
+> **⚠️ 开工前先读这段（Task 2 验收后修订）**
+>
+> 计划原先把「删掉旧按钮」排在 Task 3，这是**写计划时的错**：Task 2 Step 2 / Step 3 是
+> **整块替换** `merge-next` 那两段，所以旧按钮在 Task 2 做完时就已经没了。`app.js` 里
+> 现在搜不到 `并入下一节`，也搜不到 `merge-next`。**不要再去删一遍。**
+>
+> 同样是那次的错：计划原以为只有 `tests/test_follow_playlists.py` 引了旧文案。实际上
+> `tests/test_plan_editing.py` 的 `test_every_button_that_moves_the_plan_says_what_it_does`
+> 也钉着它，Task 2 已经顺手改好了——那条测试里**新按钮的三条断言已经在**
+> （`data-act="merge-into-prev"` / `"放在前一天训练"` / 说明句），**不要重复加**。
+>
+> 所以 Task 3 真正剩下的功能改动只有一条：**让「拆开」对已打卡的今天也渲染。**
+
 - [ ] **Step 1: 写下失败的文案锁测试**
 
-在 `tests/test_plan_editing.py` **文件末尾**追加（顶部若没有 `from pathlib import Path`，一并补上）：
+在 `tests/test_plan_editing.py` **文件末尾**追加。`ROOT`（`:15` 的 `Path` + 文件里已有的定义）
+和 `_js()`（`tests/test_plan_editing.py:71`）都已经存在，**不要重新定义**：
 
 ```python
-ROOT = Path(__file__).resolve().parents[1]
-
-
-def test_the_only_way_to_stack_two_courses_is_from_the_later_day():
+def test_the_old_merge_next_button_is_gone_everywhere():
     """P8：并课只剩一个入口——站在课现在所在的那天，说「放在前一天训练」。
 
     旧的「＋ 并入下一节」站在课要去的那天，说的是一节还没出现在这张卡片上的课。
     用户：「因为这样用户理解起来会非常有难度，一开始我都看不懂。」同一件事留两个入口，
-    正是那种看不懂，所以旧的那个连同它的 `data-act` 一起绝迹。
+    正是那种看不懂，所以旧的那个连同它的 `data-act` 一起绝迹——**文档里也不许再提**。
     """
-    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    js = _js()
     assert "并入下一节" not in js
     assert "merge-next" not in js
-    assert "放在前一天训练" in js
-    assert "merge-into-prev" in js
-    assert "这节课挪到前一天一起练，后面的课都提前一天。" in js
 
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert "并入下一节" not in readme
+
+
+def test_a_checked_in_today_can_still_be_split_back():
+    """P8 spec §5.1：并错了要能一键退回来，不必先取消打卡再重新打。
+
+    已固定的日子那一支本来只渲染「改主课视频」，现在今天多一个「拆开」。
+    """
+    drawer = _js().split("function openDrawer(")[1].split("\n  function closeDrawer")[0]
+    assert "const isToday = dateStr === todayDateStr();" in drawer
+    assert "(!settled || isToday)" in drawer
+    # 已固定那一支也要接上 splitRow，否则今天的卡片上根本不会出现
+    assert "+ splitRow" in drawer
 ```
 
-- [ ] **Step 2: 跑一遍，确认它是红的**
+`_js()` 读的就是 `app/static/app.js` 原文，
+`test_every_button_that_moves_the_plan_says_what_it_does` 用的是同一个。
+
+- [ ] **Step 2: 跑一遍，确认两条都是红的**
 
 Run: `python3 -m tests.run plan_editing`
-Expected: `test_the_only_way_to_stack_two_courses_is_from_the_later_day` 失败，报 `assert "并入下一节" not in js`（Task 2 只加了新按钮，旧的还在）。
+Expected：
 
-- [ ] **Step 3: 删掉旧按钮，让「拆开」对今天开放**
+| 测试 | 报什么 |
+| --- | --- |
+| `test_the_old_merge_next_button_is_gone_everywhere` | `assert "并入下一节" not in readme` —— `app.js` 那两条 Task 2 已经满足了，**红的是 README**（它有三处还在说旧按钮：第 68、100、107 行） |
+| `test_a_checked_in_today_can_still_be_split_back` | `assert "const isToday = ..." in drawer` —— 还没写 |
 
-Task 2 已经动过 `openDrawer`，所以这一步**按内容定位，不用行号**。
+- [ ] **Step 3: 让「拆开」对今天开放**
+
+Task 2 已经动过 `openDrawer`，所以这一步**按内容定位，不用行号**。旧按钮不用管，它已经没了。
 
 **① 把那段注释改准**（原来写着「休息 / 并课 / 拆课一律不渲染」，现在拆课是例外）。
 找到 `// 已经过去的日子（服务端固定下来的，P5-A）是记录，不是计划` 那三行注释，换成：
@@ -662,9 +690,12 @@ Task 2 已经动过 `openDrawer`，所以这一步**按内容定位，不用行�
 
 （Task 2 加的 `mergeTarget` 那一项留在原位不动。）
 
-- [ ] **Step 4: 更新 README 功能表那一行**
+- [ ] **Step 4: 更新 README 里说旧按钮的三处**
 
-把 `README.md` 里这一行：
+`README.md` 有**三处**在说「并入下一节」（计划原先只写了一处，是写计划时漏的）。
+`grep -n "并入下一节" README.md` 一遍，三处都要换。
+
+第 68 行（功能表）：
 
 ```
 | 并课 | 短课可「并入下一节」，一天上两节以上，后面计划整体提前 |
@@ -675,6 +706,32 @@ Task 2 已经动过 `openDrawer`，所以这一步**按内容定位，不用行�
 ```
 | 并课 | 在**后一天**的卡片上点「放在前一天训练」，这节课挪到上一个训练日一起练，后面计划整体提前。并错了在那天点「拆开」退回来——**今天打了卡也能并、也能拆** |
 ```
+
+第 100 行（那张「一天消费几节」的表）：
+
+```
+| 并入下一节 | 这天消费 **2 节以上**，后面整体提前（`days[D].courseCount`，不设上限） |
+```
+
+换成：
+
+```
+| 放在前一天训练 | 上一个训练日消费 **2 节以上**，后面整体提前（`days[D].courseCount`，上限 10） |
+```
+
+第 107 行（正文那段）里这半句：
+
+```
+短课（15 分钟的腹肌或拉伸）想和下一节一起练时，在抽屉里点「＋ 并入下一节」，这天显示两节，后面所有课提前一天；「拆开」还原。
+```
+
+换成：
+
+```
+短课（15 分钟的腹肌或拉伸）想和前一节一起练时，在**这节课那一天**的抽屉里点「放在前一天训练」，上一个训练日显示两节，后面所有课提前一天；在那天点「拆开」还原。
+```
+
+（第 107 行「不设上限」那句如果和第 100 行一样写了上限，一并对齐成 10。改完再 `grep -n "并入下一节" README.md`，应该一条都搜不到。）
 
 - [ ] **Step 5: 更新旧测试里引的那句文案**
 
@@ -723,12 +780,12 @@ Run: `python3 -m app`，浏览器开 `http://127.0.0.1:8765` 的「计划」页�
 ```bash
 git add app/static/app.js README.md tests/test_follow_playlists.py tests/test_plan_editing.py
 git commit -m "$(cat <<'MSG'
-「＋ 并入下一节」下线，「拆开」对已打卡的今天开放。
+「拆开」对已打卡的今天开放，旧按钮的痕迹清干净。
 
-同一件事留两个入口，正是用户说看不懂的那种。旧按钮连同它的 data-act 一起绝迹，
-加一条读 app.js 原文的文案锁钉住这件事。
+并错了在那天点一下「拆开」就退回来，不必先取消打卡再重新打。
 
-「拆开」现在对已打卡的今天也渲染：并错了一键退回来，不必先取消打卡再重新打。
+旧的「＋ 并入下一节」在上一步已经随入口一起换掉了，这里补上两条锁：app.js 和
+README 里都不许再出现它，已固定那一支必须接上 splitRow。
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
 MSG
