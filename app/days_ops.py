@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from typing import Any
 
+from app.api.schemas import MAX_COURSE_COUNT
 from app.models import ensure_day
 from app.keywords import refine_keywords
 from app.settle import SettledDayError, is_settled
@@ -14,11 +16,22 @@ from app.schedule import (
     find_day,
     hydrate_extra,
     ensure_extra_duration,
+    parse_date,
 )
 
 
 class DuplicateExtra(ValueError):
     pass
+
+
+class PinnedDayConflict(ValueError):
+    """请求本身合法，只是和数据现状冲突 → 409（和 `SettledDayError` 一个道理，
+    但这里冲突的不是「已经过去」，是「前一天被钉死了」，P8-B spec §4.3）。
+
+    不是普通的 400：界面本来就不会渲染出这个按钮，走到这里的是绕过界面的调用，
+    `tests/test_merged_courses.test_a_queue_day_whose_previous_day_is_pinned_refuses`
+    钉住这一点。
+    """
 
 
 def replace_day_extras(store: dict[str, Any], extras: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
@@ -153,3 +166,100 @@ def override_day_course(store: dict[str, Any], date_str: str, video_id: str) -> 
     day["mainOverrideVideoId"] = video_id
     day.pop("takesTurn", None)
     day.pop("courseCount", None)
+
+
+def train_with_previous_day(store: dict[str, Any], date_str: str) -> str:
+    """把这一天的课挪到上一个训练日一起练，后面的课提前一天。
+
+    P8-B spec §3。两条路：这天是队列排出来的 → 目标日 `courseCount + 1`；
+    这天钉死了一个视频（改主课视频、或者交换留下的）→ 视频变成目标日的加练，
+    钉死块整体前移一天。
+
+    返回目标日的日期，给界面拼提示用。
+    """
+    if is_settled(store, date_str):
+        raise SettledDayError(f"{date_str} 已经过去了，不能再挪")
+    rows = build_schedule(store)
+    row = find_day(rows, date_str)
+    if not row or not (row.get("mains") or []):
+        raise ValueError("这天没有课可以挪")
+    if row.get("kind") not in ("workout", "custom"):
+        raise ValueError("这天没有课可以挪")
+
+    target = _previous_training_day(rows, date_str)
+    if target is None:
+        raise ValueError("前一天不是训练日，挪不过去")
+    tdate = target["date"]
+    if is_settled(store, tdate) and tdate != date.today().isoformat():
+        raise SettledDayError(f"{tdate} 已经过去了，不能再往上加")
+
+    if row["kind"] == "workout":
+        if target["kind"] != "workout":
+            # spec §4.3：队列课塞不进钉死的日子。界面不渲染按钮，这里是第二道。
+            raise PinnedDayConflict("前一天是交换过的日子，先把它挪开")
+        n = len(target.get("mains") or [])
+        if n >= MAX_COURSE_COUNT:
+            raise ValueError("前一天已经排满了")
+        ensure_day(store, tdate)["courseCount"] = n + 1
+        return tdate
+
+    vid = (store.get("days") or {}).get(date_str, {}).get("mainOverrideVideoId")
+    if not vid:
+        raise ValueError("这天没有课可以挪")
+    _add_library_extra(store, tdate, vid)
+    _shift_pinned_block(store, date_str)
+    return tdate
+
+
+def _previous_training_day(rows: list[dict[str, Any]], date_str: str) -> dict[str, Any] | None:
+    """往前找，只跨过休息日，第一个有课的日子（P8 spec §3.1，P8-B §4.2 放宽了 kind）。"""
+    i = next((n for n, r in enumerate(rows) if r["date"] == date_str), -1)
+    for j in range(i - 1, -1, -1):
+        r = rows[j]
+        if r.get("kind") == "rest":
+            continue
+        if r.get("kind") in ("workout", "custom") and (r.get("mains") or []):
+            return r
+        return None
+    return None
+
+
+def _add_library_extra(store: dict[str, Any], date_str: str, vid: str) -> None:
+    """把片库里的一个视频记成这一天的加练。**只查片库，不联网。**"""
+    day = ensure_day(store, date_str)
+    for existing in day.get("extras") or []:
+        if extra_video_id(existing) == vid:
+            raise DuplicateExtra("那一天已经加练过这个视频了")
+    day.setdefault("extras", []).append(
+        ensure_extra_duration(hydrate_extra(store, {"videoId": vid, "id": vid})))
+
+
+def _shift_pinned_block(store: dict[str, Any], date_str: str) -> None:
+    """从这天起，连续钉死的日子每一天接过后一天钉着的视频；块尾回到自动排课。
+
+    `takesTurn` 跟着视频走，所以块内每天占的轮转位不变；块尾从「钉死占 N 位」变成
+    「自动排课占 1 位」。交换留下的块（`takesTurn` 为真）前后账平，块之后一天不动；
+    改主课视频留下的块（占 0 位）块尾多吃一位，后面的课正好提前一天。
+    """
+    days = store.setdefault("days", {})
+    block: list[str] = []
+    d = parse_date(date_str)
+    while True:
+        ds = d.isoformat()
+        rec = days.get(ds) or {}
+        if is_settled(store, ds) or not rec.get("mainOverrideVideoId"):
+            break
+        block.append(ds)
+        d += timedelta(days=1)
+    if not block:
+        return
+    for here, nxt in zip(block, block[1:]):
+        days[here]["mainOverrideVideoId"] = days[nxt]["mainOverrideVideoId"]
+        if days[nxt].get("takesTurn"):
+            days[here]["takesTurn"] = True
+        else:
+            days[here].pop("takesTurn", None)
+    tail = days[block[-1]]
+    tail["mainOverrideVideoId"] = None
+    tail.pop("takesTurn", None)
+    tail.pop("courseCount", None)
