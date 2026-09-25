@@ -192,3 +192,19 @@ def test_a_checked_in_today_can_still_be_split_back():
     assert "(!settled || isToday)" in drawer
     # 已固定那一支也要接上 splitRow，否则今天的卡片上根本不会出现
     assert "+ splitRow" in drawer
+
+
+def test_the_button_also_shows_on_a_pinned_day():
+    """P8-B spec §4：交换 / 改主课视频留下的日子（kind custom）也要能用这个按钮。
+    真实数据里未来五天全是这种，原来的 `kind === "workout"` 把它们全挡掉了。"""
+    drawer = _js().split("function openDrawer(")[1].split("\n  function closeDrawer")[0]
+    assert '(row.kind === "workout" || row.kind === "custom")' in drawer
+    assert "trainWithPreviousDay" in _js()
+
+
+def test_the_readme_no_longer_claims_swap_leaves_dates_alone():
+    """交换其实会往日期上钉视频（`swap_days` 写 mainOverrideVideoId），
+    README 那句「不往日期上钉视频」是错的。债见
+    docs/plans/2026-09-25-debt-dates-and-videos.md。"""
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "不往日期上钉视频" not in readme

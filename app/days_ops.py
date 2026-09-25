@@ -130,6 +130,10 @@ def swap_days(store: dict[str, Any], date_a: str, date_b: str) -> dict[str, Any]
     记录），丢的只是这一天的轮次，和交换之前一样。
 
     并了课的日子不许换（「两节换一节」没有唯一的意思，先拆开）；已固定的日子不许换（P5 §6）。
+
+    **交换借用「改主课视频」来表示，是债不是设计**：它让两天从「算出来的」变成
+    「钉死的」，任何「整体前移 / 后移」的功能都得为它多写一份实现。
+    见 `docs/plans/2026-09-25-debt-dates-and-videos.md`。
     """
     if date_a == date_b:
         raise ValueError("不能与自己交换")
