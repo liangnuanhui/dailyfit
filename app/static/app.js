@@ -823,17 +823,20 @@
    * 之后队列怎么走完全不变；自选视频日、加练日占不占位要看别的条件，讲不清楚，不跨。
    * 找不到（前面是自选视频日、或者这天就是日历第一行）返回 `null`，按钮就不渲染。
    */
-  function mergeTargetOf(dateStr) {
+  function mergeTargetOf(dateStr, clickedKind) {
     const rows = schedule();
     const i = rows.findIndex((r) => r.date === dateStr);
     if (i <= 0) return null;
     for (let j = i - 1; j >= 0; j--) {
       const r = rows[j];
       if (r.kind === "rest" || r.status === "rest") continue;
-      if (r.kind !== "workout" || !mainsOf(r).length) return null;
+      if (!(r.kind === "workout" || r.kind === "custom") || !mainsOf(r).length) return null;
       // 已经过去的日子不能补记，唯一的例外是今天（P8 spec §4.1）。
       if (isSettledDate(r.date) && r.date !== todayDateStr()) return null;
-      if (mainsOf(r).length >= 10) return null;   // MAX_COURSE_COUNT
+      // spec §4.3：队列课塞不进钉死的日子，本期不做。
+      if (clickedKind === "workout" && r.kind !== "workout") return null;
+      // 目标日是普通训练日时才有节数上限（钉死的日子不吃 courseCount）。
+      if (r.kind === "workout" && mainsOf(r).length >= 10) return null;
       return r;
     }
     return null;
@@ -878,8 +881,9 @@
     const settled = isSettledDate(dateStr);
     // P8：这天的课能不能挪到上一个训练日一起练（spec §3.1、§5.3）。
     const mergeTarget =
-      !settled && !isRest && row.kind === "workout" && mains.length > 0
-        ? mergeTargetOf(dateStr)
+      !settled && !isRest && (row.kind === "workout" || row.kind === "custom") &&
+      mains.length > 0
+        ? mergeTargetOf(dateStr, row.kind)
         : null;
     const canOverride = !isRest && (!settled || mains.length > 0);
     const w = dayWords(dateStr);
@@ -1079,15 +1083,14 @@
         return;
       }
       if (act === "merge-into-prev") {
-        const target = mergeTargetOf(dateStr);
+        const target = mergeTargetOf(dateStr, row.kind);
         if (!target) {
           toast("前一天不是训练日，挪不过去");
           return;
         }
-        const n = mainsOf(target).length || 1;
         await runBusy("保存中…", async () => {
-          await patchDay(target.date, { courseCount: n + 1 });
-          toast(`已挪到 ${shortDateCn(target.date)} · 当天 ${mainsCountLabel(n + 1)}`);
+          await patchDay(dateStr, { trainWithPreviousDay: true });
+          toast(`已挪到 ${shortDateCn(target.date)}`);
         });
         return;
       }

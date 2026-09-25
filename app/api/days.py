@@ -33,7 +33,13 @@ from fastapi import APIRouter, Depends
 from app import auth
 from app.api.deps import require_auth, store_guard, token_from
 from app.api.schemas import CompleteIn, DayPatch, SwapIn, parse_iso_date
-from app.days_ops import add_day_extra, override_day_course, replace_day_extras, swap_days
+from app.days_ops import (
+    add_day_extra,
+    override_day_course,
+    replace_day_extras,
+    swap_days,
+    train_with_previous_day,
+)
 from app.models import ensure_day, load_store, save_store
 from app.payloads import state_payload
 from app.schedule import settled_of
@@ -148,6 +154,8 @@ def patch_day(
             carried_slots = list(settled.get("slots") or [])
             day.pop("settled", None)
         day["courseCount"] = data["courseCount"]
+    if data.get("trainWithPreviousDay"):
+        train_with_previous_day(store, date_str)
     if "note" in data:
         day["note"] = data["note"]
     if "extras" in data:

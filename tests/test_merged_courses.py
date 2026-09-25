@@ -401,3 +401,167 @@ def test_merging_across_a_rest_day_keeps_the_rest_day():
     assert len(rows[d(0)]["mains"]) == 2, rows[d(0)]
     assert rows[d(1)]["kind"] == "rest", rows[d(1)]
     assert _first_main(store, d(2)) == before[3], (before, rows[d(2)])
+
+
+# ---------------------------------------------------------------------------
+# P8-B · 钉死的日子也能「放在前一天训练」
+#   docs/plans/2026-09-25-p8b-pinned-days.md
+# ---------------------------------------------------------------------------
+
+
+def _pinned(store: dict, n: int, vid: str, takes_turn: bool = True) -> None:
+    """交换留下的那种日子：钉死一个视频，但还占着轮转位。"""
+    fields = {"mainOverrideVideoId": vid, "status": "planned"}
+    if takes_turn:
+        fields["takesTurn"] = True
+    rec(store, n, **fields)
+
+
+def _seed(store: dict) -> None:
+    models.save_store(store, models.owner_user_id())
+
+
+def test_a_pinned_day_moves_its_video_and_pulls_the_block_forward():
+    """spec §3.2：视频挪到前一天当加练，钉死块整体前移一天，块尾回到自动排课。"""
+    def seed() -> None:
+        s = two_playlists(start=-1, a=20, b=20)
+        _pinned(s, 0, "yt:a9")      # 今天：目标日，也是钉死的
+        _pinned(s, 1, "yt:a10")     # 点它
+        _pinned(s, 2, "yt:a11")
+        _pinned(s, 3, "yt:a12")
+        _seed(s)
+    with Boot(seed=seed) as app:
+        before = app.store()
+        auto_at_4 = _first_main(before, d(4))
+
+        status, body = app.request("PATCH", f"/api/days/{d(1)}",
+                                   {"trainWithPreviousDay": True})
+        assert status == 200, (status, body)
+
+        after = app.store()
+        # 视频挪到了前一天的加练
+        assert [e["videoId"] for e in after["days"][d(0)]["extras"]] == ["yt:a10"]
+        # 块整体前移一天
+        assert after["days"][d(1)]["mainOverrideVideoId"] == "yt:a11"
+        assert after["days"][d(2)]["mainOverrideVideoId"] == "yt:a12"
+        # 块尾回到自动排课
+        assert after["days"][d(3)].get("mainOverrideVideoId") is None
+        assert after["days"][d(3)].get("takesTurn") is None
+        # 块之后一天都不动（轮转账没变）
+        assert _first_main(after, d(4)) == auto_at_4
+
+
+def test_a_lone_pinned_day_falls_back_to_the_queue():
+    """Review Focus 1：块只有一天，块尾就是它自己。"""
+    def seed() -> None:
+        s = two_playlists(start=-1, a=20, b=20)
+        _pinned(s, 1, "yt:a10")
+        _seed(s)
+    with Boot(seed=seed) as app:
+        status, body = app.request("PATCH", f"/api/days/{d(1)}",
+                                   {"trainWithPreviousDay": True})
+        assert status == 200, (status, body)
+        after = app.store()
+        assert [e["videoId"] for e in after["days"][d(0)]["extras"]] == ["yt:a10"]
+        assert after["days"][d(1)].get("mainOverrideVideoId") is None
+
+
+def test_a_rest_day_ends_the_pinned_block():
+    """Review Focus 2：块在休息日处断开，休息日本身不动。"""
+    def seed() -> None:
+        s = two_playlists(start=-1, a=20, b=20)
+        _pinned(s, 1, "yt:a10")
+        rec(s, 2, status="rest", restReason="休息")
+        _pinned(s, 3, "yt:a12")
+        _seed(s)
+    with Boot(seed=seed) as app:
+        status, body = app.request("PATCH", f"/api/days/{d(1)}",
+                                   {"trainWithPreviousDay": True})
+        assert status == 200, (status, body)
+        after = app.store()
+        assert after["days"][d(1)].get("mainOverrideVideoId") is None
+        assert after["days"][d(2)]["status"] == "rest"
+        assert after["days"][d(3)]["mainOverrideVideoId"] == "yt:a12"   # 块外，没动
+
+
+def test_moving_a_video_already_added_there_refuses():
+    """Review Focus 3：同一天不许重复加练同一个视频。"""
+    def seed() -> None:
+        s = two_playlists(start=-1, a=20, b=20)
+        rec(s, 0, extras=[{"videoId": "yt:a10", "id": "yt:a10", "title": "A10",
+                           "durationSec": 600}])
+        _pinned(s, 1, "yt:a10")
+        _seed(s)
+    with Boot(seed=seed) as app:
+        before = app.store()
+        status, body = app.request("PATCH", f"/api/days/{d(1)}",
+                                   {"trainWithPreviousDay": True})
+        assert status == 409, (status, body)
+        assert app.store() == before
+
+
+def test_moving_into_a_checked_in_today_only_adds_an_extra():
+    """Review Focus 4：目标日是已打卡的今天。加练在已固定的日子上本来就允许，
+    但今天的固定记录一格都不许变。"""
+    def seed() -> None:
+        s = two_playlists(start=-5, a=20, b=20)
+        for n in range(-5, 0):
+            rec(s, n, status="completed", completed=True, completedAt=f"{d(n)}T09:00:00")
+        rec(s, 0, status="completed", completed=True, completedAt=f"{d(0)}T09:00:00")
+        _pinned(s, 1, "yt:a10")
+        _seed(s)
+    with Boot(seed=seed) as app:
+        before = app.store()
+        fixed_before = settled_of(before["days"][d(0)])
+
+        status, body = app.request("PATCH", f"/api/days/{d(1)}",
+                                   {"trainWithPreviousDay": True})
+        assert status == 200, (status, body)
+
+        after = app.store()
+        assert [e["videoId"] for e in after["days"][d(0)]["extras"]] == ["yt:a10"]
+        assert settled_of(after["days"][d(0)]) == fixed_before
+
+
+def test_a_queue_day_still_goes_through_course_count():
+    """spec §3.1：普通训练日那条路不变——目标日 courseCount + 1。"""
+    def seed() -> None:
+        _seed(two_playlists(start=-1, a=20, b=20))
+    with Boot(seed=seed) as app:
+        before = app.store()
+        was_at_2 = _first_main(before, d(2))
+        status, body = app.request("PATCH", f"/api/days/{d(1)}",
+                                   {"trainWithPreviousDay": True})
+        assert status == 200, (status, body)
+        after = app.store()
+        assert after["days"][d(0)]["courseCount"] == 2
+        assert _first_main(after, d(1)) == was_at_2
+
+
+def test_a_queue_day_whose_previous_day_is_pinned_refuses():
+    """spec §4.3：本期不做这一种，服务端也要挡住（界面已经不渲染按钮）。"""
+    def seed() -> None:
+        s = two_playlists(start=-1, a=20, b=20)
+        _pinned(s, 0, "yt:a9")
+        _seed(s)
+    with Boot(seed=seed) as app:
+        before = app.store()
+        status, body = app.request("PATCH", f"/api/days/{d(1)}",
+                                   {"trainWithPreviousDay": True})
+        assert status == 409, (status, body)
+        assert app.store() == before
+
+
+def test_a_settled_day_cannot_be_moved():
+    """已经过去的日子是记录，不是计划。"""
+    def seed() -> None:
+        s = two_playlists(start=-5, a=20, b=20)
+        for n in range(-5, 0):
+            rec(s, n, status="completed", completed=True, completedAt=f"{d(n)}T09:00:00")
+        _seed(s)
+    with Boot(seed=seed) as app:
+        before = app.store()
+        status, body = app.request("PATCH", f"/api/days/{d(-2)}",
+                                   {"trainWithPreviousDay": True})
+        assert status == 409, (status, body)
+        assert app.store() == before
