@@ -155,11 +155,13 @@ def test_every_button_that_moves_the_plan_says_what_it_does():
         ("休息", "不练，这节课挪到${w.next}。"),
         ("取消休息", "照常练，后面的课都提前一天。"),
         ("改主课视频", "换个视频练，原来这节课挪到${w.next}。"),
-        ("＋ 并入下一节", "多练一节，后面的课都提前一天。"),
         ("拆开", "只练一节，多出来的那节挪到${w.next}。"),
         ("＋ 加练", "的课照常，另外多练一节；练过的课之后不再重复排。"),
     ):
         assert f">{button}</button>`" in drawer, button
         assert hint in drawer, (button, hint)
+    assert 'data-act="merge-into-prev"' in drawer
+    assert '"放在前一天训练"' in drawer
+    assert "这节课挪到前一天一起练，后面的课都提前一天。" in drawer
     assert "拖到另一天：两天的课互换" in drawer
     assert "跳过今日课" not in drawer and "rest-skip" not in drawer

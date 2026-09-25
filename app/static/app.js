@@ -804,6 +804,41 @@
     return `<b>${escapeHtml(head)}</b>${kws ? `<br/>${escapeHtml(kws)}` : ""}`;
   }
 
+  function shiftDateStr(dateStr, days) {
+    const d = new Date(dateStr + "T00:00:00");
+    d.setDate(d.getDate() + days);
+    return localDateStr(d);
+  }
+
+  /** `2026-09-25` → `9月25日`。月和日都不补零，不带星期——要塞进按钮里。 */
+  function shortDateCn(dateStr) {
+    const [, m, day] = String(dateStr).split("-");
+    return `${Number(m)}月${Number(day)}日`;
+  }
+
+  /**
+   * 「放在前一天训练」要挪到哪一天（P8 spec §3.1）。
+   *
+   * 从这一天往前找，**只跨过休息日**，第一个训练日就是它。休息日不占队列位，跨过去
+   * 之后队列怎么走完全不变；自选视频日、加练日占不占位要看别的条件，讲不清楚，不跨。
+   * 找不到（前面是自选视频日、或者这天就是日历第一行）返回 `null`，按钮就不渲染。
+   */
+  function mergeTargetOf(dateStr) {
+    const rows = schedule();
+    const i = rows.findIndex((r) => r.date === dateStr);
+    if (i <= 0) return null;
+    for (let j = i - 1; j >= 0; j--) {
+      const r = rows[j];
+      if (r.kind === "rest" || r.status === "rest") continue;
+      if (r.kind !== "workout" || !mainsOf(r).length) return null;
+      // 已经过去的日子不能补记，唯一的例外是今天（P8 spec §4.1）。
+      if (isSettledDate(r.date) && r.date !== todayDateStr()) return null;
+      if (mainsOf(r).length >= 10) return null;   // MAX_COURSE_COUNT
+      return r;
+    }
+    return null;
+  }
+
   /**
    * 「今天 / 明天」还是「这天 / 第二天」。按钮说明（P6 spec §4.5）写的是今天和明天，
    * 抽屉却能对任何一天打开：点开 9/25 看到「今天不练，这节课挪到明天」是错话。
@@ -838,7 +873,11 @@
     // 不渲染——服务端对它们回 409，界面上先邀请再惩罚更糟（P5 spec §6）。
     // 打卡、加练、改主课视频照旧可以做：「那天实际练的是这个」只改那一天。
     const settled = isSettledDate(dateStr);
-    const canMerge = !settled && !isRest && mains.length > 0 && row.kind !== "custom";
+    // P8：这天的课能不能挪到上一个训练日一起练（spec §3.1、§5.3）。
+    const mergeTarget =
+      !settled && !isRest && row.kind === "workout" && mains.length > 0
+        ? mergeTargetOf(dateStr)
+        : null;
     const canOverride = !isRest && (!settled || mains.length > 0);
     const w = dayWords(dateStr);
     const planActions = settled
@@ -859,13 +898,19 @@
             `<button class="btn" type="button" data-act="override">改主课视频</button>`,
             `${w.day}换个视频练，原来这节课挪到${w.next}。`
           ),
-          canMerge
+          mergeTarget
             ? actionRow(
-                `<button class="btn" type="button" data-act="merge-next">＋ 并入下一节</button>`,
-                `${w.day}多练一节，后面的课都提前一天。`
+                `<button class="btn" type="button" data-act="merge-into-prev">${
+                  mergeTarget.date === shiftDateStr(dateStr, -1)
+                    ? "放在前一天训练"
+                    : `放在 ${shortDateCn(mergeTarget.date)} 训练`
+                }</button>`,
+                mergeTarget.date === shiftDateStr(dateStr, -1)
+                  ? `这节课挪到前一天一起练，后面的课都提前一天。`
+                  : `这节课挪到 ${shortDateCn(mergeTarget.date)} 一起练，后面的课都提前一天。`
               )
             : "",
-          canMerge && mains.length > 1
+          mains.length > 1
             ? actionRow(
                 `<button class="btn" type="button" data-act="split-last">拆开</button>`,
                 `${w.day}只练一节，多出来的那节挪到${w.next}。`
@@ -1026,20 +1071,28 @@
         });
         return;
       }
-      if (act === "merge-next" || act === "split-last") {
-        const n = mainsOf(row).length || 1;
-        const count = act === "merge-next" ? n + 1 : n - 1;
+      if (act === "merge-into-prev") {
+        const target = mergeTargetOf(dateStr);
+        if (!target) {
+          toast("前一天不是训练日，挪不过去");
+          return;
+        }
+        const n = mainsOf(target).length || 1;
+        await runBusy("保存中…", async () => {
+          await patchDay(target.date, { courseCount: n + 1 });
+          toast(`已挪到 ${shortDateCn(target.date)} · 当天 ${mainsCountLabel(n + 1)}`);
+        });
+        return;
+      }
+      if (act === "split-last") {
+        const count = (mainsOf(row).length || 1) - 1;
         if (count < 1) {
           toast("当天只有一节，拆不了");
           return;
         }
         await runBusy("保存中…", async () => {
           await patchDay(dateStr, { courseCount: count });
-          toast(
-            act === "merge-next"
-              ? `已并入下一节 · 当天 ${mainsCountLabel(count)}`
-              : `已拆开 · 当天 ${mainsCountLabel(count)}`
-          );
+          toast(`已拆开 · 当天 ${mainsCountLabel(count)}`);
         });
         return;
       }
