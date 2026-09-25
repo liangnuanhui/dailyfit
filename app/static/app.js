@@ -869,9 +869,12 @@
     const mains = mainsOf(row);
     // Empty / legacy day keeps the placeholder card the old markup rendered.
     const mainCards = mains.length ? mains : [{}];
-    // 已经过去的日子（服务端固定下来的，P5-A）是记录，不是计划：休息 / 并课 / 拆课一律
+    // 已经过去的日子（服务端固定下来的，P5-A）是记录，不是计划：休息 / 并课 / 交换一律
     // 不渲染——服务端对它们回 409，界面上先邀请再惩罚更糟（P5 spec §6）。
     // 打卡、加练、改主课视频照旧可以做：「那天实际练的是这个」只改那一天。
+    //
+    // P8：「拆开」是个例外。今天在明天到来之前都还在发生，它练了几节今天自己说了算
+    // （P8 spec §4.1、§5.1）——并错了要能一键退回来，不必先取消打卡再重新打。
     const settled = isSettledDate(dateStr);
     // P8：这天的课能不能挪到上一个训练日一起练（spec §3.1、§5.3）。
     const mergeTarget =
@@ -880,10 +883,19 @@
         : null;
     const canOverride = !isRest && (!settled || mains.length > 0);
     const w = dayWords(dateStr);
+    const isToday = dateStr === todayDateStr();
+    const canSplit =
+      (!settled || isToday) && !isRest && row.kind === "workout" && mains.length > 1;
+    const splitRow = canSplit
+      ? actionRow(
+          `<button class="btn" type="button" data-act="split-last">拆开</button>`,
+          `${w.day}只练一节，多出来的那节挪到${w.next}。`
+        )
+      : "";
     const planActions = settled
-      ? canOverride
-        ? `<div class="action-grid"><button class="btn" type="button" data-act="override">改主课视频</button></div>`
-        : ""
+      ? (canOverride
+          ? `<div class="action-grid"><button class="btn" type="button" data-act="override">改主课视频</button></div>`
+          : "") + splitRow
       : isRest
       ? actionRow(
           `<button class="btn danger" type="button" data-act="rest">取消休息</button>`,
@@ -910,12 +922,7 @@
                   : `这节课挪到 ${shortDateCn(mergeTarget.date)} 一起练，后面的课都提前一天。`
               )
             : "",
-          mains.length > 1
-            ? actionRow(
-                `<button class="btn" type="button" data-act="split-last">拆开</button>`,
-                `${w.day}只练一节，多出来的那节挪到${w.next}。`
-              )
-            : "",
+          splitRow,
         ].join("");
     d.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
