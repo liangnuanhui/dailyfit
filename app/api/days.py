@@ -8,7 +8,8 @@ spec §5 第 17/18/22 行：**都要鉴权、都是全程锁**。P5-A 加过的�
 
 `load_store` 读出来的 store 已经把过去固定好了。已固定的日子上：打卡 / 取消打卡、
 备注、加练照旧；改主课视频**只改那一天的记录**；休息 / 取消休息 / 并课 / 拆课 / 交换
-一律 409（`SettledDayError`，P5 spec §6）。
+一律 409（`SettledDayError`，P5 spec §6）。P8 只对已打卡的今天新增例外：训练日可改
+`courseCount`，真正过去的日子仍按原规则处理。
 
 第 22 行的 `addExtra` 分支 P2b-0.5 **明确没有**挪出锁（只给它加了时间上限），
 这里也不许挪（spec §5 表下的说明、附录 A.2）。
@@ -117,7 +118,7 @@ def patch_day(
     store = load_store(user_id)
     settled = settled_of((store.get("days") or {}).get(date_str))
     if settled is not None:
-        _refuse_planning_a_settled_day(date_str, data)
+        _refuse_planning_a_settled_day(date_str, settled, data)
     day = ensure_day(store, date_str)
 
     if "status" in data:
@@ -134,12 +135,18 @@ def patch_day(
         else:
             day["mainOverrideVideoId"] = None
             day.pop("takesTurn", None)
+    carried_slots: list | None = None
     if "courseCount" in data:
         # 并课: how many courses this date takes. The mirror of 休息, which takes
         # none — raising it moves the rest of the plan earlier.
         # 「是整数」和「1–10」两道检查现在由 `DayPatch.courseCount` 的
         # `Field(ge=1, le=MAX_COURSE_COUNT)` 做，越界照样是 400 + 中文
         # （`app/asgi.py` 的 `RequestValidationError` handler），只是文案换了。
+        if _can_recount(date_str, settled):
+            # P8 §4.2：摘掉今天的固定记录，让函数尾部那句 `settle_past` 按新的
+            # `courseCount` 重推一遍。`settle_past` 只补没固定的日子，不摘它就不会重算。
+            carried_slots = list(settled.get("slots") or [])
+            day.pop("settled", None)
         day["courseCount"] = data["courseCount"]
     if "note" in data:
         day["note"] = data["note"]
@@ -186,25 +193,70 @@ def patch_day(
         else:
             day.pop("settled", None)
 
+    if carried_slots is not None:
+        _keep_recorded_slots(day, carried_slots, data["courseCount"])
+
     save_store(store, user_id)
     payload = state_payload(store, user_id)
     payload["auth"] = auth.auth_status(token)
     return payload
 
 
-def _refuse_planning_a_settled_day(date_str: str, data: dict) -> None:
+def _refuse_planning_a_settled_day(date_str: str, settled: dict, data: dict) -> None:
     """已固定的日子上，计划类字段一个都不许碰（P5 spec §6）。
 
-    例外只有「改主课视频」：前端把它发成 `{overrideVideo, mainOverrideVideoId}` 两个键
-    一起，后一个是这个动作的一部分，不是单独的计划改动。
+    两个例外：
+
+    1. **改主课视频**：前端把它发成 `{overrideVideo, mainOverrideVideoId}` 两个键
+       一起，后一个是这个动作的一部分，不是单独的计划改动。
+    2. **今天改「练了几节」**（P8 spec §4.1）：见 `_can_recount`。
     """
     touched = [k for k in PLAN_KEYS if k in data]
     video = data.get("overrideVideo") or {}
     if video.get("id"):
         touched = [k for k in touched
                    if not (k == "mainOverrideVideoId" and data[k] == video.get("id"))]
+    if _can_recount(date_str, settled):
+        touched = [k for k in touched if k != "courseCount"]
     if touched:
         raise SettledDayError(f"{date_str} 已经过去了，不能再改成休息或并课")
+
+
+def _can_recount(date_str: str, settled: dict | None) -> bool:
+    """这一天已经固定了，还能不能改「练了几节」（P8 spec §4.1）。
+
+    只有**今天**，而且只有**训练日**。今天在明天到来之前都还在发生：下午又练了一节要
+    记得进去，说错了也要拿得回来。真正过去的日子一律不行——P5-A 保护的是过去，不是今天。
+
+    休息日和自选视频日（`custom`）没有队列位可加减，和 `_override_settled_day` 里
+    「那天没有主课，没有可改的」是同一条判据。
+    """
+    return (settled is not None
+            and settled.get("kind") == "workout"
+            and date_str == date.today().isoformat())
+
+
+def _keep_recorded_slots(day: dict, carried: list, wanted: int) -> None:
+    """重推之后，把原来记着的那几节原样贴回去（P8 spec §4.3）。
+
+    **这是本期唯一一处会静默毁数据的地方。**「已固定的日子改主课视频」改的是
+    `settled["slots"][0]["videoId"]`，日记录上不留任何痕迹（`_override_settled_day`）。
+    重推一遍会把它变回队列里那一节——上午那次修正就无声没了。所以加和减都只吸收
+    多出来 / 少掉的那几格，原有的一格不动。
+
+    同一次请求里又取消了打卡的话，尾部已经把 `settled` 摘掉了，这里没得贴，直接回来。
+    """
+    fresh = day.get("settled")
+    if not isinstance(fresh, dict):
+        return
+    slots = list(fresh.get("slots") or [])
+    if wanted > len(carried) and len(slots) <= len(carried):
+        # 队列排空了：重推出来的没变长，这一次并课什么都没挪到（P8 spec §4.4）。
+        # `raise` 走在 `save_store` 之前，这次请求一个字节都不落库。
+        raise SettledDayError("后面没有课可以挪过来了")
+    keep = min(len(slots), len(carried))
+    slots[:keep] = carried[:keep]
+    fresh["slots"] = slots
 
 
 def _override_settled_day(day: dict, settled: dict, date_str: str, vid: str) -> None:

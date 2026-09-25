@@ -155,11 +155,40 @@ def test_every_button_that_moves_the_plan_says_what_it_does():
         ("休息", "不练，这节课挪到${w.next}。"),
         ("取消休息", "照常练，后面的课都提前一天。"),
         ("改主课视频", "换个视频练，原来这节课挪到${w.next}。"),
-        ("＋ 并入下一节", "多练一节，后面的课都提前一天。"),
         ("拆开", "只练一节，多出来的那节挪到${w.next}。"),
         ("＋ 加练", "的课照常，另外多练一节；练过的课之后不再重复排。"),
     ):
         assert f">{button}</button>`" in drawer, button
         assert hint in drawer, (button, hint)
+    assert 'data-act="merge-into-prev"' in drawer
+    assert '"放在前一天训练"' in drawer
+    assert "这节课挪到前一天一起练，后面的课都提前一天。" in drawer
     assert "拖到另一天：两天的课互换" in drawer
     assert "跳过今日课" not in drawer and "rest-skip" not in drawer
+
+
+def test_the_old_merge_next_button_is_gone_everywhere():
+    """P8：并课只剩一个入口——站在课现在所在的那天，说「放在前一天训练」。
+
+    旧的「＋ 并入下一节」站在课要去的那天，说的是一节还没出现在这张卡片上的课。
+    用户：「因为这样用户理解起来会非常有难度，一开始我都看不懂。」同一件事留两个入口，
+    正是那种看不懂，所以旧的那个连同它的 `data-act` 一起绝迹——**文档里也不许再提**。
+    """
+    js = _js()
+    assert "并入下一节" not in js
+    assert "merge-next" not in js
+
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "并入下一节" not in readme
+
+
+def test_a_checked_in_today_can_still_be_split_back():
+    """P8 spec §5.1：并错了要能一键退回来，不必先取消打卡再重新打。
+
+    已固定的日子那一支本来只渲染「改主课视频」，现在今天多一个「拆开」。
+    """
+    drawer = _js().split("function openDrawer(")[1].split("\n  function closeDrawer")[0]
+    assert "const isToday = dateStr === todayDateStr();" in drawer
+    assert "(!settled || isToday)" in drawer
+    # 已固定那一支也要接上 splitRow，否则今天的卡片上根本不会出现
+    assert "+ splitRow" in drawer

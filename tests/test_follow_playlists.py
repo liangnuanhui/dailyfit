@@ -229,7 +229,8 @@ def test_rest_moves_this_course_to_the_next_day():
 
 
 def test_merge_takes_the_next_course_too_and_pulls_the_rest_forward():
-    """「＋ 并入下一节：今天多练一节，后面的课都提前一天。」轮到的下一个片单的一节。"""
+    """「放在前一天训练：这节课挪到前一天一起练，后面的课都提前一天。」
+    引擎这一侧没变：前一天多吃一节队列，轮到的下一个片单的那一节。"""
     store = two_playlists()
     before = ids(store, 0, 6)
     rec(store, 0, courseCount=2)
