@@ -77,6 +77,8 @@
 | `slots` | 这天练哪几节。**空 = 休息日**。两节 = 并课。`playlistId` 为 `null` = 不从轮转里来的自选视频 |
 | `turns` | 这天占轮转里几个位置。**属于日期，不属于课**（§2.3） |
 | `manual` | 用户手动动过这一行（§2.4）。只有生成器读它 |
+| `kind` | `workout` / `custom`（自选视频）/ `rest` / `empty`（那天什么都没排出来）。和 API 行上的 `kind` 同一套值 |
+| `settled` | 这一天已经过去、写定了（§2.5）。由 `settle_past` 打，生成器靠它区分「过去没打卡的课」（不算练过，会再排回来）和「未来手动排的课」（先占住，别处不再排） |
 | `restReason` | 休息日的理由，跟着 `slots` 走 |
 
 这一个字段取代下面全部：
@@ -87,8 +89,7 @@
 | `courseCount` | 并课，从队列多取几节 | `slots` 里有两节 |
 | `mainOverrideVideoId` | 改主课视频 | 改 `slots[0]`，`manual: true` |
 | `takesTurn` | 交换出来的日子仍然占轮转位 | `turns` |
-| `settled` | 过去的记录 | 就是 `plan`。「已固定」变成一条**日期规则**（§2.5），不再是一种数据形状 |
-| `kind: "custom"` | 自选视频的日子 | 训练日，`slot.playlistId` 为 `null` |
+| `settled` | 过去的记录 | 就是 `plan`，带 `"settled": true`。过去和未来是同一种形状，这个标记只说「这一天已经过去、写定了」（§2.5） |
 
 ### 2.2 生成器：推算没有消失，只是降级了
 
@@ -251,11 +252,11 @@ D 删掉 `plan`、回到自动行，生成器会把下一节课填进来——�
 ### 4.2 读取侧
 
 API 给前端的每一行（`kind`、`mains`、`main`、`settled`、`turns`……）**形状保持不变**，
-只有一处：`kind: "custom"` 不再出现，自选视频的日子是 `kind: "workout"`。
+`kind: "custom"` 也照旧（它就是 `plan.kind`）。
 所以回顾页四样（`review_*`）、进度卡、「练过几次」都**不用改**——它们读的是行，不是日记录。
 
-前端 `app/static/app.js` 里读 `kind === "custom"` 的五处（766、833、884、958、1408 行）
-要跟着改；读 `store.days[ds].settled` 的一处（382 行）改成只读行上的 `settled`。
+前端 `app/static/app.js` 里直接读日记录的三处要跟着改：`isSettledDate`（382 行）、
+`settledDaysInUse`（1549 行起）、回顾页「改课」那个数（2549 行）。
 
 ### 4.3 测试侧
 
