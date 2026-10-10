@@ -200,15 +200,14 @@ def insert_day(store: dict[str, Any], from_date: str, to_date: str) -> dict[str,
     if from_date == to_date:
         raise ValueError("不能插到自己这一天")
     lo, hi = sorted((from_date, to_date))
-    span = _dates_between(lo, hi)
-    settled = [d for d in span if is_settled(store, d)]
-    if settled:
-        raise SettledDayError(f"{'、'.join(settled)} 已经过去了，不能再插入")
-
     rows = build_schedule(store)
     off = [d for d in (lo, hi) if find_day(rows, d) is None]
     if off:
         raise ValueError(f"{'、'.join(off)} 不在日历上，不能插入")
+    span = _dates_between(lo, hi)
+    settled = [d for d in span if is_settled(store, d)]
+    if settled:
+        raise SettledDayError(f"{'、'.join(settled)} 已经过去了，不能再插入")
     # 目标日 ← 来源日。往前插：to 接 from，其余每天接前一天；往后插反过来。
     sources = [from_date] + span[:-1] if from_date > to_date else span[1:] + [from_date]
     _move_courses(store, rows, span, dict(zip(span, sources)))

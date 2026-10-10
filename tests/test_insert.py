@@ -195,6 +195,22 @@ def test_inserting_with_a_day_the_calendar_does_not_reach_is_refused_and_changes
         assert store == kept, (a, b)
 
 
+def test_inserting_to_a_far_future_day_is_refused_as_off_calendar_without_overflow():
+    """to 在 9999-12-31：先查两端在不在日历上，不先造 span（否则 OverflowError → 500，
+    或是在锁里造出几百万个日期）。400，store 不动。"""
+    store = base_store()
+    kept = deepcopy(store)
+    for a, b in (("2026-07-25", "9999-12-31"), ("9999-12-31", "2026-07-25"),
+                 ("0001-01-01", "9999-12-30")):
+        try:
+            insert_day(store, a, b)
+        except ValueError as e:
+            assert "日历" in str(e), (a, b, e)
+        else:
+            raise AssertionError(f"expected insert {a} → {b} to be refused")
+        assert store == kept, (a, b)
+
+
 # ---------------------------------------------------------------------------
 # 路由：POST /api/days/insert
 # ---------------------------------------------------------------------------
