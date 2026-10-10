@@ -21,7 +21,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from app import models
-from app.migrations import STORE_VERSION, has_no_display_name, run_migrations
+from app.migrations import has_no_display_name, run_migrations
 from app.schedule import (
     build_schedule,
     playlist_display_name,
@@ -449,8 +449,8 @@ def test_v8_keeps_the_name_that_is_already_on_the_screen():
     「FORGE | 8 Week Strength Train…」，用户得先手动改三个片单才能回到前一天的样子。
     所以 v8 拿它再用最后一次：**固化的是已经在屏幕上的东西**，而且从此可改。"""
     store = _v7_store()
-    stats = run_migrations(store)
-    assert store["version"] == STORE_VERSION == 8
+    stats = run_migrations(store, stop_at=8)       # 测的是 v8 这一步
+    assert store["version"] == 8
     named = stats["displayNames"]
     assert (named["playlists"], named["named"], named["kept"]) == (4, 3, 0)
 
