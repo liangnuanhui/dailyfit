@@ -208,3 +208,13 @@ def test_the_readme_no_longer_claims_swap_leaves_dates_alone():
     docs/plans/2026-09-25-debt-dates-and-videos.md。"""
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert "不往日期上钉视频" not in readme
+
+
+def test_the_button_also_shows_when_the_previous_day_is_pinned():
+    """前一天是钉死的日子（交换 / 改主课视频留下的），普通训练日上的按钮也要在：
+    服务端现在把这节课挪过去当加练、带走这天的轮转位，后面的课整体提前一天。
+    原来 `mergeTargetOf` 里那条拦截让 18 号挪不动。"""
+    js = _js()
+    merge = js.split("function mergeTargetOf(")[1].split("\n  }\n")[0]
+    assert 'r.kind !== "workout"' not in merge
+    assert "队列课塞不进钉死的日子" not in js

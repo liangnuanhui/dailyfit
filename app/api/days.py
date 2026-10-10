@@ -35,6 +35,7 @@ from app.api.deps import require_auth, store_guard, token_from
 from app.api.schemas import CompleteIn, DayPatch, SwapIn, parse_iso_date
 from app.days_ops import (
     add_day_extra,
+    give_back_extra_turns,
     override_day_course,
     replace_day_extras,
     swap_days,
@@ -167,7 +168,10 @@ def patch_day(
     if "note" in data:
         day["note"] = data["note"]
     if "extras" in data:
+        previous_extras = day.get("extras") or []
         day["extras"] = replace_day_extras(store, data["extras"] or [])
+        # 删掉一条「放在前一天训练」挪来的加练 = 撤销那次挪动：它带走的轮转位还回去。
+        give_back_extra_turns(day, previous_extras)
     if "completed" in data:
         day["completed"] = bool(data["completed"])
         if day["completed"]:

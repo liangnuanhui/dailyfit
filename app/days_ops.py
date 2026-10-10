@@ -11,12 +11,14 @@ from app.keywords import refine_keywords
 from app.settle import SettledDayError, is_settled
 from app.schedule import (
     build_schedule,
+    extra_turns,
     extra_video_id,
     fetch_and_fill_extra,
     find_day,
     hydrate_extra,
     ensure_extra_duration,
     parse_date,
+    settled_turns,
 )
 
 
@@ -24,19 +26,38 @@ class DuplicateExtra(ValueError):
     pass
 
 
-class PinnedDayConflict(ValueError):
-    """请求本身合法，只是和数据现状冲突 → 409（和 `SettledDayError` 一个道理，
-    但这里冲突的不是「已经过去」，是「前一天被钉死了」，P8-B spec §4.3）。
-
-    不是普通的 400：界面本来就不会渲染出这个按钮，走到这里的是绕过界面的调用，
-    `tests/test_merged_courses.test_a_queue_day_whose_previous_day_is_pinned_refuses`
-    钉住这一点。
-    """
-
-
 def replace_day_extras(store: dict[str, Any], extras: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
     """Replace extras with library/title hydration only — never hit YouTube."""
     return [ensure_extra_duration(hydrate_extra(store, ex)) for ex in extras or []]
+
+
+def give_back_extra_turns(day: dict[str, Any], previous: list[dict[str, Any]] | None) -> None:
+    """整份替换加练之后，对一遍占位加练（``takesTurn``）的账。
+
+    ``takesTurn`` 只有 ``train_with_previous_day`` 能写上：新列表里一条加练要保住它，
+    原来的列表里就得有一条同一个视频、带着它的；凭空多出来的一律摘掉。前端删加练发的是
+    整份列表（每条都原样带着 ``takesTurn``），所以正常删除走到这里只会「少」不会「多」。
+
+    少掉的那几条，还回它们带走的轮转位：没固定的日子什么都不用做（引擎每次重推都现数）；
+    已固定的日子 ``settled.turns`` 照记录走，得在这里减掉，减到 0 为止。
+    """
+    owed: dict[str, int] = {}
+    for e in previous or []:
+        if isinstance(e, dict) and e.get("takesTurn"):
+            vid = extra_video_id(e) or ""
+            owed[vid] = owed.get(vid, 0) + 1
+    for e in day.get("extras") or []:
+        if not e.get("takesTurn"):
+            continue
+        vid = extra_video_id(e) or ""
+        if owed.get(vid):
+            owed[vid] -= 1
+        else:
+            e.pop("takesTurn", None)
+    released = sum(owed.values())
+    settled = day.get("settled")
+    if released and isinstance(settled, dict):
+        settled["turns"] = max(0, settled_turns(settled) - released)
 
 
 def add_day_extra(store: dict[str, Any], date_str: str, extra: dict[str, Any] | None) -> dict[str, Any]:
@@ -46,6 +67,8 @@ def add_day_extra(store: dict[str, Any], date_str: str, extra: dict[str, Any] | 
     title = (filled.get("title") or "").strip()
     if title and not _looks_like_url_title(title) and not filled.get("keywords"):
         filled["keywords"] = refine_keywords(title)
+    # 轮转位只能由「放在前一天训练」带过来（`give_back_extra_turns`），手动加的加练不占。
+    filled.pop("takesTurn", None)
     vid = extra_video_id(filled)
     if vid:
         for existing in day.get("extras") or []:
@@ -130,6 +153,8 @@ def swap_days(store: dict[str, Any], date_a: str, date_b: str) -> dict[str, Any]
     记录），丢的只是这一天的轮次，和交换之前一样。
 
     并了课的日子不许换（「两节换一节」没有唯一的意思，先拆开）；已固定的日子不许换（P5 §6）。
+    加练不跟着课走；「放在前一天训练」挪来的占位加练（``takesTurn``）连同它占的那一位
+    也留在日期上，所以 ``takesTurn`` 只看这一天的课本身占不占位置。
 
     **交换借用「改主课视频」来表示，是债不是设计**：它让两天从「算出来的」变成
     「钉死的」，任何「整体前移 / 后移」的功能都得为它多写一份实现。
@@ -149,8 +174,12 @@ def swap_days(store: dict[str, Any], date_a: str, date_b: str) -> dict[str, Any]
     days = store.get("days") or {}
     content_a = _content(rows[date_a], days.get(date_a) or {})
     content_b = _content(rows[date_b], days.get(date_b) or {})
-    _put(store, date_a, content_b, bool((rows[date_a] or {}).get("turns")))
-    _put(store, date_b, content_a, bool((rows[date_b] or {}).get("turns")))
+    # 占位的加练和加练一样属于日期、不跟着课走，它占的那一位也留在日期上：
+    # 这里只问「这一天的课本身占不占位置」。
+    own_a = int((rows[date_a] or {}).get("turns") or 0) - extra_turns(days.get(date_a))
+    own_b = int((rows[date_b] or {}).get("turns") or 0) - extra_turns(days.get(date_b))
+    _put(store, date_a, content_b, own_a > 0)
+    _put(store, date_b, content_a, own_b > 0)
     return store
 
 
@@ -175,9 +204,15 @@ def override_day_course(store: dict[str, Any], date_str: str, video_id: str) -> 
 def train_with_previous_day(store: dict[str, Any], date_str: str) -> str:
     """把这一天的课挪到上一个训练日一起练，后面的课提前一天。
 
-    P8-B spec §3。两条路：这天是队列排出来的 → 目标日 `courseCount + 1`；
-    这天钉死了一个视频（改主课视频、或者交换留下的）→ 视频变成目标日的加练，
-    钉死块整体前移一天。
+    P8-B spec §3。三条路：
+
+    * 这天是队列排出来的、目标日也是 → 目标日 `courseCount + 1`；
+    * 这天是队列排出来的、目标日钉死了 → 这节课变成目标日的加练，并带走这天的轮转位
+      （加练上的 `takesTurn`），后面的课整体提前一天；
+    * 这天钉死了一个视频（改主课视频、或者交换留下的）→ 视频变成目标日的加练，
+      钉死块整体前移一天（块内 `takesTurn` 跟着视频走，加练不占位）。
+
+    挪成加练的视频不会在后面再排一次：引擎进入推算时把未来日子上的加练也记成练过。
 
     目标日是已打卡、已固定的今天、这天是队列课时，这里摘掉今天的 `settled` 再改
     `courseCount`——**调用方必须接着重固定今天、贴回原有几节**（`api/days.patch_day`
@@ -201,10 +236,23 @@ def train_with_previous_day(store: dict[str, Any], date_str: str) -> str:
     if is_settled(store, tdate) and tdate != date.today().isoformat():
         raise SettledDayError(f"{tdate} 已经过去了，不能再往上加")
 
+    if row["kind"] == "workout" and target["kind"] != "workout":
+        # 队列课挪进钉死的日子（原 P8-B spec §4.3 的「本期不做」）：钉死的日子不吃
+        # `courseCount`，这节课只能落在加练位上。光占住它不够——轮流来时这天还占着同一个
+        # 轮转位，会排成同一个片单的下一节，而不是原来后一天的课。所以这条加练带走这天的
+        # 轮转位（`takesTurn`，引擎记进目标日的 `turns`），后面的课才整体提前一天。
+        # 删掉这条加练就撤销：位置和视频都还回去（`give_back_extra_turns`）。
+        vid = (row["mains"][0].get("video") or {}).get("id")
+        if not vid:
+            raise ValueError("这天没有课可以挪")
+        _add_library_extra(store, tdate, vid, takes_turn=True)
+        settled = (store.get("days") or {})[tdate].get("settled")
+        if isinstance(settled, dict):
+            # 目标日是已打卡的今天：它的轮转账照固定记录走，得在记录上 +1。
+            settled["turns"] = settled_turns(settled) + 1
+        return tdate
+
     if row["kind"] == "workout":
-        if target["kind"] != "workout":
-            # spec §4.3：队列课塞不进钉死的日子。界面不渲染按钮，这里是第二道。
-            raise PinnedDayConflict("前一天是交换过的日子，先把它挪开")
         n = len(target.get("mains") or [])
         if n >= MAX_COURSE_COUNT:
             raise ValueError("前一天已经排满了")
@@ -237,14 +285,20 @@ def _previous_training_day(rows: list[dict[str, Any]], date_str: str) -> dict[st
     return None
 
 
-def _add_library_extra(store: dict[str, Any], date_str: str, vid: str) -> None:
-    """把片库里的一个视频记成这一天的加练。**只查片库，不联网。**"""
+def _add_library_extra(store: dict[str, Any], date_str: str, vid: str,
+                       takes_turn: bool = False) -> None:
+    """把片库里的一个视频记成这一天的加练。**只查片库，不联网。**
+
+    ``takes_turn``：这条加练带走一个轮转位（见 ``train_with_previous_day``）。
+    """
     day = ensure_day(store, date_str)
     for existing in day.get("extras") or []:
         if extra_video_id(existing) == vid:
             raise DuplicateExtra("那一天已经加练过这个视频了")
-    day.setdefault("extras", []).append(
-        ensure_extra_duration(hydrate_extra(store, {"videoId": vid, "id": vid})))
+    extra = ensure_extra_duration(hydrate_extra(store, {"videoId": vid, "id": vid}))
+    if takes_turn:
+        extra["takesTurn"] = True
+    day.setdefault("extras", []).append(extra)
 
 
 def _shift_pinned_block(store: dict[str, Any], date_str: str) -> None:

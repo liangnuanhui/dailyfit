@@ -503,6 +503,16 @@ def count_practised_row(counts: dict[str, int], row: dict[str, Any]) -> None:
             counts[vid] = counts.get(vid, 0) + 1
 
 
+def extra_turns(rec: dict[str, Any] | None) -> int:
+    """这一天的加练里，有几条带走了别的日子的轮转位（``takesTurn``）。
+
+    只有「放在前一天训练」会写上它：队列课挪到钉死的前一天当加练时，那节课原来那天的
+    轮转位跟着走，后面的课才会整体提前一天（``days_ops.train_with_previous_day``）。
+    """
+    return sum(1 for e in (rec or {}).get("extras") or []
+               if isinstance(e, dict) and e.get("takesTurn"))
+
+
 # 没给 `until` 时，从第一个没固定的日子起往后排多少天。
 FUTURE_DAYS = 120
 
@@ -533,12 +543,15 @@ def build_forward_schedule(
       没固定的日子上的**加练**一样先记一次「练过」（``start_simulating``）；
     * 交换出来的日子（休息或改主课视频）可能带着 ``takesTurn``：它**占着**交换之前那天
       的轮转位置，别的日子轮到谁不变（``days_ops.swap_days``）；
+    * 加练也可能带着 ``takesTurn``（「放在前一天训练」把队列课挪到钉死的前一天）：
+      每一条占一个位置，记进这一行的 ``turns``——不管这一天是哪种日子；
     * **普通日子**（``courseCount`` 节，默认 1）：每一节先按轮转决定片单，再取
       ``next_course``，然后把它在模拟里记一次「练过」。
 
     ### 轮到哪个片单
 
-    轮转序号 ``turn`` = 这之前占过的位置数（已固定的日子按记录，推算的日子每排一节 +1）。
+    轮转序号 ``turn`` = 这之前占过的位置数（已固定的日子按记录，推算的日子每排一节 +1，
+    每条占位的加练再 +1）。
 
     * ``"rotate"``：``order[turn % len(order)]``；
     * ``"sequential"``（一个练完再练下一个）：当前这一遍最小的那个片单；一样小的，先练
@@ -744,18 +757,22 @@ def build_forward_schedule(
             if d > end_limit:
                 break
 
+        # 占位的加练属于这一天，排在这天自己的课之前（它是从后一天挪过来的那一节，
+        # 后一天轮到谁要从它之后数）。这一天固定时，``settled.turns`` 跟着这一行记下来。
+        moved_in = extra_turns(rec)
+        turn += moved_in
         if is_rest(rec):
             turns = 1 if rec.get("takesTurn") else 0
             turn += turns
-            out.append(rest_row(date_str, d, rec, turns))
+            out.append(rest_row(date_str, d, rec, turns + moved_in))
         elif rec.get("mainOverrideVideoId"):
             turns = 1 if rec.get("takesTurn") else 0
             turn += turns
-            out.append(custom_row(date_str, d, rec, turns))
+            out.append(custom_row(date_str, d, rec, turns + moved_in))
         elif not order:
             if not has_content(rec):
                 break
-            out.append(custom_row(date_str, d, rec, 0))
+            out.append(custom_row(date_str, d, rec, moved_in))
         else:
             mains = []
             while len(mains) < course_count(rec):
@@ -765,7 +782,7 @@ def build_forward_schedule(
                 pid, vid = picked
                 mains.append(main_entry(store, vid, playlist_id=pid,
                                         playlist_name=title_of(pid)))
-            out.append(workout_row(date_str, d, rec, mains, len(mains)))
+            out.append(workout_row(date_str, d, rec, mains, len(mains) + moved_in))
         d += timedelta(days=1)
 
     return out

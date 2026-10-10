@@ -13,7 +13,7 @@ from app.schedule import (
 )
 
 from tests.boot import Boot
-from tests.playlist_store import courses, d, rec, two_playlists
+from tests.playlist_store import courses, d, ids, rec, two_playlists
 from tests.test_schedule import base_store
 
 
@@ -538,18 +538,39 @@ def test_a_queue_day_still_goes_through_course_count():
         assert _first_main(after, d(1)) == was_at_2
 
 
-def test_a_queue_day_whose_previous_day_is_pinned_refuses():
-    """spec §4.3：本期不做这一种，服务端也要挡住（界面已经不渲染按钮）。"""
+def test_a_queue_day_whose_previous_day_is_pinned_moves_its_course_in():
+    """问题三（原 P8-B spec §4.3 的「本期不做」）：前一天是钉死的日子，这天的队列课
+    挪过去当加练，**后面的课整体提前一天**——这天变成原来后一天的课，以此类推。
+
+    光占住那节课不够：轮流来的时候这天还占着同一个轮转位，会排成同一个片单的下一节。
+    所以这条加练带走这天的轮转位（`takesTurn`）。原来这里是 409。"""
     def seed() -> None:
         s = two_playlists(start=-1, a=20, b=20)
         _pinned(s, 0, "yt:a9")
         _seed(s)
     with Boot(seed=seed) as app:
         before = app.store()
+        moved = _first_main(before, d(1))
         status, body = app.request("PATCH", f"/api/days/{d(1)}",
                                    {"trainWithPreviousDay": True})
-        assert status == 409, (status, body)
-        assert app.store() == before
+        assert status == 200, (status, body)
+
+        after = app.store()
+        extras = after["days"][d(0)]["extras"]
+        assert [e["videoId"] for e in extras] == [moved], extras
+        assert extras[0]["takesTurn"] is True, extras
+        assert after["days"][d(0)]["mainOverrideVideoId"] == "yt:a9"    # 钉死的不动
+        assert ids(after, 1, 15) == ids(before, 2, 15)
+        # 昨天没打卡，那节课还没练过，所以它本来就是昨天排过的那一节；从今天往后数。
+        this_round = [a for a in _appearances(after, moved) if d(0) <= a[0] < d(30)]
+        assert this_round == [(d(0), "extra")], this_round
+
+        # 这一天固定下来时，轮转位要跟着记进 `settled.turns`，后面一格不变。
+        status, body = app.request("POST", "/api/days/complete", {"date": d(0)})
+        assert status == 200, (status, body.get("error"))
+        done = app.store()
+        assert settled_of(done["days"][d(0)])["turns"] == 2, done["days"][d(0)]
+        assert ids(done, 1, 15) == ids(before, 2, 15)
 
 
 def test_a_settled_day_cannot_be_moved():
@@ -704,3 +725,97 @@ def test_merging_into_a_checked_in_today_with_nothing_left_refuses():
             assert app.store() == before
     finally:
         days_ops.build_schedule = real
+
+
+def _move_onto_pinned(mode: str) -> tuple[dict, dict]:
+    """开练日昨天、今天钉死 `yt:b9`（交换留下的，占位），明天是队列课。
+    返回 (挪之前, 挪之后)，直接调 `days_ops`，不经过 HTTP。"""
+    from app.days_ops import train_with_previous_day
+    store = two_playlists(start=-1, a=20, b=20)
+    store["settings"]["scheduleMode"] = mode
+    _pinned(store, 0, "yt:b9")
+    before = __import__("copy").deepcopy(store)
+    assert train_with_previous_day(store, d(1)) == d(0)
+    return before, store
+
+
+def test_moving_onto_a_pinned_day_pulls_everything_forward_when_rotating():
+    """问题三，轮流来：这天之后逐格等于挪之前后一天之后的那些天。"""
+    before, after = _move_onto_pinned("rotate")
+    assert ids(after, 1, 20) == ids(before, 2, 20)
+
+
+def test_moving_onto_a_pinned_day_pulls_everything_forward_when_sequential():
+    """问题三，一个练完再练下一个：同一条性质。"""
+    before, after = _move_onto_pinned("sequential")
+    assert ids(after, 1, 20) == ids(before, 2, 20)
+
+
+def test_deleting_the_moved_extra_puts_everything_back():
+    """问题三的撤销：删掉那条加练（前端发的是整份 `extras`），位置和视频都还回去。"""
+    def seed() -> None:
+        s = two_playlists(start=-1, a=20, b=20)
+        _pinned(s, 0, "yt:b9")
+        _seed(s)
+    with Boot(seed=seed) as app:
+        before = courses(app.store(), 0, 20)
+        status, _ = app.request("PATCH", f"/api/days/{d(1)}", {"trainWithPreviousDay": True})
+        assert status == 200
+        assert courses(app.store(), 0, 20) != before
+        status, body = app.request("PATCH", f"/api/days/{d(0)}", {"extras": []})
+        assert status == 200, (status, body.get("error"))
+        assert courses(app.store(), 0, 20) == before
+
+
+def test_moving_onto_a_checked_in_pinned_today_and_back():
+    """问题三，前一天是已打卡、已固定的钉死日子（今天，kind custom）：加练写进今天，
+    今天的 `settled.turns` +1；把那条加练删掉，`settled.turns` 还回去。"""
+    def seed() -> None:
+        _seed(_store_with_today_done(mainOverrideVideoId="yt:b9", takesTurn=True))
+    with Boot(seed=seed) as app:
+        before = app.store()
+        fixed = settled_of(before["days"][d(0)])
+        assert fixed["kind"] == "custom" and fixed["turns"] == 1, fixed
+        moved = _first_main(before, d(1))
+
+        status, body = app.request("PATCH", f"/api/days/{d(1)}",
+                                   {"trainWithPreviousDay": True})
+        assert status == 200, (status, body.get("error"))
+        after = app.store()
+        assert [e["videoId"] for e in after["days"][d(0)]["extras"]] == [moved]
+        assert settled_of(after["days"][d(0)])["turns"] == 2
+        assert ids(after, 1, 15) == ids(before, 2, 15)
+
+        status, body = app.request("PATCH", f"/api/days/{d(0)}", {"extras": []})
+        assert status == 200, (status, body.get("error"))
+        back = app.store()
+        assert settled_of(back["days"][d(0)]) == fixed
+        assert courses(back, 0, 15) == courses(before, 0, 15)
+
+
+def test_a_moved_extra_cannot_be_given_a_turn_by_the_client():
+    """`takesTurn` 只有「放在前一天训练」能写上：前端发回来的整份 `extras` 里，
+    原来没有它的那条不许凭空多占一个轮转位（也就没有「删掉时多还一位」的账）。"""
+    def seed() -> None:
+        _seed(two_playlists(start=-1, a=20, b=20))
+    with Boot(seed=seed) as app:
+        before = courses(app.store(), 0, 15)
+        status, body = app.request("PATCH", f"/api/days/{d(0)}", {"extras": [
+            {"videoId": "yt:b19", "id": "yt:b19", "takesTurn": True}]})
+        assert status == 200, (status, body.get("error"))
+        after = app.store()
+        assert "takesTurn" not in after["days"][d(0)]["extras"][0]
+        assert courses(after, 0, 15) == before
+
+
+def test_swapping_a_day_that_holds_a_moved_in_extra_keeps_the_rotation():
+    """占位的加练属于日期、不跟着课走（`_SWAP_KEYS` 里没有 extras），它占的那一位也留在
+    日期上。`swap_days` 只能按「课本身占不占位」决定 `takesTurn`，否则把一个只靠加练
+    占位的日子换走，会凭空多出一个轮转位，换完之后的每一天都错开。"""
+    from app.days_ops import swap_days, train_with_previous_day
+    store = two_playlists(start=0, a=20, b=20)
+    rec(store, 0, mainOverrideVideoId="yt:b9", status="planned")    # 改主课视频：占 0 位
+    train_with_previous_day(store, d(1))                             # 加练带走 1 位
+    before = ids(store, 4, 15)
+    swap_days(store, d(0), d(3))
+    assert ids(store, 4, 15) == before
