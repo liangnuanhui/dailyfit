@@ -817,13 +817,17 @@
   }
 
   /**
-   * 「放在前一天训练」要挪到哪一天（P8 spec §3.1）。
+   * 「放在前一天训练」要挪到哪一天（P8 spec §3.1，P8-B §4.2）。
    *
-   * 从这一天往前找，**只跨过休息日**，第一个训练日就是它。休息日不占队列位，跨过去
-   * 之后队列怎么走完全不变；自选视频日、加练日占不占位要看别的条件，讲不清楚，不跨。
-   * 找不到（前面是自选视频日、或者这天就是日历第一行）返回 `null`，按钮就不渲染。
+   * 从这一天往前找，**只跨过休息日**，第一个有课的日子就是它——普通训练日或者钉死的
+   * 自选视频日都行。休息日不占队列位，跨过去之后队列怎么走完全不变；加练日占不占位
+   * 要看别的条件，讲不清楚，不跨。找不到（前面是加练日、真正过去的日子、或者这天就是
+   * 日历第一行）返回 `null`，按钮就不渲染。
+   *
+   * 两头是什么日子都能挪，服务端分三条路走（`days_ops.train_with_previous_day`）：
+   * 队列课挪进钉死的日子时落在加练位上，并带走这天的轮转位，后面的课照样提前一天。
    */
-  function mergeTargetOf(dateStr, clickedKind) {
+  function mergeTargetOf(dateStr) {
     const rows = schedule();
     const i = rows.findIndex((r) => r.date === dateStr);
     if (i <= 0) return null;
@@ -833,8 +837,6 @@
       if (!(r.kind === "workout" || r.kind === "custom") || !mainsOf(r).length) return null;
       // 已经过去的日子不能补记，唯一的例外是今天（P8 spec §4.1）。
       if (isSettledDate(r.date) && r.date !== todayDateStr()) return null;
-      // spec §4.3：队列课塞不进钉死的日子，本期不做。
-      if (clickedKind === "workout" && r.kind !== "workout") return null;
       // 目标日是普通训练日时才有节数上限（钉死的日子不吃 courseCount）。
       if (r.kind === "workout" && mainsOf(r).length >= 10) return null;
       return r;
@@ -883,7 +885,7 @@
     const mergeTarget =
       !settled && !isRest && (row.kind === "workout" || row.kind === "custom") &&
       mains.length > 0
-        ? mergeTargetOf(dateStr, row.kind)
+        ? mergeTargetOf(dateStr)
         : null;
     const canOverride = !isRest && (!settled || mains.length > 0);
     const w = dayWords(dateStr);
@@ -1083,7 +1085,7 @@
         return;
       }
       if (act === "merge-into-prev") {
-        const target = mergeTargetOf(dateStr, row.kind);
+        const target = mergeTargetOf(dateStr);
         if (!target) {
           toast("前一天不是训练日，挪不过去");
           return;

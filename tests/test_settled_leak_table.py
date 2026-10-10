@@ -67,9 +67,11 @@ class Probe:
                  body: Any = None, *, status: int | None = 200,
                  allow: str | None = None,
                  check: Callable[[dict, dict], None] | None = None,
-                 patch: tuple | None = None):
+                 patch: tuple | None = None,
+                 seed: Callable[[], dict] | None = None):
         self.name, self.method, self.path, self.body = name, method, path, body
         self.status, self.allow, self.check, self.patch = status, allow, check, patch
+        self.seed = seed        # 默认 `real_shaped()`；要特殊形状的过去时换一份
 
 
 def _override_only_that_day(before: dict, after: dict) -> None:
@@ -116,6 +118,40 @@ def _still_settled(day: str):
     def check(before: dict, after: dict) -> None:
         assert settled_of(after["days"][day]) is not None, f"{day} 取消打卡后不再固定了"
     return check
+
+
+# 「放在前一天训练」挪进钉死日子的占位加练（`takesTurn`），落在一个真正过去、打过卡的
+# 训练日上。那一天固定时 `settled.turns` 已经把它算进去了。
+PAST_MOVED_IN = _d(-14)
+
+
+def _with_a_moved_in_extra_in_the_past() -> dict:
+    store = real_shaped()
+    store["days"][PAST_MOVED_IN] = {
+        "date": PAST_MOVED_IN, "status": "completed", "completed": True,
+        "completedAt": f"{PAST_MOVED_IN}T09:00:00",
+        "extras": [{"videoId": "yt:b39", "id": "yt:b39", "title": "B39",
+                    "durationSec": 600, "takesTurn": True}],
+    }
+    return store
+
+
+def _moved_in_extra_deleted_and_future_kept(before: dict, after: dict) -> None:
+    """删掉了那条加练（探针真的做了事），它那天的固定记录一格不变，未来的轮转一格不错。
+
+    未来比的是每一天轮到哪个片单、占几个位置，不是哪一节：那条加练删了，就是那天没练
+    `yt:b39`，它在后面某一遍里重新排回来是对的（和删任何一条过去的加练一样）。
+    `settled.turns` 被减掉的话，从今天起每一天轮到的片单都错开一位——这里咬的是那个。
+    """
+    assert settled_of(before["days"][PAST_MOVED_IN])["turns"] == 2, before["days"][PAST_MOVED_IN]
+    assert after["days"][PAST_MOVED_IN]["extras"] == [], after["days"][PAST_MOVED_IN]
+    assert settled_of(after["days"][PAST_MOVED_IN]) == settled_of(before["days"][PAST_MOVED_IN])
+
+    def rotation(store: dict) -> list[tuple]:
+        return [(r["date"], r.get("kind"), r.get("turns"),
+                 tuple(m.get("playlistId") for m in r.get("mains") or []))
+                for r in build_schedule(store) if r["date"] >= _d(0)]
+    assert rotation(after) == rotation(before)
 
 
 def _fake_parse(url, library=None):
@@ -270,6 +306,11 @@ LEAK_TABLE: dict[tuple[str, str], list[Probe]] = {
         Probe("加练", "PATCH", f"/api/days/{PAST_WORKOUT}",
               {"addExtra": {"videoId": "yt:x1", "id": "yt:x1", "title": "X1",
                             "durationSec": 300}}, allow=PAST_WORKOUT),
+        # 没有 `allow=`：这一天的固定记录也必须逐字节不变（extras 不在固定记录里）。
+        Probe("删掉过去一天「放在前一天训练」挪来的占位加练", "PATCH",
+              f"/api/days/{PAST_MOVED_IN}", {"extras": []},
+              seed=_with_a_moved_in_extra_in_the_past,
+              check=_moved_in_extra_deleted_and_future_kept),
         Probe("P6 今天（没打卡）休息", "PATCH", f"/api/days/{_d(0)}",
               {"status": "rest", "restReason": "休息"}, check=_future_course_changed(_d(0))),
         Probe("P6 未来休息", "PATCH", f"/api/days/{FUTURE}",
@@ -370,8 +411,8 @@ def _lines(store: dict) -> dict[str, tuple]:
     }
 
 
-def _seed() -> None:
-    models.save_store(real_shaped(), models.owner_user_id())
+def _seed(make: Callable[[], dict] | None = None) -> None:
+    models.save_store((make or real_shaped)(), models.owner_user_id())
 
 
 def test_every_registered_route_has_a_probe():
@@ -416,7 +457,7 @@ def test_no_probe_changes_a_settled_day():
     with Boot(seed=_seed) as app:
         for key, probes in LEAK_TABLE.items():
             for probe in probes:
-                _seed()
+                _seed(probe.seed)
                 before = app.store()
                 settled_before = _settled_view(before)
                 lines_before = _lines(before)

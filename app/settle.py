@@ -28,6 +28,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from app.schedule import (
+    FUTURE_DAYS,
     build_forward_schedule,
     is_completed,
     parse_date,
@@ -63,7 +64,8 @@ def settled_record(row: dict[str, Any] | None) -> dict[str, Any]:
 
     ``slots``：训练日排到的每一节 ``{playlistId, videoId}``；其他日子是空的。
     ``turns``：这一天在轮转里占了几个位置——训练日每节一个，交换出来的自选视频日子
-    （``takesTurn``）一个，休息和普通的改主课视频零个。引擎靠它在已固定区之后接着轮转。
+    （``takesTurn``）一个，休息和普通的改主课视频零个；另外每条占位的加练（「放在前一天
+    训练」挪进钉死日子的那节课）再一个。引擎靠它在已固定区之后接着轮转。
     日历上没有这一行（排课在这之前收工了）就是 ``empty``。
     """
     if not row:
@@ -119,8 +121,14 @@ def settle_past(store: dict[str, Any], *, today: date | None = None) -> list[str
     if not pending:
         return []
 
-    rows = build_forward_schedule(store, until=last)
-    by_date = {row["date"]: row for row in rows}
+    # 用和显示时同一个窗口推算，只取到 `last` 为止的那几行：`until=last` 会把
+    # `start_simulating` 的占位窗口一起截在 `last`，`last` 之后日子上的改主课视频 / 加练
+    # 没被提前占住，固定下来的课就和打卡那一刻看到的不一样。窗口至少盖住 `last`
+    # （很久没打开过时，没固定的日子可能比显示的窗口还长）。
+    first = parse_date(pending[0])
+    rows = build_forward_schedule(
+        store, horizon_days=max(FUTURE_DAYS, (last - first).days))
+    by_date = {row["date"]: row for row in rows if row["date"] <= last.isoformat()}
     for ds in pending:
         rec = days.setdefault(ds, {"date": ds})
         rec["settled"] = settled_record(by_date.get(ds))

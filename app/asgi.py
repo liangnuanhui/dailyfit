@@ -38,7 +38,7 @@ from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.deps import unlocked
-from app.days_ops import DuplicateExtra, PinnedDayConflict
+from app.days_ops import DuplicateExtra
 from app.models import UnknownUserError
 from app.providers import ParseError
 from app.settle import SettledDayError
@@ -125,12 +125,6 @@ async def _parse_error(request: Request, exc: ParseError) -> Response:
 async def _duplicate_extra(request: Request, exc: DuplicateExtra) -> Response:
     # `DuplicateExtra` 是 `ValueError` 的子类，所以这条**必须**单独注册：
     # starlette 按 `type(exc).__mro__` 找处理器，注册了才轮得到 409。
-    return json_error(409, {"error": str(exc)})
-
-
-@app.exception_handler(PinnedDayConflict)
-async def _pinned_day_conflict(request: Request, exc: PinnedDayConflict) -> Response:
-    # 同样是 `ValueError` 的子类，同样的理由单独注册（P8-B spec §4.3）。
     return json_error(409, {"error": str(exc)})
 
 
