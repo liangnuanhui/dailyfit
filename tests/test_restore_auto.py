@@ -9,6 +9,7 @@ a1 b1 a2 b2 a3 b3 a4 b4 a5 b5 a6 b6，每天 `turns` 1。
 
 from copy import deepcopy
 
+from app import models
 from app.days_ops import (
     insert_day,
     override_day_course,
@@ -19,6 +20,7 @@ from app.days_ops import (
 )
 from app.plan import plan_of
 from app.settle import SettledDayError, settle_past
+from tests.boot import Boot
 from tests.playlist_store import courses, d, rec, two_playlists
 
 
@@ -107,3 +109,42 @@ def test_restoring_a_settled_day_is_refused_and_changes_nothing():
         else:
             raise AssertionError(f"expected restoring {d(n)} to be refused")
         assert store == kept, n
+
+
+# ---------------------------------------------------------------------------
+# 路由：PATCH /api/days/<date> {"restoreAuto": true}
+# ---------------------------------------------------------------------------
+
+
+def _seed_with(store: dict):
+    return lambda: models.save_store(store, models.owner_user_id())
+
+
+def test_restore_route_puts_the_course_back_and_returns_the_whole_state():
+    store = two_playlists(start=0)
+    with Boot(seed=_seed_with(store)) as app:
+        before = courses(app.store(), 0, 12)
+        status, body = app.request("PATCH", f"/api/days/{d(2)}",
+                                   {"overrideVideo": {"id": "yt:x1", "title": "X1"},
+                                    "mainOverrideVideoId": "yt:x1"})
+        assert status == 200, body
+        assert courses(app.store(), 2, 1) == [(d(2), ("yt:x1",))]
+        status, body = app.request("PATCH", f"/api/days/{d(2)}", {"restoreAuto": True})
+        assert status == 200, (status, body)
+        shown = next(r for r in body["schedule"] if r["date"] == d(2))
+        assert shown["main"]["id"] == "yt:a2" and "store" in body, shown
+        assert "plan" not in body["store"]["days"][d(2)]
+        assert courses(app.store(), 0, 12) == before
+
+
+def test_restore_route_refuses_past_days_with_409_and_writes_nothing():
+    """已经过去的日子和已打卡的今天：409，store 一个字节不变。"""
+    store = two_playlists(start=-3)
+    rec(store, 0, completed=True, completedAt=f"{d(0)}T09:00:00")
+    with Boot(seed=_seed_with(store)) as app:
+        kept = app.store()
+        for n in (-2, 0):
+            status, body = app.request("PATCH", f"/api/days/{d(n)}", {"restoreAuto": True})
+            assert status == 409, (n, status, body)
+            assert "过去" in body["error"], body
+            assert app.store() == kept, n
