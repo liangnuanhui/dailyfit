@@ -37,7 +37,8 @@ from typing import Any, Callable
 
 from app import models
 from app.api import library as library_routes
-from app.schedule import build_schedule, settled_of
+from app.plan import is_recorded, plan_of
+from app.schedule import build_schedule
 from tests.boot import Boot, patched
 from tests.test_api_routes import _registered
 from tests.test_settle_past import real_shaped
@@ -76,9 +77,9 @@ class Probe:
 
 def _override_only_that_day(before: dict, after: dict) -> None:
     """改主课视频：只改这一天的记录（P5 spec §6）。"""
-    slot = settled_of(after["days"][PAST_WORKOUT])["slots"][0]
+    slot = plan_of(after["days"][PAST_WORKOUT])["slots"][0]
     assert slot["videoId"] == "yt:new", slot
-    old = settled_of(before["days"][PAST_WORKOUT])["slots"][0]
+    old = plan_of(before["days"][PAST_WORKOUT])["slots"][0]
     assert {**slot, "videoId": old["videoId"]} == old
 
 
@@ -116,7 +117,7 @@ def _display_only(what: str, read: Callable[[dict], Any]):
 
 def _still_settled(day: str):
     def check(before: dict, after: dict) -> None:
-        assert settled_of(after["days"][day]) is not None, f"{day} 取消打卡后不再固定了"
+        assert is_recorded(after["days"][day]), f"{day} 取消打卡后不再固定了"
     return check
 
 
@@ -143,9 +144,9 @@ def _moved_in_extra_deleted_and_future_kept(before: dict, after: dict) -> None:
     `yt:b39`，它在后面某一遍里重新排回来是对的（和删任何一条过去的加练一样）。
     `settled.turns` 被减掉的话，从今天起每一天轮到的片单都错开一位——这里咬的是那个。
     """
-    assert settled_of(before["days"][PAST_MOVED_IN])["turns"] == 2, before["days"][PAST_MOVED_IN]
+    assert plan_of(before["days"][PAST_MOVED_IN])["turns"] == 2, before["days"][PAST_MOVED_IN]
     assert after["days"][PAST_MOVED_IN]["extras"] == [], after["days"][PAST_MOVED_IN]
-    assert settled_of(after["days"][PAST_MOVED_IN]) == settled_of(before["days"][PAST_MOVED_IN])
+    assert plan_of(after["days"][PAST_MOVED_IN]) == plan_of(before["days"][PAST_MOVED_IN])
 
     def rotation(store: dict) -> list[tuple]:
         return [(r["date"], r.get("kind"), r.get("turns"),
@@ -389,8 +390,8 @@ LEAK_TABLE: dict[tuple[str, str], list[Probe]] = {
 
 
 def _settled_view(store: dict) -> dict[str, dict]:
-    return {d: deepcopy(rec["settled"]) for d, rec in store["days"].items()
-            if settled_of(rec) is not None}
+    return {d: deepcopy(rec["plan"]) for d, rec in store["days"].items()
+            if is_recorded(rec)}
 
 
 def _lines(store: dict) -> dict[str, tuple]:

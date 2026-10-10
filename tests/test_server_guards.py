@@ -54,10 +54,10 @@ def test_bad_date_rejected():
         status, _ = app.bytes("PATCH", "/api/days/x/../y", {"note": "x"})
         assert status == 405, f"x/../y accepted with {status}"
 
-        # P5-A：开练日到昨天的日子读出来就是固定好的（只有 `date` + `settled`
+        # P5-A：开练日到昨天的日子读出来就是固定好的（只有 `date` + `plan`
         # 两个键，P5 spec §4.1）。要守的是「没凭空造出一个日历不读的键」。
         days = app.store()["days"]
-        invented = [d for d, rec in days.items() if set(rec) - {"date", "settled"}]
+        invented = [d for d, rec in days.items() if set(rec) - {"date", "plan"}]
         assert invented == [], invented
 
 
@@ -67,7 +67,7 @@ def test_compact_date_is_normalized():
         status, _ = app.bytes("PATCH", "/api/days/20260101", {"note": "compact"})
         assert status == 200, status
         days = app.store()["days"]
-        written = [d for d, rec in days.items() if set(rec) - {"date", "settled"}]
+        written = [d for d, rec in days.items() if set(rec) - {"date", "plan"}]
         assert written == ["2026-01-01"], written
 
 
@@ -87,7 +87,7 @@ def test_course_count_is_clamped():
 
         status, _ = app.bytes("PATCH", f"/api/days/{day}", {"courseCount": 3})
         assert status == 200, status
-        assert app.store()["days"][day]["courseCount"] == 3
+        assert len(app.store()["days"][day]["plan"]["slots"]) == 3
 
 
 def test_complete_rejects_bad_date():

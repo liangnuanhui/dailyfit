@@ -22,8 +22,8 @@ from app.schedule import (
 )
 
 
-def render_lines(store: dict) -> list[str]:
-    sched = build_schedule(store)
+def render_lines(store: dict, build=build_schedule) -> list[str]:
+    sched = build(store)
     lines: list[str] = []
     for row in sched:
         main = row.get("main") or {}

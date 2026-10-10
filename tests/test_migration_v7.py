@@ -20,6 +20,7 @@ from app.migrations import STORE_VERSION, migrate_tracks_into_playlists, run_mig
 from app.schedule import build_schedule
 from app.settle import settle_past
 from tests.boot import Boot
+from tests.legacy_days import as_v9
 
 TODAY = date.today()
 
@@ -226,6 +227,7 @@ def test_the_migration_does_not_read_the_date():
 
 def test_after_the_migration_the_past_renders_from_its_records_and_the_future_from_playlists():
     store, _ = _migrated()
+    as_v9(store, today=date.today())        # v9 之后 `load_store` 先做的就是这一步
     settle_past(store)
     rows = {r["date"]: r for r in build_schedule(store)}
     assert rows[_d(-3)]["main"]["id"] == "yt:b1" and rows[_d(-3)]["playlistName"] == "B"

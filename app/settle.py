@@ -2,9 +2,10 @@
 
 日历每次请求都从 `startDate` 往后推，日记录里只存**输入**（休息、并课、打卡……），
 不存那一天最后排到了哪节课。所以任何让推算「从某个位置起走得不一样」的改动，都会
-顺着重算改到过去。这里把「过去」从推导变成记录：
+顺着重算改到过去。这里把「过去」从推导变成记录。P9 起写下来的是 `plan.settled`，和
+未来的日子同一种形状；「已固定」只剩一个标记（P9 spec §2.5）：
 
-* ``settle_past``   —— 已经过去的日子，排到了什么就写进那天的 ``settled``（§3、§4）；
+* ``settle_past``   —— 已经过去的日子，排到了什么就写进那天的 ``plan``（§3、§4）；
 * ``SettledDayError`` —— 已固定的日子上做计划类操作 → 409（§6）。
 
 P5-A 这里还有「补回错过的课」（§6.1）。P6 删了轨道：下一节只看练过的记录，没打卡的课
@@ -24,16 +25,12 @@ handler 拿到手的就已经是固定好的 store。
 
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import date, timedelta
 from typing import Any
 
-from app.schedule import (
-    FUTURE_DAYS,
-    build_forward_schedule,
-    is_completed,
-    parse_date,
-    settled_of,
-)
+from app.plan import is_manual, is_recorded, plan_from_row, plan_slots
+from app.schedule import FUTURE_DAYS, build_forward_schedule, is_completed, parse_date
 
 
 class SettledDayError(Exception):
@@ -47,48 +44,32 @@ class SettledDayError(Exception):
 # 固定之后不许再改的日记录字段（spec §6 的 ❌ 那几行）。
 PLAN_KEYS = ("status", "restReason", "courseCount", "mainOverrideVideoId")
 
-# 一条只为了固定才新建的日记录，除了这两个键什么都没有（spec §4.1）。
-_STUB_KEYS = {"date", "settled"}
-
-
 def is_settled(store: dict[str, Any], date_str: str) -> bool:
-    return settled_of((store.get("days") or {}).get(date_str)) is not None
+    return is_recorded((store.get("days") or {}).get(date_str))
 
 
 def _today(today: date | None) -> date:
     return today or date.today()
 
 
-def settled_record(row: dict[str, Any] | None) -> dict[str, Any]:
-    """一行日历 → 这一天的固定记录（P6 的形状）。
-
-    ``slots``：训练日排到的每一节 ``{playlistId, videoId}``；其他日子是空的。
-    ``turns``：这一天在轮转里占了几个位置——训练日每节一个，交换出来的自选视频日子
-    （``takesTurn``）一个，休息和普通的改主课视频零个；另外每条占位的加练（「放在前一天
-    训练」挪进钉死日子的那节课）再一个。引擎靠它在已固定区之后接着轮转。
-    日历上没有这一行（排课在这之前收工了）就是 ``empty``。
-    """
-    if not row:
-        return {"kind": "empty", "slots": [], "turns": 0}
-    slots = []
-    if row.get("kind") == "workout":
-        slots = [{"playlistId": m.get("playlistId"), "videoId": (m.get("video") or {}).get("id")}
-                 for m in row.get("mains") or []]
-    return {"kind": row.get("kind"), "slots": slots, "turns": int(row.get("turns") or 0)}
-
-
 def unsettle_today_and_after(store: dict[str, Any], *, today: date | None = None) -> list[str]:
-    """撤销不该固定的：今天没打卡的，以及今天以后的（时钟回拨才会出现）。"""
+    """撤销不该固定的：今天没打卡的，以及今天以后的（时钟回拨才会出现）。
+
+    手动行只摘掉 `settled`，回到手动行；生成器填的行整份删掉，回到自动。
+    """
     t = _today(today).isoformat()
     days = store.get("days") or {}
     dropped = []
     for ds in sorted(days):
         rec = days[ds]
-        if ds < t or settled_of(rec) is None:
+        if ds < t or not is_recorded(rec):
             continue
         if ds == t and is_completed(rec):
             continue
-        rec.pop("settled", None)
+        plan = rec["plan"]
+        plan.pop("settled", None)
+        if not plan.get("manual"):
+            rec.pop("plan", None)
         dropped.append(ds)
         if set(rec) <= {"date"}:
             del days[ds]
@@ -96,9 +77,10 @@ def unsettle_today_and_after(store: dict[str, Any], *, today: date | None = None
 
 
 def settle_past(store: dict[str, Any], *, today: date | None = None) -> list[str]:
-    """把开练日到「最后一个该固定的日子」之间还没固定的日子固定下来。纯函数式：
-    同一个 store、同一个今天，补出来的记录完全相同；已经固定的一格不碰。
+    """把开练日到「最后一个该固定的日子」之间还没固定的日子写定。纯函数式：
+    同一个 store、同一个今天，写出来的记录完全相同；已经写定的一格不碰。
 
+    手动行原样写定（加上 `settled`、保留 `manual`），自动行写下生成器此刻给它的内容。
     返回这次新固定的日期。
     """
     today = _today(today)
@@ -115,15 +97,15 @@ def settle_past(store: dict[str, Any], *, today: date | None = None) -> list[str
     pending = []
     d = start
     while d <= last:
-        if settled_of(days.get(d.isoformat())) is None:
+        if not is_recorded(days.get(d.isoformat())):
             pending.append(d.isoformat())
         d += timedelta(days=1)
     if not pending:
         return []
 
-    # 用和显示时同一个窗口推算，只取到 `last` 为止的那几行：`until=last` 会把
-    # `start_simulating` 的占位窗口一起截在 `last`，`last` 之后日子上的改主课视频 / 加练
-    # 没被提前占住，固定下来的课就和打卡那一刻看到的不一样。窗口至少盖住 `last`
+    # 用和显示时同一个窗口推算，只取到 `last` 为止的那几行：`until=last` 会把推算窗口
+    # 一起截在 `last`，`last` 之后日子上的自选视频 / 加练就不算「后面占住的」（P9 spec
+    # §2.2 第 4、6 条），固定下来的课就和打卡那一刻看到的不一样。窗口至少盖住 `last`
     # （很久没打开过时，没固定的日子可能比显示的窗口还长）。
     first = parse_date(pending[0])
     rows = build_forward_schedule(
@@ -131,7 +113,17 @@ def settle_past(store: dict[str, Any], *, today: date | None = None) -> list[str
     by_date = {row["date"]: row for row in rows if row["date"] <= last.isoformat()}
     for ds in pending:
         rec = days.setdefault(ds, {"date": ds})
-        rec["settled"] = settled_record(by_date.get(ds))
+        row = by_date.get(ds)
+        if is_manual(rec) and row is not None and rec["plan"].get("kind") != "empty":
+            # 手动行照它存着的 `plan` 出行：原样写定，不从那一行反推（反推只拿得回行上
+            # 显示出来的，比如没有视频的那一格就丢了）。
+            plan = deepcopy(rec["plan"])
+        else:
+            plan = plan_from_row(row)
+            if is_manual(rec):
+                plan["manual"] = True
+        plan["settled"] = True
+        rec["plan"] = plan
     return pending
 
 
@@ -140,12 +132,18 @@ def unsettle_all(store: dict[str, Any]) -> None:
     days = store.get("days") or {}
     for ds in list(days):
         rec = days[ds]
-        if rec.pop("settled", None) is not None and set(rec) <= {"date"}:
+        if not is_recorded(rec):
+            continue
+        plan = rec["plan"]
+        plan.pop("settled", None)
+        if not plan.get("manual"):
+            rec.pop("plan", None)
+        if set(rec) <= {"date"}:
             del days[ds]
 
 
 # 一个已固定的空日子上，只要有这几样之一，它就会出现在日历上。
-_CONTENT_KEYS = ("completed", "note", "extras", "mainOverrideVideoId")
+_CONTENT_KEYS = ("completed", "note", "extras")
 
 
 def settled_days_in_use(store: dict[str, Any]) -> list[str]:
@@ -155,14 +153,15 @@ def settled_days_in_use(store: dict[str, Any]) -> list[str]:
     只剩空壳的已固定日子（新账号什么都还没排出来）不算：挪开练日时清掉就是了。
 
     P5-A 的判据是「排出过课」（`slots` 非空）。v6 之后这不够：补录的那些日子是
-    自定义主课，一格课都不占，一个过去只有它们的账号挪开练日，它们就被挪到开练日
-    之前、从日历上消失。
+    自定义主课（`plan.slots` 里一格 `playlistId` 为空的），一格课都不占，一个过去只有
+    它们的账号挪开练日，它们就被挪到开练日之前、从日历上消失。
     """
     out = []
     for ds, rec in (store.get("days") or {}).items():
-        settled = settled_of(rec)
-        if settled is None:
+        if not is_recorded(rec):
             continue
-        if settled.get("kind") != "empty" or any(rec.get(k) for k in _CONTENT_KEYS):
+        plan = rec["plan"]
+        if (plan.get("kind") != "empty" or plan_slots(plan)
+                or any(rec.get(k) for k in _CONTENT_KEYS)):
             out.append(ds)
     return sorted(out)

@@ -6,6 +6,7 @@ v1 那份形状只剩迁移要用，搬到了 `tests/test_decoupled_days.py`。
 
 from app.migrations import STORE_VERSION
 from app.schedule import build_schedule
+from tests.legacy_days import as_v9
 
 
 def _video(vid, title, duration, day, source, keywords=()):
@@ -53,6 +54,7 @@ def test_rest_takes_nothing_and_the_plan_moves_on_a_day():
         store["days"][ds] = {"date": ds, "status": "rest", "restReason": "外出",
                              "mainOverrideVideoId": None, "extras": [], "completed": False,
                              "completedAt": None, "note": ""}
+    as_v9(store)
     sched = build_schedule(store)
     assert sched[0]["date"] == "2026-07-24" and sched[0]["main"]["id"] == "yt:b1"
     assert sched[1]["kind"] == "rest" and sched[1]["restReason"] == "外出"
@@ -70,6 +72,7 @@ def test_override_does_not_take_a_turn():
         "date": "2026-07-24", "status": "completed", "mainOverrideVideoId": "yt:x1",
         "extras": [], "completed": True, "completedAt": "2026-07-24T12:00:00", "note": "",
     }
+    as_v9(store)
     sched = build_schedule(store)
     assert sched[0]["main"]["id"] == "yt:x1"
     assert sched[0]["kind"] == "custom"
@@ -94,6 +97,7 @@ def test_override_keeps_video_keywords_and_source():
     store["days"]["2026-07-24"] = {"date": "2026-07-24", "status": "planned",
                                    "mainOverrideVideoId": "yt:x2", "extras": [],
                                    "completed": False, "completedAt": None, "note": ""}
+    as_v9(store)
     row = build_schedule(store)[0]
     assert row["overridden"] is True
     assert row["kind"] == "custom"
@@ -173,6 +177,7 @@ def test_video_missing_from_library_still_renders():
         "date": "2026-07-24", "mainOverrideVideoId": "yt:gone", "completed": True,
     }
     store["library"]["playlists"]["yt:PLA"]["videoIds"] = ["bili:BV1MB4y1r7fu", "yt:a2"]
+    as_v9(store)
     sched = build_schedule(store)
 
     gone = sched[0]

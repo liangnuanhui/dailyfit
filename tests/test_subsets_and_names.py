@@ -21,7 +21,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from app import models
-from app.migrations import STORE_VERSION, has_no_display_name, run_migrations
+from app.migrations import has_no_display_name, run_migrations
 from app.schedule import (
     build_schedule,
     playlist_display_name,
@@ -31,6 +31,7 @@ from app.schedule import (
     today_stats,
 )
 from tests.boot import Boot, ab_store
+from tests.legacy_days import as_v9
 from tests.playlist_store import add_playlist, d, ids, new_store, rec, two_playlists
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -70,6 +71,7 @@ def test_rechecking_brings_the_practised_record_straight_back():
     store["library"]["playlists"]["yt:PLB"]["following"] = False
     # 昨天练的是 A Day1（写成「改主课视频」，这样取消勾选之后这一天不会跟着重排）
     rec(store, -1, completed=True, status="completed", mainOverrideVideoId="yt:a1")
+    as_v9(store)
     before = _card(store, "yt:PLA")
     assert (before["done"], before["total"]) == (1, 4)
 
@@ -331,6 +333,7 @@ def test_a_day_whose_video_was_changed_still_counts_as_a_course_practised():
     （`kind == "custom"`）一节都不算——线上 16 天是这样练的，一天都没被数进去。"""
     store = two_playlists(-1, a=5, b=5)
     rec(store, -1, completed=True, status="completed", mainOverrideVideoId="yt:a3")
+    as_v9(store)
     sched = build_schedule(store)
     row = next(r for r in sched if r["date"] == d(-1))
     assert row["kind"] == "custom" and row["completed"]
@@ -449,8 +452,8 @@ def test_v8_keeps_the_name_that_is_already_on_the_screen():
     「FORGE | 8 Week Strength Train…」，用户得先手动改三个片单才能回到前一天的样子。
     所以 v8 拿它再用最后一次：**固化的是已经在屏幕上的东西**，而且从此可改。"""
     store = _v7_store()
-    stats = run_migrations(store)
-    assert store["version"] == STORE_VERSION == 8
+    stats = run_migrations(store, stop_at=8)       # 测的是 v8 这一步
+    assert store["version"] == 8
     named = stats["displayNames"]
     assert (named["playlists"], named["named"], named["kept"]) == (4, 3, 0)
 

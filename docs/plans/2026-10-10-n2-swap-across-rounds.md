@@ -1,5 +1,11 @@
 # N2 · 跨遍 / sequential 交换会改到别的日子（留给 P9）
 
+> **2026-10 P9-A 修好了**（spec `docs/plans/2026-10-08-p9-date-video-table.md` §2.2、§3.1、§9 D1/D2/D7）：
+> 生成器按日期消耗、只让开自选视频和加练，交换冻结整段。下面两条复现改写成
+> `tests/test_plan_engine.py` 的 `test_swapping_across_a_round_is_its_own_undo`、
+> `test_swapping_two_far_days_in_sequential_mode_leaves_today_alone`，随机测试里的放行全部删了。
+> 本文其余部分是 P9 之前的记录。
+
 > 随机测试 `tests/test_day_ops_invariants.py` 找出来的。热修第二轮（分支 `fix/day-ops-round2`）
 > 裁定**不修**，挪给 P9：P9 会把日历当时显示的每一天原样写进映射表，这一类问题在那里一起解决。
 > 两条确定性复现原来是那个文件里的 `test_known_bug_*`，原样搬到下面，供 P9 设计用。

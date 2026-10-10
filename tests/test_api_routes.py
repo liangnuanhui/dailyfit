@@ -49,6 +49,7 @@ from app.api import days as days_routes
 from app.api import deps
 from app.api import library as library_routes
 from app.asgi import app as asgi_app
+from app.schedule import build_schedule, find_day
 
 # P5-A 起，开练日（种子里是 2026-07-24）到昨天的日子都是**已固定**的：休息 / 并课 /
 # 交换在它们上面一律 409。下面这些用例测的是 PATCH / swap 本身的机械行为，与「过去」
@@ -434,11 +435,8 @@ def test_patching_only_the_note_leaves_the_rest_of_the_day_alone():
         store = srv.store()
         store["days"][DAY] = {
             "date": DAY,
-            "status": "rest",
-            "restReason": "腰疼",
-            "mainOverrideVideoId": "yt:a2",
-            "takesTurn": True,
-            "courseCount": 3,
+            "plan": {"kind": "rest", "slots": [], "turns": 1, "restReason": "腰疼",
+                     "manual": True},
             "extras": [{"videoId": "yt:a1", "title": "A1", "durationSec": 600}],
             "completed": False,
             "completedAt": None,
@@ -451,10 +449,8 @@ def test_patching_only_the_note_leaves_the_rest_of_the_day_alone():
 
         day = srv.store()["days"][DAY]
         assert day["note"] == "新备注", day
-        assert day["status"] == "rest", day
-        assert day["restReason"] == "腰疼", day
-        assert day["mainOverrideVideoId"] == "yt:a2" and day["takesTurn"] is True, day
-        assert day["courseCount"] == 3, day
+        assert day["plan"] == {"kind": "rest", "slots": [], "turns": 1, "restReason": "腰疼",
+                               "manual": True}, day
         assert [e.get("videoId") for e in day["extras"]] == ["yt:a1"], day["extras"]
 
 
@@ -463,16 +459,16 @@ def test_patch_takes_an_explicit_null_as_a_value():
     不是「别动它」。（P6 之前这条钉的是 `consumeTrack: null`，那个字段删了。）"""
     with Boot() as srv:
         srv.request("PATCH", f"/api/days/{DAY}", {"mainOverrideVideoId": "yt:a2"})
-        assert srv.store()["days"][DAY]["mainOverrideVideoId"] == "yt:a2"
+        assert srv.store()["days"][DAY]["plan"]["slots"][0]["videoId"] == "yt:a2"
 
         status, payload = srv.request("PATCH", f"/api/days/{DAY}", {"note": "x"})
-        assert srv.store()["days"][DAY]["mainOverrideVideoId"] == "yt:a2"
+        assert srv.store()["days"][DAY]["plan"]["slots"][0]["videoId"] == "yt:a2"
 
         status, payload = srv.request(
             "PATCH", f"/api/days/{DAY}", {"mainOverrideVideoId": None}
         )
         assert status == 200, payload
-        assert srv.store()["days"][DAY]["mainOverrideVideoId"] is None
+        assert "plan" not in srv.store()["days"][DAY]
 
 
 def test_patch_fields_are_applied_in_order_not_alphabetically():
@@ -487,13 +483,14 @@ def test_patch_fields_are_applied_in_order_not_alphabetically():
         assert status == 200, payload
         day = srv.store()["days"][DAY]
         # completed=True 把 status 从 planned 顶成 completed
-        assert day["status"] == "completed", day
+        assert find_day(build_schedule(srv.store()), DAY)["status"] == "completed", day
         assert day["completed"] is True and day["completedAt"], day
 
         # 反过来：completed=False 又把它退回 planned
         srv.request("PATCH", f"/api/days/{DAY}", {"completed": False})
         day = srv.store()["days"][DAY]
-        assert day["status"] == "planned" and day["completedAt"] is None, day
+        assert find_day(build_schedule(srv.store()), DAY)["status"] == "planned", day
+        assert day["completedAt"] is None, day
 
 
 def test_patch_rejects_an_illegal_date_without_creating_a_day():
@@ -516,11 +513,11 @@ def test_course_count_out_of_range_is_400_chinese():
             assert status == 400, (bad, status, body)
             assert set(body) == {"error"}, (bad, body)
             assert any("一" <= ch <= "鿿" for ch in body["error"]), (bad, body)
-        assert "courseCount" not in srv.store()["days"].get(DAY, {})
+        assert "plan" not in srv.store()["days"].get(DAY, {})
 
         status, body = srv.request("PATCH", f"/api/days/{DAY}", {"courseCount": 10})
         assert status == 200, body
-        assert srv.store()["days"][DAY]["courseCount"] == 10
+        assert len(srv.store()["days"][DAY]["plan"]["slots"]) == 10
 
 
 def test_add_extra_twice_is_409_and_writes_nothing():
@@ -621,7 +618,7 @@ def test_store_export_carries_the_whole_store_not_just_the_right_shape():
         # P5-A：开练日到昨天的日子会被固定，没有记录的那些天多出只有
         # `date` + `settled` 两个键的记录（P5 spec §4.1）。它们不是这次写出来的那天。
         written = sorted(d for d, rec in exported["days"].items()
-                         if set(rec) - {"date", "settled"})
+                         if set(rec) - {"date", "plan"})
         assert written == ["2026-08-01"], written
         day = exported["days"]["2026-08-01"]
         assert day["note"] == "导出要带上这句", day
@@ -646,7 +643,8 @@ def test_swap_and_complete_round_trip():
         status, payload = srv.request("POST", "/api/days/complete", {"date": DAY})
         assert status == 200, payload
         day = srv.store()["days"][DAY]
-        assert day["completed"] is True and day["status"] == "completed", day
+        assert day["completed"] is True, day
+        assert find_day(build_schedule(srv.store()), DAY)["status"] == "completed", day
 
         # 两种日期写法都要收（`app/server.py:371-372` 的兜底）
         status, payload = srv.request(
@@ -728,3 +726,36 @@ def test_parse_still_needs_a_login_even_though_it_needs_no_lock():
             status, body = srv.request("POST", path, {})
             assert status == 401, (path, status, body)
             assert body["authRequired"] is True, (path, body)
+
+
+def test_no_route_writes_a_legacy_day_key():
+    """Review Focus 第 2 条：写回一个旧字段（或者加练上的 `takesTurn`），下次读取就会触发
+    v9 重跑（`app/migrations.has_legacy_day_fields`）。每一条写日子的路由走一遍。"""
+    from app.plan import LEGACY_DAY_KEYS
+
+    later = (date.today() + timedelta(days=32)).isoformat()
+    with Boot() as srv:
+        for body in ({"status": "rest", "restReason": "外出", "completed": False},
+                     {"restReason": "出差"},
+                     {"status": "planned", "restReason": ""},
+                     {"overrideVideo": {"id": "yt:a1", "title": "A1"},
+                      "mainOverrideVideoId": "yt:a1"},
+                     {"mainOverrideVideoId": None},
+                     {"courseCount": 2},
+                     {"courseCount": 1},
+                     {"note": "hi"},
+                     {"extras": [{"videoId": "yt:a2", "id": "yt:a2", "title": "A2",
+                                  "takesTurn": True}]},
+                     {"completed": True},
+                     {"completed": False}):
+            status, payload = srv.request("PATCH", f"/api/days/{DAY}", body)
+            assert status == 200, (body, payload)
+        status, payload = srv.request("PATCH", f"/api/days/{later}", {"trainWithPreviousDay": True})
+        assert status == 200, payload
+        status, payload = srv.request("POST", "/api/days/complete", {"date": DAY})
+        assert status == 200, payload
+        status, payload = srv.request("POST", "/api/days/swap", {"dateA": DAY, "dateB": later})
+        assert status == 200, payload
+        for ds, rec in srv.store()["days"].items():
+            assert not set(rec) & set(LEGACY_DAY_KEYS), (ds, rec)
+            assert not any("takesTurn" in e for e in rec.get("extras") or []), (ds, rec)

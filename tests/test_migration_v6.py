@@ -35,9 +35,11 @@ from datetime import date, timedelta
 from app import models
 from app.legacy_tracks import build_forward_schedule as build_schedule
 from app.migrations import migrate_history_into_days, run_migrations
-from app.schedule import playlist_progress, settled_of
+from app.schedule import playlist_progress
 from app.settle import settle_past
+from app.legacy_schedule import settled_of
 from tests.boot import Boot
+from tests.legacy_days import as_v9
 
 TODAY = date.today()
 S = -30                                   # 开练日 = 30 天前
@@ -324,6 +326,7 @@ def test_the_migrated_past_counts_like_any_other_custom_day():
         "id": "yt:LU", "title": "NEW LEVEL UP", "url": "", "videoIds": lu}
     before["tracks"]["B"]["rounds"][0]["queue"].append("yt:lu1")
     store, _ = _migrated(before)
+    as_v9(store, today=TODAY)       # v9 之后 `load_store` 读出来就是这个形状
     card = {c["id"]: c for c in playlist_progress(store)}["yt:LU"]
     assert (card["round"], card["done"], card["total"]) == (2, 0, 7)
 

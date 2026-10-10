@@ -13,7 +13,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from app import models
-from app.days_ops import override_day_course, swap_days
+from app.days_ops import override_day_course, set_course_count, set_rest, swap_days
 from app.schedule import (
     build_schedule,
     next_course,
@@ -23,6 +23,7 @@ from app.schedule import (
 )
 from app.settle import settle_past
 from tests.boot import Boot
+from tests.legacy_days import as_v9
 from tests.playlist_store import (
     TODAY,
     add_playlist,
@@ -112,6 +113,7 @@ def test_practice_from_anywhere_counts_and_the_plan_skips_it():
     rec(store, -2, status="rest", restReason="休息",
         extras=[{"videoId": "yt:a3", "id": "yt:a3", "title": "A3"}])
     rec(store, -1, status="rest", restReason="休息")
+    as_v9(store, today=TODAY)
     settle_past(store)
     assert ids(store, 0, 4) == ["yt:a1", "yt:a4", "yt:a1", "yt:a2"]
 
@@ -152,8 +154,10 @@ def test_today_checked_in_settles_and_tomorrow_is_the_next_course():
     store = new_store(0)
     add_playlist(store, "yt:PLA", [f"yt:a{i}" for i in range(1, 5)], days=True)
     rec(store, 0, completed=True, status="completed")
+    as_v9(store, today=TODAY)
     settle_past(store)
-    assert store["days"][d(0)]["settled"]["slots"] == [{"playlistId": "yt:PLA", "videoId": "yt:a1"}]
+    assert store["days"][d(0)]["plan"]["settled"] is True
+    assert store["days"][d(0)]["plan"]["slots"] == [{"playlistId": "yt:PLA", "videoId": "yt:a1"}]
     tomorrow = deepcopy(store)
     settle_past(tomorrow, today=TODAY + timedelta(days=1))
     assert ids(tomorrow, 0, 3) == ["yt:a1", "yt:a2", "yt:a3"]
@@ -205,6 +209,7 @@ def test_sequential_finishes_the_round_it_started_then_moves_on():
     started = two_playlists(start=-1, a=3, b=2)
     started["settings"]["scheduleMode"] = "sequential"
     rec(started, -1, mainOverrideVideoId="yt:b1", completed=True, status="completed")
+    as_v9(started, today=TODAY)
     settle_past(started)
     assert ids(started, 0, 4) == ["yt:b2", "yt:a1", "yt:a2", "yt:a3"]
 
@@ -225,6 +230,7 @@ def test_rest_moves_this_course_to_the_next_day():
     store = two_playlists()
     before = ids(store, 0, 5)
     rec(store, 0, status="rest", restReason="休息")
+    as_v9(store)
     assert ids(store, 0, 6) == ["rest", *before]
 
 
@@ -234,6 +240,7 @@ def test_merge_takes_the_next_course_too_and_pulls_the_rest_forward():
     store = two_playlists()
     before = ids(store, 0, 6)
     rec(store, 0, courseCount=2)
+    as_v9(store)
     got = courses(store, 0, 5)
     assert got[0][1] == tuple(before[:2])
     assert [c[0] for _d, c in got[1:]] == before[2:6]
@@ -243,47 +250,55 @@ def test_split_puts_the_second_course_back_on_the_next_day():
     """「拆开：今天只练一节，多出来的那节挪到明天。」"""
     store = two_playlists()
     rec(store, 0, courseCount=2)
+    as_v9(store)
     merged = courses(store, 0, 2)
-    store["days"][d(0)]["courseCount"] = 1
+    set_course_count(store, d(0), 1)
     assert ids(store, 0, 2) == [merged[0][1][0], merged[0][1][1]]
 
 
-def test_an_override_with_a_video_outside_every_followed_playlist_shifts_the_plan_one_day():
-    """§11 第 6 条：某个未来日子改主课视频为 HYROX → 那天显示 HYROX，FORGE / HIIT 顺延一天，
-    HYROX 不变成跟练中。按钮说明：「今天换个视频练，原来这节课挪到明天。」"""
+def test_an_override_with_a_video_outside_every_followed_playlist_keeps_every_playlist_in_order():
+    """§11 第 6 条：某个未来日子改主课视频为 HYROX → 那天显示 HYROX，HYROX 不变成跟练中。
+
+    P9 起：后面不顺延——2 天后占着 A 的位置换成 h1，a2 由 A 的下一个训练日（4 天后）接着排，
+    B 一格不动（P9 spec §3.3、§6 第 4 条）。"""
     store = two_playlists()
     add_playlist(store, "yt:PLH", ["yt:h1"], following=False)
-    before = ids(store, 0, 6)
     override_day_course(store, d(2), "yt:h1")
-    assert ids(store, 0, 7) == [before[0], before[1], "yt:h1", *before[2:6]]
+    assert ids(store, 0, 7) == ["yt:a1", "yt:b1", "yt:h1", "yt:b2", "yt:a2", "yt:b3", "yt:a3"]
     assert store["library"]["playlists"]["yt:PLH"]["following"] is False
     assert "yt:PLH" not in store["settings"]["playlistOrder"]
 
 
 def test_an_override_with_a_followed_course_keeps_it_off_every_other_future_day():
-    """§4.5：视频属于跟练中的片单，在这一天过去之前，其他未来日子不再排它——前面的也不排。"""
+    """§4.5：视频属于跟练中的片单，在这一天过去之前，其他未来日子不再排它——前面的也不排。
+
+    P9 起：4 天后排了 a2（自选视频），2 天后的 A 让开它排 a3；4 天后占着 A 的位置，后面不
+    顺延，6 天后 A 排 a4（P9 spec §2.2 第 3 条、§3.3）。"""
     store = two_playlists()
     override_day_course(store, d(4), "yt:a2")
     got = ids(store, 0, 8)
     assert got[4] == "yt:a2"
     assert got.count("yt:a2") == 1, got
-    assert got == ["yt:a1", "yt:b1", "yt:a3", "yt:b2", "yt:a2", "yt:a4", "yt:b3", "yt:a5"]
+    assert got == ["yt:a1", "yt:b1", "yt:a3", "yt:b2", "yt:a2", "yt:b3", "yt:a4", "yt:b4"]
 
 
 def test_an_override_that_passes_checked_in_is_practised_and_not_scheduled_again():
+    """P9 起：今天 a3 占着 A 的位置，明天轮到 B（P9 spec §3.3）。"""
     store = two_playlists(start=0)
     override_day_course(store, d(0), "yt:a3")
-    store["days"][d(0)].update(completed=True, status="completed")
+    store["days"][d(0)].update(completed=True)
     settle_past(store)
     tomorrow = deepcopy(store)
     settle_past(tomorrow, today=TODAY + timedelta(days=1))
     got = ids(tomorrow, 0, 8)
     assert got.count("yt:a3") == 1, got
-    assert got[:6] == ["yt:a3", "yt:a1", "yt:b1", "yt:a2", "yt:b2", "yt:a4"]
+    assert got[:6] == ["yt:a3", "yt:b1", "yt:a1", "yt:b2", "yt:a2", "yt:b3"]
 
 
 def test_an_override_that_passes_unchecked_is_scheduled_again():
-    """§4.5：「这天过去了还没练，它会重新被排。」"""
+    """§4.5：「这天过去了还没练，它会重新被排。」
+
+    P9 起：今天 a3 占着 A 的位置、后面不顺延；没打卡，a3 回到它在 A 里的位置（P9 spec §3.3）。"""
     store = two_playlists(start=0)
     override_day_course(store, d(0), "yt:a3")
     settle_past(store)
@@ -293,14 +308,16 @@ def test_an_override_that_passes_unchecked_is_scheduled_again():
     got = ids(tomorrow, 0, 8)
     assert got[0] == "yt:a3"
     assert got[1:].count("yt:a3") == 1, got              # 回到它在 A 里的位置
-    assert got[1:6] == ["yt:a1", "yt:b1", "yt:a2", "yt:b2", "yt:a3"]
+    assert got[1:6] == ["yt:b1", "yt:a1", "yt:b2", "yt:a2", "yt:b3"]
+    assert got[6] == "yt:a3"
 
 
 def test_overriding_a_merged_day_drops_the_merge():
     store = two_playlists()
     rec(store, 0, courseCount=2)
+    as_v9(store)
     override_day_course(store, d(0), "yt:b5")
-    assert "courseCount" not in store["days"][d(0)]
+    assert len(store["days"][d(0)]["plan"]["slots"]) == 1
     assert courses(store, 0, 1)[0][1] == ("yt:b5",)
 
 
@@ -333,23 +350,26 @@ def test_swapping_a_rest_day_with_a_workout_changes_only_those_two_days():
     一节不变）。位置跟着课走的话，中间那几天轮到的片单会错开一位。"""
     store = two_playlists()
     rec(store, 1, status="rest", restReason="休息")
+    as_v9(store)
     _swap_leaves_other_days(store, 1, 2)
     assert build_schedule(store)[2]["kind"] == "rest"
     far = two_playlists()
     rec(far, 5, status="rest", restReason="休息")
+    as_v9(far)
     _swap_leaves_other_days(far, 1, 5)
     far2 = two_playlists()
     rec(far2, 1, status="rest", restReason="休息")
+    as_v9(far2)
     _swap_leaves_other_days(far2, 1, 6, span=12)
 
 
 def test_a_rest_after_a_swap_still_moves_the_swapped_course_on():
     """P4 那条 bug（交换过的日子没法顺延，课被丢掉或者排两次）在新模型里的样子：交换出来的
-    课是那天的改主课视频，那天改成休息，它就回到排课里，一节不丢、不重复。另一天交换出来的
-    课还钉在它自己的日子上。"""
+    课是那天手动行里的一节（P9 起交换把两天写成手动行，spec §3.1），那天改成休息，它就回到
+    排课里，一节不丢、不重复。另一天交换出来的课还钉在它自己的日子上。"""
     store = two_playlists()
     swap_days(store, d(1), d(2))                          # 1: a2，2: b1
-    rec(store, 1, status="rest", restReason="休息")
+    set_rest(store, d(1), "休息")
     got = ids(store, 0, 8)
     assert got[:4] == ["yt:a1", "rest", "yt:b1", "yt:a2"], got
     assert all(got.count(v) == 1 for v in got if v != "rest"), got

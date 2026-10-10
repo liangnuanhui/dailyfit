@@ -20,6 +20,7 @@ from pathlib import Path
 from app import models
 from app.settle import settle_past
 from tests.boot import Boot
+from tests.legacy_days import as_v9
 from tests.playlist_store import ids, rec, two_playlists
 
 
@@ -67,6 +68,7 @@ def test_a_rest_and_a_merge_keep_their_meaning_in_sequential():
     store["settings"]["scheduleMode"] = "sequential"
     rec(store, 1, status="rest", restReason="休息")
     rec(store, 3, courseCount=2)
+    as_v9(store)
     got = ids(store, 0, 5)
     assert got[:3] == ["yt:a1", "rest", "yt:a2"]
     assert got[3:] == ["yt:a3", "yt:b2"]          # 并课那天是 a3 + b1

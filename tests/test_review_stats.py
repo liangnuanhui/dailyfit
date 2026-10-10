@@ -74,13 +74,17 @@ def _store() -> dict:
 
 
 def _custom(store: dict, i: int, vid: str, *, completed: bool = True) -> None:
-    store["days"][_d(i)] = {"date": _d(i), "mainOverrideVideoId": vid,
-                            "completed": completed, "extras": [], "note": ""}
+    # 改主课视频的一天（v9 起是一行 `kind: custom` 的手动 plan，P9 spec §3.3）。
+    store["days"][_d(i)] = {"date": _d(i), "completed": completed, "extras": [], "note": "",
+                            "plan": {"kind": "custom", "turns": 0, "manual": True,
+                                     "slots": [{"playlistId": None, "videoId": vid}]}}
 
 
 def _rest(store: dict, i: int, *, extras: list | None = None) -> None:
-    store["days"][_d(i)] = {"date": _d(i), "status": "rest", "completed": False,
-                            "note": "", "extras": list(extras or [])}
+    store["days"][_d(i)] = {"date": _d(i), "completed": False,
+                            "note": "", "extras": list(extras or []),
+                            "plan": {"kind": "rest", "slots": [], "turns": 0,
+                                     "restReason": "休息", "manual": True}}
 
 
 def _five(**kw) -> dict:
@@ -240,7 +244,7 @@ def test_a_day_with_no_record_at_all_is_a_gap_day_with_no_rest():
     _custom(store, 0, "yt:v1")
     _custom(store, 2, "yt:v2")
     settle_past(store, today=START + timedelta(days=3))
-    store["days"][_d(1)]["settled"] = {"kind": "empty", "slots": []}
+    store["days"][_d(1)]["plan"] = {"kind": "empty", "slots": [], "settled": True}
     assert _gaps(store, day=3) == [
         {"start": _d(1), "end": _d(1), "days": 1, "restDays": 0, "open": False}]
 

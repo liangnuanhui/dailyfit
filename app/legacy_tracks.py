@@ -19,16 +19,14 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Any
 
+from app.legacy_schedule import course_count, is_rest, settled_of
 from app.schedule import (
-    course_count,
     day_record,
     extras_view,
     fmt_date_cn,
     is_completed,
-    is_rest,
     main_display_label,
     parse_date,
-    settled_of,
     video_view,
 )
 
