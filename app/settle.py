@@ -32,8 +32,8 @@ from app.schedule import (
     build_forward_schedule,
     is_completed,
     parse_date,
-    settled_of,
 )
+from app.legacy_schedule import settled_of  # 临时：Task 5 删掉
 
 
 class SettledDayError(Exception):

@@ -43,7 +43,8 @@ from app.days_ops import (
 )
 from app.models import ensure_day, load_store, save_store
 from app.payloads import state_payload
-from app.schedule import build_schedule, find_day, settled_of
+from app.schedule import build_schedule, find_day
+from app.legacy_schedule import settled_of  # 临时：Task 7 删掉
 from app.settle import PLAN_KEYS, SettledDayError, settle_past
 
 router = APIRouter(tags=["days"], dependencies=[Depends(require_auth)])

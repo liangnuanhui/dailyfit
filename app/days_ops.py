@@ -11,15 +11,14 @@ from app.keywords import refine_keywords
 from app.settle import SettledDayError, is_settled
 from app.schedule import (
     build_schedule,
-    extra_turns,
     extra_video_id,
     fetch_and_fill_extra,
     find_day,
     hydrate_extra,
     ensure_extra_duration,
     parse_date,
-    settled_turns,
 )
+from app.legacy_schedule import extra_turns, settled_turns  # 临时：Task 6 删掉
 
 
 class DuplicateExtra(ValueError):
