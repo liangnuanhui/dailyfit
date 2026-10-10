@@ -819,3 +819,97 @@ def test_swapping_a_day_that_holds_a_moved_in_extra_keeps_the_rotation():
     before = ids(store, 4, 15)
     swap_days(store, d(0), d(3))
     assert ids(store, 4, 15) == before
+
+
+# ---------------------------------------------------------------------------
+# 复核补的三条
+# ---------------------------------------------------------------------------
+
+
+def test_deleting_a_moved_extra_from_a_real_past_day_keeps_its_record():
+    """P5「过去不许改写」：真正过去的日子上删掉一条占位加练，改的是「那天练了什么」的
+    记录，允许；但它的 `settled.turns` 一格不动——否则今天以后整张日历错一位，
+    界面上没有任何办法恢复。只有已固定的今天和没固定的日子才还轮转位。"""
+    def seed() -> None:
+        s = two_playlists(start=-4, a=20, b=20)
+        rec(s, -4, status="completed", completed=True, completedAt=f"{d(-4)}T09:00:00")
+        rec(s, -3, mainOverrideVideoId="yt:a9", status="completed", completed=True,
+            completedAt=f"{d(-3)}T09:00:00",
+            extras=[{"videoId": "yt:b1", "id": "yt:b1", "title": "B1",
+                     "durationSec": 600, "takesTurn": True}])
+        _seed(s)
+    with Boot(seed=seed) as app:
+        before = app.store()
+        fixed = settled_of(before["days"][d(-3)])
+        assert fixed == {"kind": "custom", "slots": [], "turns": 1}, fixed
+
+        def rotation(store: dict) -> list:
+            rows = {r["date"]: r for r in build_schedule(store)}
+            return [rows[d(n)]["playlistId"] for n in range(20)]
+        future = rotation(before)
+
+        status, body = app.request("PATCH", f"/api/days/{d(-3)}", {"extras": []})
+        assert status == 200, (status, body.get("error"))
+        after = app.store()
+        assert after["days"][d(-3)]["extras"] == []
+        assert settled_of(after["days"][d(-3)]) == fixed
+        # 轮转一位不错。b1 那天没练了，它作为 B 的下一节排回来——和删任何一条过去的
+        # 加练一样，那是「那天练了什么」变了，不是过去被改写。
+        assert rotation(after) == future
+        assert _first_main(after, next(d(n) for n in range(20)
+                                       if rotation(after)[n] == "yt:PLB")) == "yt:b1"
+
+
+def test_settling_today_records_what_was_shown_at_check_in():
+    """固定下来的 = 打卡那一刻看到的。`settle_past` 原来只推到今天（`until=last`），
+    占位窗口跟着被截断：明天加练了今天本来的那节课，今天显示的是下一节，打卡后
+    固定下来的却是被占住的那节。"""
+    from app.settle import settle_past
+    store = two_playlists(start=-2, a=6, b=6)
+    for n in (-2, -1):
+        rec(store, n, status="completed", completed=True, completedAt=f"{d(n)}T09:00:00")
+    settle_past(store)
+    natural = _first_main(store, d(0))
+    rec(store, 1, extras=[{"videoId": natural, "id": natural, "title": "x",
+                           "durationSec": 600}])
+    shown = _first_main(store, d(0))
+    assert shown != natural, (shown, natural)
+
+    rec(store, 0, status="completed", completed=True, completedAt=f"{d(0)}T10:00:00")
+    settle_past(store)
+    assert settled_of(store["days"][d(0)])["slots"][0]["videoId"] == shown
+
+
+def test_adding_a_days_own_main_as_its_extra_refuses():
+    """把这天自己的主课加成这天的加练：原来主课会被换成下一节（加练被占住了）。
+    409「这节课就是这天的主课」，一个字节不落库。"""
+    def seed() -> None:
+        s = two_playlists(start=-2, a=20, b=20)
+        for n in (-2, -1):
+            rec(s, n, status="completed", completed=True, completedAt=f"{d(n)}T09:00:00")
+        _seed(s)
+    with Boot(seed=seed) as app:
+        before = app.store()
+        main = _first_main(before, d(0))
+        status, body = app.request("PATCH", f"/api/days/{d(0)}", {"addExtra": {
+            "videoId": main, "id": main, "title": main.upper(), "durationSec": 600}})
+        assert status == 409, (status, body.get("error"))
+        assert body["error"] == "这节课就是这天的主课", body
+        assert app.store() == before
+
+
+def test_moving_a_video_onto_a_day_whose_main_is_that_video_refuses():
+    """`train_with_previous_day` 写加练走的是 `_add_library_extra`，同一条规矩：两天钉着
+    同一个视频（各改了一次主课视频），后一天挪到前一天 → 409，不落库。"""
+    def seed() -> None:
+        s = two_playlists(start=-1, a=20, b=20)
+        _pinned(s, 0, "yt:a9", takes_turn=False)
+        _pinned(s, 1, "yt:a9", takes_turn=False)
+        _seed(s)
+    with Boot(seed=seed) as app:
+        before = app.store()
+        status, body = app.request("PATCH", f"/api/days/{d(1)}",
+                                   {"trainWithPreviousDay": True})
+        assert status == 409, (status, body.get("error"))
+        assert body["error"] == "这节课就是这天的主课", body
+        assert app.store() == before

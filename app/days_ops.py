@@ -26,12 +26,29 @@ class DuplicateExtra(ValueError):
     pass
 
 
+def _refuse_the_days_own_main(store: dict[str, Any], date_str: str, vid: str | None,
+                              row: dict[str, Any] | None = None) -> None:
+    """加练不许是这一天自己的主课（任意一节）。
+
+    未来日子上的加练会被引擎先占住（``start_simulating``），于是这一天的主课被换成下一节：
+    用户想「这节再练一遍」，结果主课悄悄变了。``row`` 不给就现算一遍日历。
+    """
+    if not vid:
+        return
+    if row is None:
+        row = find_day(build_schedule(store), date_str)
+    mains = {(m.get("video") or {}).get("id") for m in (row or {}).get("mains") or []}
+    if vid in mains:
+        raise DuplicateExtra("这节课就是这天的主课")
+
+
 def replace_day_extras(store: dict[str, Any], extras: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
     """Replace extras with library/title hydration only — never hit YouTube."""
     return [ensure_extra_duration(hydrate_extra(store, ex)) for ex in extras or []]
 
 
-def give_back_extra_turns(day: dict[str, Any], previous: list[dict[str, Any]] | None) -> None:
+def give_back_extra_turns(day: dict[str, Any], previous: list[dict[str, Any]] | None,
+                          date_str: str) -> None:
     """整份替换加练之后，对一遍占位加练（``takesTurn``）的账。
 
     ``takesTurn`` 只有 ``train_with_previous_day`` 能写上：新列表里一条加练要保住它，
@@ -39,7 +56,12 @@ def give_back_extra_turns(day: dict[str, Any], previous: list[dict[str, Any]] | 
     整份列表（每条都原样带着 ``takesTurn``），所以正常删除走到这里只会「少」不会「多」。
 
     少掉的那几条，还回它们带走的轮转位：没固定的日子什么都不用做（引擎每次重推都现数）；
-    已固定的日子 ``settled.turns`` 照记录走，得在这里减掉，减到 0 为止。
+    **已固定的今天** ``settled.turns`` 照记录走，得在这里减掉，减到 0 为止。
+
+    **真正过去的日子不还**（P5「过去不许改写」）：在那天删掉这条加练，改的是「那天练了
+    什么」的记录，照样允许；但那天在轮转里占了几个位置是历史，``settled.turns`` 一格
+    不动——减了它，今天以后整张日历错一位，界面上没有任何办法恢复。和 P8 的
+    ``_can_recount`` 同一条边：今天在明天到来之前都还在发生，过去不是。
     """
     owed: dict[str, int] = {}
     for e in previous or []:
@@ -56,7 +78,7 @@ def give_back_extra_turns(day: dict[str, Any], previous: list[dict[str, Any]] | 
             e.pop("takesTurn", None)
     released = sum(owed.values())
     settled = day.get("settled")
-    if released and isinstance(settled, dict):
+    if released and isinstance(settled, dict) and date_str == date.today().isoformat():
         settled["turns"] = max(0, settled_turns(settled) - released)
 
 
@@ -74,6 +96,10 @@ def add_day_extra(store: dict[str, Any], date_str: str, extra: dict[str, Any] | 
         for existing in day.get("extras") or []:
             if extra_video_id(existing) == vid:
                 raise DuplicateExtra("该视频已加练")
+        # 只管没固定的日子：已固定的日子主课照记录出，加练换不掉它；在过去的记录上补一条
+        # 「这节又练了一遍」是 P5 §6 允许的。
+        if not is_settled(store, date_str):
+            _refuse_the_days_own_main(store, date_str, vid)
     day.setdefault("extras", []).append(filled)
     if vid and filled.get("title") and not _looks_like_url_title(filled.get("title")):
         lib = store.setdefault("library", {}).setdefault("videos", {})
@@ -245,7 +271,7 @@ def train_with_previous_day(store: dict[str, Any], date_str: str) -> str:
         vid = (row["mains"][0].get("video") or {}).get("id")
         if not vid:
             raise ValueError("这天没有课可以挪")
-        _add_library_extra(store, tdate, vid, takes_turn=True)
+        _add_library_extra(store, tdate, vid, takes_turn=True, target=target)
         settled = (store.get("days") or {})[tdate].get("settled")
         if isinstance(settled, dict):
             # 目标日是已打卡的今天：它的轮转账照固定记录走，得在记录上 +1。
@@ -267,7 +293,7 @@ def train_with_previous_day(store: dict[str, Any], date_str: str) -> str:
     vid = (store.get("days") or {}).get(date_str, {}).get("mainOverrideVideoId")
     if not vid:
         raise ValueError("这天没有课可以挪")
-    _add_library_extra(store, tdate, vid)
+    _add_library_extra(store, tdate, vid, target=target)
     _shift_pinned_block(store, date_str)
     return tdate
 
@@ -286,15 +312,22 @@ def _previous_training_day(rows: list[dict[str, Any]], date_str: str) -> dict[st
 
 
 def _add_library_extra(store: dict[str, Any], date_str: str, vid: str,
-                       takes_turn: bool = False) -> None:
+                       takes_turn: bool = False,
+                       target: dict[str, Any] | None = None) -> None:
     """把片库里的一个视频记成这一天的加练。**只查片库，不联网。**
 
     ``takes_turn``：这条加练带走一个轮转位（见 ``train_with_previous_day``）。
+    ``target``：这一天的日历行，调用方手上已经有了，省一次重推。
+
+    挪进来的视频照理不会是目标日的主课（引擎把钉死的视频占住了），但两天各改主课视频
+    改成同一个时就会是——和 ``add_day_extra`` 同一条规矩，拒绝。两道检查都在写任何
+    东西之前，`raise` 之后整次请求不落库。
     """
     day = ensure_day(store, date_str)
     for existing in day.get("extras") or []:
         if extra_video_id(existing) == vid:
             raise DuplicateExtra("那一天已经加练过这个视频了")
+    _refuse_the_days_own_main(store, date_str, vid, target)
     extra = ensure_extra_duration(hydrate_extra(store, {"videoId": vid, "id": vid}))
     if takes_turn:
         extra["takesTurn"] = True

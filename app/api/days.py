@@ -170,8 +170,9 @@ def patch_day(
     if "extras" in data:
         previous_extras = day.get("extras") or []
         day["extras"] = replace_day_extras(store, data["extras"] or [])
-        # 删掉一条「放在前一天训练」挪来的加练 = 撤销那次挪动：它带走的轮转位还回去。
-        give_back_extra_turns(day, previous_extras)
+        # 删掉一条「放在前一天训练」挪来的加练 = 撤销那次挪动：它带走的轮转位还回去
+        # （真正过去的日子不还，P5「过去不许改写」）。
+        give_back_extra_turns(day, previous_extras, date_str)
     if "completed" in data:
         day["completed"] = bool(data["completed"])
         if day["completed"]:
