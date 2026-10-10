@@ -240,3 +240,98 @@ def test_legacy_day_keys_are_ignored_by_the_new_engine():
     rows = build_schedule(store)
     assert rows[1]["kind"] == "workout" and rows[1]["main"]["id"] == "yt:a1"
 
+
+def test_override_keeps_the_turn_and_the_displaced_course_comes_back_later():
+    """spec §3.3 / §6 第 4 条：改了 25 号的课，26 号起一格不顺延。"""
+    from app.days_ops import override_day_course
+
+    store = base_store()
+    before = build_schedule(store)
+    override_day_course(store, "2026-07-25", "yt:x1")
+    after = build_schedule(store)
+    assert after[1]["main"]["id"] == "yt:x1" and after[1]["turns"] == 1
+    assert after[2]["main"]["id"] == before[2]["main"]["id"]      # 26 号 b2 不动
+    assert after[3]["main"]["id"] == "yt:a1"                      # a1 排到 A 的下一个训练日
+
+
+def test_rest_then_unrest_returns_to_auto():
+    from app.days_ops import clear_rest, set_rest
+
+    store = base_store()
+    before = build_schedule(store)
+    set_rest(store, "2026-07-25", "外出")
+    assert build_schedule(store)[2]["main"]["id"] == "yt:a1"
+    clear_rest(store, "2026-07-25")
+    assert "plan" not in store["days"]["2026-07-25"]
+    assert build_schedule(store)[:6] == before[:6]
+
+
+def test_replacing_extras_drops_a_stale_takes_turn():
+    """开着旧页面的客户端会把 v9 之前的 `takesTurn` 原样发回来；留着它，下次读取就会让 v9
+    迁移重跑（`has_legacy_day_fields`）。P9 起它什么都不表示，摘掉（P9 裁定 D5）。"""
+    from app.days_ops import replace_day_extras
+
+    out = replace_day_extras(base_store(), [
+        {"videoId": "yt:a1", "id": "yt:a1", "title": "A1", "takesTurn": True}])
+    assert "takesTurn" not in out[0]
+
+
+# ---------------------------------------------------------------------------
+# N2（`docs/plans/2026-10-10-n2-swap-across-rounds.md`）：P9 之后是绿的
+# ---------------------------------------------------------------------------
+
+
+def test_swapping_across_a_round_is_its_own_undo():
+    """N2 复现一（原 `test_known_bug_swapping_across_a_round_is_not_its_own_undo`）。
+
+    rotate，A 有 7 节、B 有 5 节：3 天后是 B 这一遍的 b2，13 天后是下一遍的 b2。2 天后和
+    13 天后交换两次，日历应该回到原样；只交换一次，除了这两天别的日子一节都不变（P6 §4.5
+    修订框）。P9 之前交换把两天钉成改主课视频、进入推算时不分遍数先记成练过，3 天后起 B
+    整串后错一位。P9：交换先冻结整段（spec §3.1），从片单排出来的课不算「后面占住的」
+    （spec §2.2 第 3 条）。"""
+    from app.days_ops import swap_days
+
+    store = two_playlists(start=0, a=7, b=5)
+    before = ids(store, 0, 16)
+    assert before[13] == "yt:b2" and before[3] == "yt:b2", before
+    swap_days(store, d(2), d(13))
+    once = ids(store, 0, 16)
+    expected = list(before)
+    expected[2], expected[13] = before[13], before[2]
+    assert once == expected, f"\n期望 {expected}\n实际 {once}"
+    swap_days(store, d(2), d(13))
+    assert ids(store, 0, 16) == before
+
+
+def test_swapping_two_far_days_in_sequential_mode_leaves_today_alone():
+    """N2 复现二（原 `test_known_bug_swapping_two_far_days_in_sequential_mode_reorders_from_today`）。
+
+    sequential：今天起 A 的 7 节、再 B 的 5 节。把 8、9 天后的 b2、b3 互换，今天照旧练 A，
+    除了这两天一节都不变。P9 之前两节都被预记成「练过」，B 在 `candidates()` 眼里成了
+    「这一遍已经开了头」，今天就从 A 跳到 B。"""
+    from app.days_ops import swap_days
+
+    store = two_playlists(start=0, a=7, b=5)
+    store["settings"]["scheduleMode"] = "sequential"
+    before = ids(store, 0, 14)
+    assert before[0] == "yt:a1" and before[8] == "yt:b2", before
+    swap_days(store, d(8), d(9))
+    expected = list(before)
+    expected[8], expected[9] = before[9], before[8]
+    assert ids(store, 0, 14) == expected
+
+
+def test_swapping_across_a_round_leaves_the_days_before_alone():
+    """P9 裁定 D1 的精确化为什么必要。rotate，A 7 节、B 5 节：1、3 天后是 b1、b2，11 天后是
+    下一遍的 b1。4 天后 ↔ 11 天后交换：冻结 4–11 天后之后，下一遍的 b1 被换到了 4 天后。
+    要是手动行里从片单排出来的课也算「后面占住的」，1 天后就会让开 b1、改排 b2——交换改到了
+    这一段之前的日子。只有自选视频和加练占位，这两天之外一节都不变。"""
+    from app.days_ops import swap_days
+
+    store = two_playlists(start=0, a=7, b=5)
+    before = ids(store, 0, 16)
+    assert before[1] == "yt:b1" and before[3] == "yt:b2" and before[11] == "yt:b1", before
+    swap_days(store, d(4), d(11))
+    expected = list(before)
+    expected[4], expected[11] = before[11], before[4]
+    assert ids(store, 0, 16) == expected

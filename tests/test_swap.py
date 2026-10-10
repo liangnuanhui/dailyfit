@@ -6,6 +6,7 @@
 
 from app.days_ops import swap_days
 from app.schedule import build_schedule, find_day
+from tests.legacy_days import as_v9
 from tests.test_schedule import base_store
 
 
@@ -26,6 +27,7 @@ def test_swap_with_rest():
     store["days"]["2026-07-25"] = {"date": "2026-07-25", "status": "rest", "restReason": "外出",
                                    "mainOverrideVideoId": None, "extras": [], "completed": False,
                                    "completedAt": None, "note": ""}
+    as_v9(store)
     swap_days(store, "2026-07-24", "2026-07-25")
     after = build_schedule(store)
     assert after[0]["kind"] == "rest" and after[0]["date"] == "2026-07-24"
@@ -54,6 +56,7 @@ def test_notes_and_extras_stay_on_their_date():
 def test_swapping_a_merged_day_is_refused_with_a_clear_message():
     store = base_store()
     store["days"]["2026-07-25"] = {"date": "2026-07-25", "courseCount": 2}
+    as_v9(store)
     try:
         swap_days(store, "2026-07-25", "2026-07-27")
     except ValueError as e:
@@ -68,3 +71,51 @@ def test_swapping_a_day_with_itself_is_refused():
     except ValueError:
         return
     raise AssertionError("expected swap to be refused")
+
+
+def test_swapping_a_workout_with_a_rest_day_leaves_the_days_between_alone():
+    """spec §2.3：24 号（b1）和 27 号的休息交换，25、26 号一格不动。"""
+    store = base_store()
+    store["days"]["2026-07-27"] = {"date": "2026-07-27", "plan": {
+        "kind": "rest", "slots": [], "turns": 0, "restReason": "外出", "manual": True}}
+    before = build_schedule(store)
+    swap_days(store, "2026-07-24", "2026-07-27")
+    after = build_schedule(store)
+    assert after[0]["kind"] == "rest" and after[0]["restReason"] == "外出"
+    assert after[3]["main"]["id"] == "yt:b1"
+    assert [r["main"]["id"] for r in after[1:3]] == [r["main"]["id"] for r in before[1:3]]
+    assert [r["main"]["id"] for r in after[4:8]] == [r["main"]["id"] for r in before[4:8]]
+
+
+def test_swap_marks_both_days_manual_and_keeps_turns_on_the_dates():
+    store = base_store()
+    store["days"]["2026-07-27"] = {"date": "2026-07-27", "plan": {
+        "kind": "rest", "slots": [], "turns": 0, "manual": True, "restReason": "休息"}}
+    swap_days(store, "2026-07-24", "2026-07-27")
+    a, b = store["days"]["2026-07-24"]["plan"], store["days"]["2026-07-27"]["plan"]
+    assert a["manual"] and b["manual"]
+    assert a["turns"] == 1 and b["turns"] == 0
+
+
+def test_swap_writes_no_legacy_key():
+    from app.plan import LEGACY_DAY_KEYS
+
+    store = base_store()
+    swap_days(store, "2026-07-24", "2026-07-26")
+    for ds in ("2026-07-24", "2026-07-26"):
+        assert not set(store["days"][ds]) & set(LEGACY_DAY_KEYS)
+
+
+def test_swap_freezes_the_days_between_and_only_swaps_the_ends():
+    """spec §3.1（P9 裁定 D2）：交换 a ↔ b 先把 a 到 b 之间每一天照此刻显示的写成手动行，
+    再只换两端。24（b1）↔ 27（a2）：25、26 号冻结成 a1、b2，28 号起照旧自动排。"""
+    store = base_store()
+    swap_days(store, "2026-07-24", "2026-07-27")
+    days = store["days"]
+    for ds, vid in (("2026-07-25", "yt:a1"), ("2026-07-26", "yt:b2")):
+        assert days[ds]["plan"]["manual"] is True, days[ds]
+        assert [s["videoId"] for s in days[ds]["plan"]["slots"]] == [vid]
+    assert "plan" not in days.get("2026-07-28", {})
+    after = build_schedule(store)
+    assert [r["main"]["id"] for r in after[:6]] == ["yt:a2", "yt:a1", "yt:b2", "yt:b1",
+                                                  "yt:b1", "yt:a1"]
