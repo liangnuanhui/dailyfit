@@ -545,9 +545,6 @@ def ensure_day(store: dict[str, Any], date_str: str) -> dict[str, Any]:
     if date_str not in days:
         days[date_str] = {
             "date": date_str,
-            "status": "planned",
-            "restReason": "",
-            "mainOverrideVideoId": None,
             "extras": [],
             "completed": False,
             "completedAt": None,
