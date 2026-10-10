@@ -331,7 +331,7 @@ def _swap_leaves_other_days(store: dict, a: int, b: int, span: int = 10) -> None
 
 
 def test_swapping_two_courses_of_different_playlists_changes_only_those_two_days():
-    """「拖到另一天：两天的课互换。」"""
+    """「和这天交换：两天的课互换，别的日子不变。」"""
     _swap_leaves_other_days(two_playlists(), 0, 1)
     _swap_leaves_other_days(two_playlists(), 1, 6)
 

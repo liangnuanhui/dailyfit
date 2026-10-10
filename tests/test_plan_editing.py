@@ -163,7 +163,7 @@ def test_every_button_that_moves_the_plan_says_what_it_does():
     assert 'data-act="merge-into-prev"' in drawer
     assert '"放在前一天训练"' in drawer
     assert "这节课挪到前一天一起练，后面的课都提前一天。" in drawer
-    assert "拖到另一天：两天的课互换" in drawer
+    assert "拖到另一天：交换或插入" in drawer
     assert "跳过今日课" not in drawer and "rest-skip" not in drawer
 
 
@@ -235,3 +235,41 @@ def test_the_button_hides_when_the_two_days_would_pass_ten_courses():
     merge = _js().split("function mergeTargetOf(")[1].split("\n  }\n")[0]
     assert "mainsOf(r).length + moving > 10" in merge
     assert 'r.kind === "workout" && mainsOf(r).length >= 10' not in merge
+
+
+# ---------------------------------------------------------------------------
+# P9-C：放下之后选「和这天交换」/「插到这天」，手动行上「恢复自动排课」
+# ---------------------------------------------------------------------------
+
+
+def test_dropping_or_picking_a_second_day_asks_swap_or_insert():
+    """P9 spec §6 第 1 条（用户裁定）：放下之后弹出两个按钮，手机上的「交换」模式点完两天
+    之后也弹出同样两个按钮——两条路都先 `askMove`，不再直接交换。"""
+    js = _js()
+    ask = js.split("function askMove(")[1].split("\n  function ")[0]
+    assert '>和这天交换</button>' in ask and 'data-move="swap"' in ask
+    assert '>插到这天</button>' in ask and 'data-move="insert"' in ask
+    assert "两天的课互换，别的日子不变。" in ask
+    assert "insertHint(from, to)" in ask
+    # 放下之后补发的 click 没有按下，不能把弹窗当成「点了遮罩」关掉。
+    assert "pressedOnWrap = e.target === wrap" in ask
+    assert "e.target === wrap && pressedOnWrap" in ask
+    bind = js.split("function bindCalInteractions()")[1].split("\n  function ")[0]
+    assert bind.count("await askMove(") == 2, "拖动和交换模式都要先问"
+    assert bind.count("moveDay(how, ") == 2
+    assert "swapDates" not in js and "askConfirm" not in js
+
+
+def test_insert_goes_to_the_insert_route_with_from_and_to():
+    """`POST /api/days/insert` 的请求体是 `{from, to}`（P9 spec §3.2，P9-B）；交换照旧
+    `{dateA, dateB}`。"""
+    move = _js().split("async function moveDay(")[1].split("\n  function ")[0]
+    assert '"/api/days/insert"' in move and '"/api/days/swap"' in move
+    assert "{ from, to }" in move and "{ dateA: from, dateB: to }" in move
+
+
+def test_the_insert_hint_says_which_way_the_days_between_move():
+    """「只写结果」：往前插，中间的课往后挪；往后插，往前挪；相邻两天和交换一样。"""
+    hint = _js().split("function insertHint(")[1].split("\n  function ")[0]
+    assert "的课各往后挪一天。" in hint and "的课各往前挪一天。" in hint
+    assert "from > to" in hint
