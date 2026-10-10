@@ -5,6 +5,7 @@ from pathlib import Path
 
 from app import db, models
 from app.migrations import STORE_VERSION
+from app.plan import is_recorded
 from app.settle import settle_past
 from tests.test_diff_render import _store
 
@@ -37,7 +38,7 @@ def test_settling_on_read_never_writes_the_db():
         store = _store()
         models.save_store(store, models.owner_user_id())
         loaded = models.load_store(models.owner_user_id())
-        assert any("settled" in rec for rec in loaded["days"].values()), "没固定"
+        assert any(is_recorded(rec) for rec in loaded["days"].values()), "没固定"
         conn = db.connect(models.DB_PATH)
         try:
             assert db.load_dump(conn, db.ensure_owner(conn)) == store
@@ -83,7 +84,7 @@ def test_fresh_dir_without_json_creates_empty_store():
 def test_save_updates_json_mirror():
     with sandbox():
         store = _store()
-        store["days"]["2026-08-01"] = {"date": "2026-08-01", "status": "planned",
+        store["days"]["2026-08-01"] = {"date": "2026-08-01",
                                        "extras": [], "note": "镜像检查"}
         models.save_store(store, models.owner_user_id())
         mirrored = json.loads(models.STORE_PATH.read_text(encoding="utf-8"))

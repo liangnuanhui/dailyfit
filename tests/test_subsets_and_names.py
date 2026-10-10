@@ -31,6 +31,7 @@ from app.schedule import (
     today_stats,
 )
 from tests.boot import Boot, ab_store
+from tests.legacy_days import as_v9
 from tests.playlist_store import add_playlist, d, ids, new_store, rec, two_playlists
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -70,6 +71,7 @@ def test_rechecking_brings_the_practised_record_straight_back():
     store["library"]["playlists"]["yt:PLB"]["following"] = False
     # 昨天练的是 A Day1（写成「改主课视频」，这样取消勾选之后这一天不会跟着重排）
     rec(store, -1, completed=True, status="completed", mainOverrideVideoId="yt:a1")
+    as_v9(store)
     before = _card(store, "yt:PLA")
     assert (before["done"], before["total"]) == (1, 4)
 
@@ -331,6 +333,7 @@ def test_a_day_whose_video_was_changed_still_counts_as_a_course_practised():
     （`kind == "custom"`）一节都不算——线上 16 天是这样练的，一天都没被数进去。"""
     store = two_playlists(-1, a=5, b=5)
     rec(store, -1, completed=True, status="completed", mainOverrideVideoId="yt:a3")
+    as_v9(store)
     sched = build_schedule(store)
     row = next(r for r in sched if r["date"] == d(-1))
     assert row["kind"] == "custom" and row["completed"]

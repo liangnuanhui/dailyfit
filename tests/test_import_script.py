@@ -45,7 +45,7 @@ def _v1(day: str, title: str) -> dict:
     return {"version": 1, "settings": {},
             "library": {"videos": {"a1": {"id": "a1", "title": title}}, "playlists": {}},
             "tracks": {"A": {"id": "A", "name": "甲", "queue": ["a1"], "cursor": 0}},
-            "days": {day: {"date": day, "status": "planned"}}}
+            "days": {day: {"date": day}}}
 
 
 def test_import_refreshes_json_mirror_next_to_db():

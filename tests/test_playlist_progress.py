@@ -39,6 +39,7 @@ from app.schedule import (
     practiced_counts,
 )
 from app.settle import settle_past
+from tests.legacy_days import as_v9
 
 ROOT = Path(__file__).resolve().parents[1]
 START = date(2026, 7, 1)
@@ -81,8 +82,9 @@ def _store() -> dict:
 
 def _custom(store: dict, i: int, vid: str, *, completed: bool = True) -> None:
     """一个自选视频的日子（改主课视频）。"""
-    store["days"][_d(i)] = {"date": _d(i), "mainOverrideVideoId": vid,
-                            "completed": completed, "extras": [], "note": ""}
+    store["days"][_d(i)] = {"date": _d(i), "completed": completed, "extras": [], "note": "",
+                            "plan": {"kind": "custom", "turns": 0, "manual": True,
+                                     "slots": [{"playlistId": None, "videoId": vid}]}}
 
 
 def _five() -> dict:
@@ -177,7 +179,7 @@ def test_a_duplicate_id_in_a_playlist_is_one_course():
 def test_an_extra_on_a_rest_day_counts_without_any_main_course():
     """「加了就算」：休息日有加练就算练过（`build_forward_schedule` 的 `rest_row`）。"""
     store = _five()
-    store["days"][_d(0)] = {"date": _d(0), "status": "rest",
+    store["days"][_d(0)] = {"date": _d(0), "plan": {"kind": "rest", "slots": [], "turns": 0, "restReason": "休息", "manual": True},
                             "completed": False, "note": "",
                             "extras": [{"videoId": "yt:v2", "title": "x"}]}
     assert practiced_counts(build_schedule(store))["yt:v2"] == 1
@@ -186,7 +188,7 @@ def test_an_extra_on_a_rest_day_counts_without_any_main_course():
 
 def test_extras_are_recognised_in_every_shape_extra_video_id_accepts():
     store = _five()
-    store["days"][_d(0)] = {"date": _d(0), "status": "rest",
+    store["days"][_d(0)] = {"date": _d(0), "plan": {"kind": "rest", "slots": [], "turns": 0, "restReason": "休息", "manual": True},
                             "completed": False, "note": "", "extras": [
                                 {"videoId": "yt:v1"},
                                 {"id": "yt:v2"},
@@ -226,16 +228,17 @@ def test_every_course_of_a_merged_day_counts():
     _playlist(store, "yt:P", "P", ["yt:p1", "yt:p2", "yt:p3"], following=True)
     store["days"][_d(0)] = {"date": _d(0), "courseCount": 2, "completed": True,
                             "extras": [], "note": ""}
+    as_v9(store)
     assert _card(store, "yt:P")["done"] == 2
 
 
 def test_a_settled_day_counts_the_video_its_record_says_was_practised():
-    """P5-A：已固定的日子改主课只改那天的 `settled.slots[*].videoId`。"""
+    """P5-A：已固定的日子改主课只改那天的记录（P9 起是 `plan.slots[*].videoId`）。"""
     store = _store()
     _playlist(store, "yt:P", "P", ["yt:p1", "yt:p2"], following=True)
     store["days"][_d(0)] = {"date": _d(0), "completed": True, "extras": [], "note": ""}
     settle_past(store, today=START + timedelta(days=3))
-    store["days"][_d(0)]["settled"]["slots"][0]["videoId"] = "yt:p2"
+    store["days"][_d(0)]["plan"]["slots"][0]["videoId"] = "yt:p2"
     card = _card(store, "yt:P")
     assert [m["id"] for m in card["missing"]] == ["yt:p1"]
 

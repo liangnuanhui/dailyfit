@@ -456,6 +456,11 @@ def test_migrated_db_renders_the_same_calendar():
         # 重新排（P6 spec §4.2）——所以「迁移前」那一侧也先固定，比的是同一件事。
         from app.settle import settle_past
         before_store = copy.deepcopy(store)
+        # v9 之后 `load_store` 先跑 v9 迁移再固定过去：「迁移前」那一侧做同一件事。
+        from datetime import date
+
+        from tests.legacy_days import as_v9
+        as_v9(before_store, today=date.today())
         settle_past(before_store)
         before = render_lines(before_store)
 

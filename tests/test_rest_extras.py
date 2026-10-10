@@ -10,17 +10,17 @@ from app.schedule import (
     review_weeks,
 )
 
+from tests.legacy_days import as_v9
 from tests.test_schedule import base_store
 
 EXTRA = {"title": "30 Min Low Impact", "durationSec": 1800}
 
 
 def _rest(store, date_str, extras=None):
+    # 休息日：v9 之后就是一行 `kind: rest` 的手动 plan（P9 spec §3.4）。
     store["days"][date_str] = {
         "date": date_str,
-        "status": "rest",
-        "restReason": "休息",
-        "mainOverrideVideoId": None,
+        "plan": {"kind": "rest", "slots": [], "turns": 0, "restReason": "休息", "manual": True},
         "extras": extras or [],
         "completed": False,
         "completedAt": None,
@@ -87,6 +87,7 @@ def test_extras_only_is_always_present_and_false_elsewhere():
         "completedAt": "2026-07-24T12:00:00",
         "note": "",
     }
+    as_v9(store)
     _rest(store, "2026-07-25", [dict(EXTRA)])
     sched = build_schedule(store)
     assert all("extrasOnly" in r for r in sched)

@@ -44,8 +44,9 @@ def _store():
             },
         },
         "days": {
-            "2026-07-21": {"date": "2026-07-21", "status": "rest", "restReason": "膝盖不舒服",
-                           "mainOverrideVideoId": None,
+            "2026-07-21": {"date": "2026-07-21",
+                           "plan": {"kind": "rest", "slots": [], "turns": 0,
+                                    "restReason": "膝盖不舒服", "manual": True},
                            "extras": [], "completed": False, "completedAt": None, "note": ""},
         },
     }
@@ -104,8 +105,9 @@ def test_render_sees_a_rest_day_and_a_custom_day():
     """store v6 之前这里验的是 `history` 行（开练日之前补录的日子）。v6 把它们并成了
     普通的自定义主课日子，`history` 不再是当前版本的形状，所以换成验一个自定义主课。"""
     s = _store()
-    s["days"]["2026-07-22"] = {"date": "2026-07-22", "mainOverrideVideoId": "yt:a1",
-                               "completed": True, "note": "补录"}
+    s["days"]["2026-07-22"] = {"date": "2026-07-22", "completed": True, "note": "补录",
+                               "plan": {"kind": "custom", "turns": 0, "manual": True,
+                                        "slots": [{"playlistId": None, "videoId": "yt:a1"}]}}
     lines = render_lines(s)
     assert "膝盖不舒服" in "\n".join(lines)
     custom = next(line for line in lines if line.startswith("2026-07-22|"))
@@ -122,8 +124,9 @@ def test_render_fingerprints_the_playlist_progress_card():
     card = [line for line in render_lines(s) if line.startswith("playlist|yt:PL|")]
     assert len(card) == 1 and "|False|1|0|2|" in card[0], card
 
-    s["days"]["2026-07-22"] = {"date": "2026-07-22", "status": "rest",
-                               "extras": [{"videoId": "bili:BV1x"}]}
+    s["days"]["2026-07-22"] = {"date": "2026-07-22", "extras": [{"videoId": "bili:BV1x"}],
+                               "plan": {"kind": "rest", "slots": [], "turns": 0,
+                                        "restReason": "休息", "manual": True}}
     after = [line for line in render_lines(s) if line.startswith("playlist|yt:PL|")]
     assert after != card and "|1|1|2|" in after[0], after
 

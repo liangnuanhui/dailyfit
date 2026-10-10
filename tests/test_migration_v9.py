@@ -232,3 +232,24 @@ def test_migrating_twice_changes_nothing():
     twice = deepcopy(once)
     migrate_days_to_plan(twice, today=START)
     assert twice == once
+
+
+def test_the_frozen_schedule_is_only_imported_by_migrations():
+    """`app/legacy_schedule.py` 读的是 v9 之前的旧字段：业务代码 import 它，就是留了一条
+    读旧字段的暗门（和 `tests/test_follow_playlists.py` 守 `legacy_tracks` 同一个道理）。"""
+    import ast
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    offenders = []
+    for path in sorted((root / "app").rglob("*.py")):
+        if path.name in ("migrations.py", "legacy_schedule.py", "legacy_tracks.py"):
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and (node.module or "").endswith("legacy_schedule"):
+                offenders.append(str(path.relative_to(root)))
+            if isinstance(node, ast.Import) and any(a.name.endswith("legacy_schedule")
+                                                    for a in node.names):
+                offenders.append(str(path.relative_to(root)))
+    assert offenders == [], offenders

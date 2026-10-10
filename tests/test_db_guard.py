@@ -78,7 +78,7 @@ def test_old_code_writing_json_behind_our_back_is_detected():
         models.save_store(_store(), models.owner_user_id())
 
         stolen = _store()
-        stolen["days"]["2026-08-02"] = {"date": "2026-08-02", "status": "done",
+        stolen["days"]["2026-08-02"] = {"date": "2026-08-02",
                                         "extras": [], "note": "旧代码写的一天"}
         _old_code_writes_json(stolen)
 
@@ -155,7 +155,7 @@ def test_crash_before_mirror_write_is_not_a_false_alarm():
         models.save_store(first, models.owner_user_id())
 
         second = _store()
-        second["days"]["2026-08-04"] = {"date": "2026-08-04", "status": "planned",
+        second["days"]["2026-08-04"] = {"date": "2026-08-04",
                                         "extras": [], "note": "第二次写"}
         with _mirror_write_disabled():
             models.save_store(second, models.owner_user_id())                # 库进了，磁盘还是第一次那份
@@ -178,7 +178,7 @@ def test_repeated_mirror_write_failures_are_not_a_false_alarm():
         with _mirror_write_disabled():
             for day in ("2026-08-05", "2026-08-06", "2026-08-07"):
                 store = _store()
-                store["days"][day] = {"date": day, "status": "planned", "extras": []}
+                store["days"][day] = {"date": day, "extras": []}
                 models.save_store(store, models.owner_user_id())
 
         assert json.loads(models.STORE_PATH.read_text(encoding="utf-8")) == first
@@ -192,7 +192,7 @@ def test_mirror_write_raising_then_retry_is_not_a_false_alarm():
         on_disk_before = models.STORE_PATH.read_bytes()
 
         store = _store()
-        store["days"]["2026-08-08"] = {"date": "2026-08-08", "status": "planned",
+        store["days"]["2026-08-08"] = {"date": "2026-08-08",
                                        "extras": []}
 
         original = models._write_mirror
