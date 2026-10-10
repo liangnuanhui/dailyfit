@@ -817,34 +817,27 @@
   }
 
   /**
-   * 「放在前一天训练」要挪到哪一天（P8 spec §3.1，P8-B §4.2）。
+   * 「放在前一天训练」要挪到哪一天（P8 spec §3.1，P9 spec §3.5）。
    *
-   * 从这一天往前找，**只跨过不占轮转位的休息日**，第一个有课的日子就是它——普通训练日
-   * 或者钉死的自选视频日都行。休息日不占队列位，跨过去之后队列怎么走完全不变；交换换出来
-   * 的休息日占着一位（`turns` > 0），跨过去挪的就不是这节课了，停；加练日占不占位
-   * 要看别的条件，讲不清楚，不跨。找不到（前面是加练日、真正过去的日子、或者这天就是
-   * 日历第一行）返回 `null`，按钮就不渲染。
+   * 从这一天往前找，**只跨过休息日**，第一个有课的日子就是它——普通训练日或者手动排过的
+   * 日子都行。休息日占不占轮转位都跨（P9 裁定 D5）：目标日接过的是这一天的课和它占的位置，
+   * 休息日那一位原地不动，挪过去的就是这节课。加练日、真正过去的日子、或者这天就是日历
+   * 第一行：返回 `null`，按钮不渲染。两天加起来超过 10 节也不渲染（服务端「前一天已经排满了」）。
    *
-   * 两头是什么日子都能挪，服务端分三条路走（`days_ops.train_with_previous_day`）：
-   * 队列课挪进钉死的日子时落在加练位上，并带走这天的轮转位，后面的课照样提前一天。
+   * 和服务端 `days_ops._previous_training_day` / `train_with_previous_day` 同一条判据。
    */
   function mergeTargetOf(dateStr) {
     const rows = schedule();
     const i = rows.findIndex((r) => r.date === dateStr);
     if (i <= 0) return null;
+    const moving = mainsOf(rows[i]).length;
     for (let j = i - 1; j >= 0; j--) {
       const r = rows[j];
-      if (r.kind === "rest" || r.status === "rest") {
-        // 交换换出来的休息日占着轮转位（`turns` > 0）：跨过它挪过去的不是这节课，停。
-        // 和服务端 `days_ops._previous_training_day` 同一条判据。
-        if (r.turns) return null;
-        continue;
-      }
+      if (r.kind === "rest" || r.status === "rest") continue;
       if (!(r.kind === "workout" || r.kind === "custom") || !mainsOf(r).length) return null;
       // 已经过去的日子不能补记，唯一的例外是今天（P8 spec §4.1）。
       if (isSettledDate(r.date) && r.date !== todayDateStr()) return null;
-      // 目标日是普通训练日时才有节数上限（钉死的日子不吃 courseCount）。
-      if (r.kind === "workout" && mainsOf(r).length >= 10) return null;
+      if (mainsOf(r).length + moving > 10) return null;
       return r;
     }
     return null;

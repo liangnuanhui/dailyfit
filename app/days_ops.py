@@ -377,7 +377,7 @@ def _previous_training_day(rows: list[dict[str, Any]], date_str: str) -> dict[st
 
     占着轮转位的休息日（交换换出来的，`turns` > 0）也跨：目标日接过的是这一天的
     `slots` 和 `turns`，休息日那一位原地不动，挪过去的就是这节课（P9 spec §3.5）。
-    前端 `mergeTargetOf` 在那种休息日前面仍然停下，P9-C 再放开。
+    前端 `mergeTargetOf` 是同一条判据（P9-C 起）。
     """
     i = next((n for n, r in enumerate(rows) if r["date"] == date_str), -1)
     for j in range(i - 1, -1, -1):

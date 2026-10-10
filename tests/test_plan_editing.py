@@ -220,8 +220,18 @@ def test_the_button_also_shows_when_the_previous_day_is_pinned():
     assert "队列课塞不进钉死的日子" not in js
 
 
-def test_the_button_stops_at_a_rest_day_that_holds_a_turn():
-    """N3：交换换出来的休息日占着轮转位（行上 `turns` > 0），跨过它挪过去的不是这节课。
-    前端和服务端（`days_ops._previous_training_day`）同一条判据：遇到它就停，不渲染按钮。"""
+def test_the_button_crosses_a_rest_day_that_holds_a_turn():
+    """P9-C（P9 spec §3.5、P9 裁定 D5）：交换换出来、占着轮转位的休息日（行上 `turns` > 0）
+    也跨过去——目标日接过的是这天的课和它占的位置，休息日那一位原地不动。前端和服务端
+    （`days_ops._previous_training_day`）同一条判据，原 N3 那条「遇到它就停」删掉。"""
     merge = _js().split("function mergeTargetOf(")[1].split("\n  }\n")[0]
-    assert "r.turns" in merge
+    assert "r.turns" not in merge
+    assert 'if (r.kind === "rest" || r.status === "rest") continue;' in merge
+
+
+def test_the_button_hides_when_the_two_days_would_pass_ten_courses():
+    """服务端两种目标日都按「两天加起来不超过 10 节」拒绝（`train_with_previous_day`，
+    「前一天已经排满了」）；前端同一条，不再只看普通训练日（P9 起手动行也吃节数）。"""
+    merge = _js().split("function mergeTargetOf(")[1].split("\n  }\n")[0]
+    assert "mainsOf(r).length + moving > 10" in merge
+    assert 'r.kind === "workout" && mainsOf(r).length >= 10' not in merge

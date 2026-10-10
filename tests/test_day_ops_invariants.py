@@ -1163,8 +1163,8 @@ def test_train_with_previous_day_crosses_a_rest_day_that_holds_a_turn():
     热修第二轮让服务端在占轮转位的休息日前停下：那时并课靠 `courseCount + 1` 从队列现取，
     跨过这种休息日，目标日多吃的是休息日那一位轮到的课。P9 里「放在前一天训练」是把这一天的
     `slots` 和 `turns` 整份接到目标日上（spec §3.5），休息日那一位原地不动，挪过去的就是被点
-    的那节，所以服务端照常跨过去（P9 裁定 D5）。前端 `mergeTargetOf` 在 P9-C 之前仍然停下，
-    按钮不出现。"""
+    的那节，所以服务端照常跨过去（P9 裁定 D5）。前端 `mergeTargetOf` 从 P9-C 起同样跨过去
+    （`tests/test_plan_editing.py` 的 `test_the_button_crosses_a_rest_day_that_holds_a_turn`）。"""
     store = two_playlists(start=0, a=A_LEN, b=B_LEN)
     rec(store, 5, plan=dict(REST_PLAN))
     with Boot(seed=_seed_with(store)) as app:
