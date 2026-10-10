@@ -2256,12 +2256,14 @@
         el.classList.remove("drag-over");
         const from = e.dataTransfer.getData("text/plain") || state.dragDate;
         const to = el.dataset.date;
-        state._ignoreNextCalClick = true;
+        // 拖进来的不是日历上的某一天（比如一段随手选中的文字），不弹窗、也不吞下一下点击。
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(from || "")) return;
         if (isSettledDate(to)) {
           toast("已经过去的日子不能交换或插入");
           return;
         }
-        if (!from || !to || from === to) return;
+        if (!to || from === to) return;
+        state._ignoreNextCalClick = true;
         const how = await askMove(from, to);
         // 放下那一下要是带出了一次 click，弹窗盖着、它落在遮罩上（askMove 不认没有按下的
         // click）；这个标记就没人消费，不清掉的话，选完之后点日历的下一下会被吞掉。

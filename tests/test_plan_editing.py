@@ -258,6 +258,8 @@ def test_dropping_or_picking_a_second_day_asks_swap_or_insert():
     bind = js.split("function bindCalInteractions()")[1].split("\n  function ")[0]
     assert bind.count("await askMove(") == 2, "拖动和交换模式都要先问"
     assert bind.count("moveDay(how, ") == 2
+    # 放下的不是 YYYY-MM-DD（随手拖来的文字）就什么都不做，不弹「NaN月NaN日」的窗。
+    assert r'/^\d{4}-\d{2}-\d{2}$/.test(from || "")' in bind
     assert "swapDates" not in js and "askConfirm" not in js
 
 
