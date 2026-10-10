@@ -157,6 +157,7 @@ def test_every_button_that_moves_the_plan_says_what_it_does():
         ("改主课视频", "换个视频练，原来这节课挪到${w.next}。"),
         ("拆开", "只练一节，多出来的那节挪到${w.next}。"),
         ("＋ 加练", "的课照常，另外多练一节；练过的课之后不再重复排。"),
+        ("恢复自动排课", "改回按片单自动排的课，后面的课可能跟着挪。"),
     ):
         assert f">{button}</button>`" in drawer, button
         assert hint in drawer, (button, hint)
@@ -273,3 +274,20 @@ def test_the_insert_hint_says_which_way_the_days_between_move():
     hint = _js().split("function insertHint(")[1].split("\n  function ")[0]
     assert "的课各往后挪一天。" in hint and "的课各往前挪一天。" in hint
     assert "from > to" in hint
+
+
+def test_restore_auto_shows_only_on_a_manual_day_that_has_not_passed():
+    """P9 spec §6 第 3 条：放在那一天的详情卡片上。只有手动行有东西可恢复；过去的日子那一支
+    （`settled`）和休息日那一支（「取消休息」就是恢复）都不渲染它。"""
+    js = _js()
+    manual = js.split("function isManualDate(")[1].split("\n  }\n")[0]
+    assert "plan?.manual" in manual and "!plan.settled" in manual
+    drawer = js.split("function openDrawer(")[1].split("\n  function closeDrawer")[0]
+    actions = drawer.split("const planActions = settled")[1].split(".join(\"\")")[0]
+    settled_branch, rest_branch, open_branch = (
+        actions.split(": isRest")[0], actions.split(": isRest")[1].split(": [")[0],
+        actions.split(": [")[1])
+    assert "restore-auto" not in settled_branch and "restore-auto" not in rest_branch
+    assert "isManualDate(dateStr)" in open_branch and 'data-act="restore-auto"' in open_branch
+    action = js.split("async function onDayAction(")[1].split("\n  function ")[0]
+    assert "restoreAuto: true" in action

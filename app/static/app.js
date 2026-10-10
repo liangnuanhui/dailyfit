@@ -416,6 +416,15 @@
   }
 
   /**
+   * 这一天是不是手动排过、还没过去（P9 spec §2.4：交换 / 插入冻结的、改主课视频、并课、
+   * 休息……都会打这个标记）。只有它才有「恢复自动排课」可点（spec §6 第 3 条）。
+   */
+  function isManualDate(ds) {
+    const plan = state.data.store.days?.[ds]?.plan;
+    return !!(plan?.manual && !plan.settled);
+  }
+
+  /**
    * Mirrors app/providers/ on the server. Library ids are namespaced —
    * `yt:dQw4w9WgXcQ`, `bili:BV1MB4y1r7fu` — so a bare id can never be
    * mistaken for the wrong source.
@@ -961,6 +970,12 @@
               )
             : "",
           splitRow,
+          isManualDate(dateStr)
+            ? actionRow(
+                `<button class="btn" type="button" data-act="restore-auto">恢复自动排课</button>`,
+                `${w.day}改回按片单自动排的课，后面的课可能跟着挪。`
+              )
+            : "",
         ].join("");
     d.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
@@ -1125,6 +1140,13 @@
         await runBusy("保存中…", async () => {
           await patchDay(dateStr, { trainWithPreviousDay: true });
           toast(`已挪到 ${shortDateCn(target.date)}`);
+        });
+        return;
+      }
+      if (act === "restore-auto") {
+        await runBusy("保存中…", async () => {
+          await patchDay(dateStr, { restoreAuto: true });
+          toast("已恢复自动排课");
         });
         return;
       }
