@@ -13,7 +13,7 @@ from app.schedule import (
 )
 
 from tests.boot import Boot
-from tests.playlist_store import d, rec, two_playlists
+from tests.playlist_store import courses, d, rec, two_playlists
 from tests.test_schedule import base_store
 
 
@@ -617,3 +617,90 @@ def test_a_future_extra_from_a_followed_playlist_is_not_scheduled_as_a_main():
     assert _appearances(store, "yt:a3")[:1] == [(d(1), "extra")]
     assert all(kind == "extra" or day > d(12)
                for day, kind in _appearances(store, "yt:a3")), _appearances(store, "yt:a3")
+
+
+def test_a_queue_day_merges_into_a_checked_in_today():
+    """问题二：前一天是已打卡、已固定的今天（P8 spec §1.2、§2 第 4 条「前一天已经打卡
+    也要能并」）。效果必须和 `PATCH 今天 {"courseCount": n+1}` 一模一样。
+
+    原来只往今天的日记录上写 `courseCount`，可今天已固定，引擎读的是 `settled`；
+    尾部重固定又只看 `date_str == 今天`，而这里打的是明天——200，日历一格没变。"""
+    with Boot(seed=_seed_today_done) as app:
+        before = app.store()
+        was_tomorrow = _first_main(before, d(1))
+        was_day_after = _first_main(before, d(2))
+        old_slot0 = settled_of(before["days"][d(0)])["slots"][0]
+
+        status, body = app.request("PATCH", f"/api/days/{d(1)}",
+                                   {"trainWithPreviousDay": True})
+        assert status == 200, (status, body)
+
+        after = app.store()
+        fixed = settled_of(after["days"][d(0)])
+        assert len(fixed["slots"]) == 2, fixed
+        assert fixed["turns"] == 2, fixed
+        assert fixed["slots"][0] == old_slot0, fixed
+        assert fixed["slots"][1]["videoId"] == was_tomorrow, fixed
+        assert _first_main(after, d(1)) == was_day_after
+        merged_calendar = courses(after, -5, 20)
+
+    with Boot(seed=_seed_today_done) as app:
+        status, body = app.request("PATCH", f"/api/days/{d(0)}", {"courseCount": 2})
+        assert status == 200, (status, body)
+        assert courses(app.store(), -5, 20) == merged_calendar
+
+
+def test_merging_into_a_checked_in_today_keeps_its_overridden_main():
+    """问题二 + P8 spec §7.1-2：上午改过今天的主课（只改在 `settled.slots[0]` 上），
+    下午从明天并一节进来，上午那次修正一个字节不变。"""
+    with Boot(seed=_seed_today_done) as app:
+        app.request("PATCH", f"/api/days/{d(0)}", {
+            "overrideVideo": {"id": "yt:b7", "title": "B7", "durationSec": 600},
+            "mainOverrideVideoId": "yt:b7",
+        })
+        slot0 = settled_of(app.store()["days"][d(0)])["slots"][0]
+        assert slot0["videoId"] == "yt:b7"
+
+        status, body = app.request("PATCH", f"/api/days/{d(1)}",
+                                   {"trainWithPreviousDay": True})
+        assert status == 200, (status, body)
+        fixed = settled_of(app.store()["days"][d(0)])
+        assert fixed["slots"][0] == slot0, fixed
+        assert len(fixed["slots"]) == 2, fixed
+
+
+def test_merging_into_a_checked_in_today_with_nothing_left_refuses():
+    """问题二 + P8 spec §4.4：重推出来的今天没变长 → 409「后面没有课可以挪过来了」，
+    一个字节都不落库。
+
+    真实数据走不到这里（明天有队列课，队列就排不空），所以把 `train_with_previous_day`
+    看到的日历换成「明天还有一节」，而真正重推今天时片单已经全部退出跟练。"""
+    from app import days_ops
+
+    def seed() -> None:
+        store = _store_with_today_done()
+        models.save_store(store, models.owner_user_id())
+        s = models.load_store(models.owner_user_id())
+        assert settled_of(s["days"][d(0)])["kind"] == "workout"
+        for pid in list(s["library"]["playlists"]):
+            s["library"]["playlists"][pid]["following"] = False
+        s["settings"]["playlistOrder"] = []
+        models.save_store(s, models.owner_user_id())
+
+    def stale_calendar(_store, **_kw):
+        one = [{"playlistId": "yt:PLA", "video": {"id": "yt:a9"}}]
+        return [{"date": d(0), "kind": "workout", "mains": one},
+                {"date": d(1), "kind": "workout", "mains": one}]
+
+    real = days_ops.build_schedule
+    days_ops.build_schedule = stale_calendar
+    try:
+        with Boot(seed=seed) as app:
+            before = app.store()
+            status, body = app.request("PATCH", f"/api/days/{d(1)}",
+                                       {"trainWithPreviousDay": True})
+            assert status == 409, (status, body.get("error"))
+            assert body["error"] == "后面没有课可以挪过来了", body
+            assert app.store() == before
+    finally:
+        days_ops.build_schedule = real

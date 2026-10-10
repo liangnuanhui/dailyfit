@@ -179,6 +179,10 @@ def train_with_previous_day(store: dict[str, Any], date_str: str) -> str:
     这天钉死了一个视频（改主课视频、或者交换留下的）→ 视频变成目标日的加练，
     钉死块整体前移一天。
 
+    目标日是已打卡、已固定的今天、这天是队列课时，这里摘掉今天的 `settled` 再改
+    `courseCount`——**调用方必须接着重固定今天、贴回原有几节**（`api/days.patch_day`
+    尾部，和 `PATCH 今天 {"courseCount": n+1}` 同一套 recount，P8 spec §4.2–§4.4）。
+
     返回目标日的日期，给界面拼提示用。
     """
     if is_settled(store, date_str):
@@ -204,7 +208,12 @@ def train_with_previous_day(store: dict[str, Any], date_str: str) -> str:
         n = len(target.get("mains") or [])
         if n >= MAX_COURSE_COUNT:
             raise ValueError("前一天已经排满了")
-        ensure_day(store, tdate)["courseCount"] = n + 1
+        tday = ensure_day(store, tdate)
+        # 前一天是已打卡的今天（P8 spec §1.2、§2 第 4 条）：引擎读的是它的 `settled`，
+        # 只写 `courseCount` 什么都不会变。和 `PATCH 今天 {"courseCount": n+1}` 走同一条
+        # recount：这里摘掉固定记录，由 `api/days.patch_day` 尾部重推、贴回原有几节。
+        tday.pop("settled", None)
+        tday["courseCount"] = n + 1
         return tdate
 
     vid = (store.get("days") or {}).get(date_str, {}).get("mainOverrideVideoId")

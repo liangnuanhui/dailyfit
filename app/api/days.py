@@ -154,8 +154,16 @@ def patch_day(
             carried_slots = list(settled.get("slots") or [])
             day.pop("settled", None)
         day["courseCount"] = data["courseCount"]
+    merged_into_today: tuple[dict, list] | None = None
     if data.get("trainWithPreviousDay"):
+        today_rec = (store.get("days") or {}).get(date.today().isoformat())
+        today_settled = settled_of(today_rec)
         train_with_previous_day(store, date_str)
+        if today_settled is not None and settled_of(today_rec) is None:
+            # 队列课并进了已打卡的今天：`train_with_previous_day` 摘掉了今天的固定记录、
+            # 改了 `courseCount`。和上面 `courseCount` 那支同一套 recount（P8 spec §4.2），
+            # 只是打的日子是明天，所以尾部「今天打卡就固定」那句管不到，下面单独补。
+            merged_into_today = (today_rec, list(today_settled.get("slots") or []))
     if "note" in data:
         day["note"] = data["note"]
     if "extras" in data:
@@ -203,6 +211,11 @@ def patch_day(
 
     if carried_slots is not None:
         _keep_recorded_slots(day, carried_slots, data["courseCount"])
+
+    if merged_into_today is not None:
+        today_rec, carried = merged_into_today
+        settle_past(store)
+        _keep_recorded_slots(today_rec, carried, today_rec["courseCount"])
 
     save_store(store, user_id)
     payload = state_payload(store, user_id)
