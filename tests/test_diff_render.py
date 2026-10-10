@@ -139,3 +139,25 @@ def test_render_fingerprints_a_day_by_playlist_video_and_turns():
     cols = row.split("|")
     assert cols[5] == "yt:PLA" and cols[6] == "甲" and cols[8] == "1", cols
     assert len(cols) == 20, cols
+
+
+def test_verify_v9_passes_on_a_db_whose_store_has_legacy_fields():
+    import sqlite3
+    import tempfile
+    from pathlib import Path
+
+    from app import db
+    from scripts.verify_v9 import verify
+    from tests.test_schedule import base_store
+
+    store = base_store()
+    store["version"] = 8
+    store["days"]["2026-07-25"] = {"date": "2026-07-25", "status": "rest", "restReason": "外出"}
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "copy.db"
+        conn = db.connect(path)
+        with conn:
+            owner = db.ensure_owner(conn)
+            db.dump_store(conn, store, owner)
+        conn.close()
+        assert verify(path) == []
