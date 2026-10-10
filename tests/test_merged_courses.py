@@ -565,3 +565,55 @@ def test_a_settled_day_cannot_be_moved():
                                    {"trainWithPreviousDay": True})
         assert status == 409, (status, body)
         assert app.store() == before
+
+
+# ---------------------------------------------------------------------------
+# 修「放在前一天训练」的三个线上问题
+#   一、挪成加练的课在后面又排了一次（加练没被占住）
+#   二、前一天是已打卡的今天：点了 200，日历一格没变
+#   三、前一天是钉死的日子：409，按钮也不出现
+# ---------------------------------------------------------------------------
+
+
+def _appearances(store: dict, vid: str) -> list[tuple[str, str]]:
+    """这个视频在整张日历上出现在哪儿：`(日期, "main" | "extra")`。"""
+    out = []
+    for r in build_schedule(store):
+        for m in r.get("mains") or []:
+            if (m.get("video") or {}).get("id") == vid:
+                out.append((r["date"], "main"))
+        for e in r.get("extras") or []:
+            if (e.get("videoId") or e.get("id")) == vid:
+                out.append((r["date"], "extra"))
+    return out
+
+
+def test_a_moved_pinned_video_is_not_scheduled_again_later():
+    """问题一的线上复现：钉死的 a3 挪成今天的加练之后，几天后的主课又是 a3。
+
+    今天还没打卡，a3 只活在一条未来日子的加练里；引擎进入推算时只占住了
+    `mainOverrideVideoId`，没占加练，于是 a3 在它自然该出现的位置又被排了一次。"""
+    def seed() -> None:
+        s = two_playlists(start=-1, a=20, b=20)
+        rec(s, 1, mainOverrideVideoId="yt:a3", status="planned", takesTurn=True)
+        _seed(s)
+    with Boot(seed=seed) as app:
+        status, body = app.request("PATCH", f"/api/days/{d(1)}",
+                                   {"trainWithPreviousDay": True})
+        assert status == 200, (status, body)
+        after = app.store()
+        assert [e["videoId"] for e in after["days"][d(0)]["extras"]] == ["yt:a3"]
+        # A、B 各 20 节、轮流来：一遍要 40 天。这一遍里 a3 只出现这一次。
+        this_round = [a for a in _appearances(after, "yt:a3") if a[0] < d(30)]
+        assert this_round == [(d(0), "extra")], this_round
+
+
+def test_a_future_extra_from_a_followed_playlist_is_not_scheduled_as_a_main():
+    """问题一的一般形：直接给未来某天加一条跟练片单里的视频当加练，
+    它和改主课视频一样被占住，不会再被排成别的日子的主课。"""
+    store = two_playlists(start=0, a=6, b=6)
+    rec(store, 1, extras=[{"videoId": "yt:a3", "id": "yt:a3", "title": "A3",
+                           "durationSec": 600}])
+    assert _appearances(store, "yt:a3")[:1] == [(d(1), "extra")]
+    assert all(kind == "extra" or day > d(12)
+               for day, kind in _appearances(store, "yt:a3")), _appearances(store, "yt:a3")

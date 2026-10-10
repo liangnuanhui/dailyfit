@@ -529,7 +529,8 @@ def build_forward_schedule(
     * **休息**：这天不排课，什么都不动——这节课没练，下一天还是它；
     * **改主课视频**（``mainOverrideVideoId``）：这天练指定的视频，**不占轮转**。这个视频
       在进入推算时就先记一次「练过」，所以在这一天之前、之后，其他日子都不会再排它；
-      这天过去了还没打卡，它的固定记录里没有「练过」，第二天重新推算时它会再被排到；
+      这天过去了还没打卡，它的固定记录里没有「练过」，第二天重新推算时它会再被排到。
+      没固定的日子上的**加练**一样先记一次「练过」（``start_simulating``）；
     * 交换出来的日子（休息或改主课视频）可能带着 ``takesTurn``：它**占着**交换之前那天
       的轮转位置，别的日子轮到谁不变（``days_ops.swap_days``）；
     * **普通日子**（``courseCount`` 节，默认 1）：每一节先按轮转决定片单，再取
@@ -663,18 +664,30 @@ def build_forward_schedule(
         return bool(rec.get("mainOverrideVideoId") or rec.get("extras") or rec.get("note"))
 
     def start_simulating(d0: date) -> None:
-        """第一个没固定的日子：定下推算到哪天，把改主课视频的日子先记成「练过」。"""
+        """第一个没固定的日子：定下推算到哪天，把钉在未来日子上的视频先记成「练过」。
+
+        钉在日子上的有两种：改主课视频（休息日上的不算，那天不练主课），和加练。
+        加练也要占住：「放在前一天训练」把钉死的视频挪成前一天的加练（P8-B §3.2），
+        只占主课的话，它在自然该出现的位置会被再排一次——同一节课一前一后练两遍。
+        直接给未来某天加一条跟练片单里的视频也是同一个道理（按钮说明「练过的课之后
+        不再重复排」）。
+
+        不会重复计数：已固定日子的加练由 ``count_practised_row`` 按打卡算，这里跳过它们；
+        推算分支本身不计加练。
+        """
         nonlocal end_limit
         if end_limit is None:
             end_limit = d0 + timedelta(days=horizon_days)
         for ds, rec in (store.get("days") or {}).items():
             if not (d0.isoformat() <= ds <= end_limit.isoformat()):
                 continue
-            if settled_of(rec) is not None or is_rest(rec):
+            if settled_of(rec) is not None:
                 continue
-            vid = rec.get("mainOverrideVideoId")
-            if vid:
-                counts[vid] = counts.get(vid, 0) + 1
+            pinned = [] if is_rest(rec) else [rec.get("mainOverrideVideoId")]
+            pinned += [extra_video_id(e) for e in rec.get("extras") or []]
+            for vid in pinned:
+                if vid:
+                    counts[vid] = counts.get(vid, 0) + 1
 
     while end_limit is None or d <= end_limit:
         if until is not None and d > until:
