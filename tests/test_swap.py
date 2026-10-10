@@ -53,16 +53,60 @@ def test_notes_and_extras_stay_on_their_date():
     assert rows["2026-07-25"]["note"] == "" and rows["2026-07-25"]["extras"] == []
 
 
-def test_swapping_a_merged_day_is_refused_with_a_clear_message():
+def _cal(store: dict, n: int = 10) -> list[tuple]:
+    """前 n 天：(几号, kind, 主课, turns)。"""
+    return [(r["date"][-2:], r["kind"],
+             tuple((m.get("video") or {}).get("id")[3:] for m in r["mains"]), r["turns"])
+            for r in build_schedule(store)[:n]]
+
+
+def test_swapping_a_merged_day_moves_both_courses_and_leaves_turns_on_the_dates():
+    """P9-B（spec §3.1 末段）：并了课的日子整天搬过去，「两节换一节」没有歧义。25 号并课
+    （a1 + b2，turns 2）↔ 27 号（b1）：两节课到 27 号，b1 到 25 号；`turns` 留在日期上
+    （25 号仍是 2、27 号仍是 1，spec §2.3），所以 26 号和 28 号起逐格不变。"""
     store = base_store()
     store["days"]["2026-07-25"] = {"date": "2026-07-25", "courseCount": 2}
     as_v9(store)
-    try:
-        swap_days(store, "2026-07-25", "2026-07-27")
-    except ValueError as e:
-        assert "并了课" in str(e)
-    else:
-        raise AssertionError("expected swap to be refused")
+    before = _cal(store)
+    assert before[1:4] == [("25", "workout", ("a1", "b2"), 2), ("26", "workout", ("a2",), 1),
+                           ("27", "workout", ("b1",), 1)]
+    swap_days(store, "2026-07-25", "2026-07-27")
+    after = _cal(store)
+    assert after[1] == ("25", "workout", ("b1",), 2)
+    assert after[3] == ("27", "workout", ("a1", "b2"), 1)
+    assert [after[0], after[2]] + after[4:] == [before[0], before[2]] + before[4:]
+
+
+def test_swapping_two_merged_days_swaps_their_whole_slots():
+    """25 号（a1 + b2）↔ 27 号（b1 + a1），两天都 turns 2：整份 `slots` 互换。"""
+    store = base_store()
+    for ds in ("2026-07-25", "2026-07-27"):
+        store["days"][ds] = {"date": ds, "courseCount": 2}
+    as_v9(store)
+    before = _cal(store)
+    assert before[1][2] == ("a1", "b2") and before[3][2] == ("b1", "a1"), before
+    swap_days(store, "2026-07-25", "2026-07-27")
+    after = _cal(store)
+    assert after[1] == ("25", "workout", ("b1", "a1"), 2)
+    assert after[3] == ("27", "workout", ("a1", "b2"), 2)
+    assert [after[0], after[2]] + after[4:] == [before[0], before[2]] + before[4:]
+
+
+def test_swapping_a_merged_day_with_a_rest_day():
+    """并课日 ↔ 休息日：休息带着理由到 25 号（占着 25 号的 2 位），两节课到 27 号
+    （27 号的 0 位）；28 号起不变。"""
+    store = base_store()
+    store["days"]["2026-07-25"] = {"date": "2026-07-25", "courseCount": 2}
+    store["days"]["2026-07-27"] = {"date": "2026-07-27", "status": "rest", "restReason": "外出"}
+    as_v9(store)
+    before = _cal(store)
+    assert before[3] == ("27", "rest", (), 0), before
+    swap_days(store, "2026-07-25", "2026-07-27")
+    after = _cal(store)
+    assert after[1] == ("25", "rest", (), 2)
+    assert after[3] == ("27", "workout", ("a1", "b2"), 0)
+    assert store["days"]["2026-07-25"]["plan"]["restReason"] == "外出"
+    assert [after[0], after[2]] + after[4:] == [before[0], before[2]] + before[4:]
 
 
 def test_swapping_a_day_with_itself_is_refused():

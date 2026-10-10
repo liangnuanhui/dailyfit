@@ -1,4 +1,4 @@
-"""Day-level operations: extras, swapping two days, changing a day's course."""
+"""Day-level operations: extras, swapping / inserting days, changing a day's course."""
 
 from __future__ import annotations
 
@@ -162,8 +162,8 @@ def swap_days(store: dict[str, Any], date_a: str, date_b: str) -> dict[str, Any]
     走到时练过几次、轮到第几位都和交换前一样（spec §2.3）。代价：这一段不再跟着片单
     自动重排，「恢复自动排课」可以逐天恢复（spec §6 第 3 条）。
 
-    加练和备注属于日期，不动。并了课的日子本期仍然不许换（P9-B 放开）；已固定的日子
-    不许换（P5 §6）。
+    并了课的日子整天搬过去（P9-B，spec §3.1 末段）：两节课跟着 `slots` 走，`turns` 照旧
+    留在日期上。加练和备注属于日期，不动。已固定的日子不许换（P5 §6）。
     """
     if date_a == date_b:
         raise ValueError("不能与自己交换")
@@ -178,21 +178,28 @@ def swap_days(store: dict[str, Any], date_a: str, date_b: str) -> dict[str, Any]
     if off:
         raise ValueError(f"{'、'.join(off)} 不在日历上，不能交换")
     span = _dates_between(*sorted((date_a, date_b)))
+    _move_courses(store, rows, span, {date_a: date_b, date_b: date_a})
+    return store
+
+
+def _move_courses(store: dict[str, Any], rows: list[dict[str, Any]], span: list[str],
+                  source_of: dict[str, str]) -> None:
+    """交换和插入共用的搬法：`span` 里每一天先照此刻显示的冻结成手动行，然后
+    `source_of` 里的每一天接过来源日的课（`kind` / `slots` / `restReason`）和练没练
+    （`completed` / `completedAt`），`turns` 留在原地。没出现在 `source_of` 里的日子只冻结。
+    """
     plans = {d: materialize(store, d, rows) for d in span}
-    for d in (date_a, date_b):
-        if len(plan_slots(plans[d])) > 1:
-            raise ValueError(f"{d} 并了课，先拆开再交换")
     days = store.get("days") or {}
     done = {d: {"completed": bool((days.get(d) or {}).get("completed")),
-                "completedAt": (days.get(d) or {}).get("completedAt")} for d in (date_a, date_b)}
-    for d in span:
-        if d not in (date_a, date_b):
-            _write(store, d, plans[d])
-    for here, there in ((date_a, date_b), (date_b, date_a)):
+                "completedAt": (days.get(d) or {}).get("completedAt")} for d in span}
+    for here in span:
+        there = source_of.get(here, here)
+        if there == here:
+            _write(store, here, plans[here])
+            continue
         moved = {k: plans[there][k] for k in _MOVES_WITH_THE_COURSE if k in plans[there]}
         _write(store, here, {**moved, "turns": plan_turns(plans[here])})
         ensure_day(store, here).update(done[there])
-    return store
 
 
 def override_day_course(store: dict[str, Any], date_str: str, video_id: str) -> None:
