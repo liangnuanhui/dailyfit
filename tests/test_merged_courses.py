@@ -913,3 +913,31 @@ def test_moving_a_video_onto_a_day_whose_main_is_that_video_refuses():
         assert status == 409, (status, body.get("error"))
         assert body["error"] == "这节课就是这天的主课", body
         assert app.store() == before
+
+
+def test_merging_into_today_adds_exactly_the_clicked_course():
+    """随机测试找到的：并进已打卡的今天，多出来的那一节必须正是被点的那天的课。
+
+    recount 重推今天、再把记录里的第一节贴回去——它假设重推出来的第一节就是记录里那节。
+    今天打卡之后队列变过（这里：打卡时 a2 钉在后天，今天排的是 a3；打卡后把钉子清掉，
+    a2 回到明天），重推出来的是 [a2, a3]，贴回第一节变成 [a3, a3]：同一节课一天两遍，
+    被点的 a2 不见了。"""
+    def seed() -> None:
+        s = two_playlists(start=-1, a=20, b=20)
+        s["settings"]["scheduleMode"] = "sequential"
+        rec(s, -1, status="completed", completed=True, completedAt=f"{d(-1)}T09:00:00")
+        rec(s, 2, mainOverrideVideoId="yt:a2", status="planned")
+        _seed(s)
+    with Boot(seed=seed) as app:
+        status, _ = app.request("POST", "/api/days/complete", {"date": d(0)})
+        assert status == 200
+        today = settled_of(app.store()["days"][d(0)])["slots"][0]["videoId"]
+        status, _ = app.request("PATCH", f"/api/days/{d(2)}", {"mainOverrideVideoId": None})
+        assert status == 200
+        clicked = _first_main(app.store(), d(1))
+        assert clicked != today, (clicked, today)
+
+        status, body = app.request("PATCH", f"/api/days/{d(1)}", {"trainWithPreviousDay": True})
+        assert status == 200, (status, body.get("error"))
+        slots = [x["videoId"] for x in settled_of(app.store()["days"][d(0)])["slots"]]
+        assert slots == [today, clicked], slots

@@ -819,8 +819,9 @@
   /**
    * 「放在前一天训练」要挪到哪一天（P8 spec §3.1，P8-B §4.2）。
    *
-   * 从这一天往前找，**只跨过休息日**，第一个有课的日子就是它——普通训练日或者钉死的
-   * 自选视频日都行。休息日不占队列位，跨过去之后队列怎么走完全不变；加练日占不占位
+   * 从这一天往前找，**只跨过不占轮转位的休息日**，第一个有课的日子就是它——普通训练日
+   * 或者钉死的自选视频日都行。休息日不占队列位，跨过去之后队列怎么走完全不变；交换换出来
+   * 的休息日占着一位（`turns` > 0），跨过去挪的就不是这节课了，停；加练日占不占位
    * 要看别的条件，讲不清楚，不跨。找不到（前面是加练日、真正过去的日子、或者这天就是
    * 日历第一行）返回 `null`，按钮就不渲染。
    *
@@ -833,7 +834,12 @@
     if (i <= 0) return null;
     for (let j = i - 1; j >= 0; j--) {
       const r = rows[j];
-      if (r.kind === "rest" || r.status === "rest") continue;
+      if (r.kind === "rest" || r.status === "rest") {
+        // 交换换出来的休息日占着轮转位（`turns` > 0）：跨过它挪过去的不是这节课，停。
+        // 和服务端 `days_ops._previous_training_day` 同一条判据。
+        if (r.turns) return null;
+        continue;
+      }
       if (!(r.kind === "workout" || r.kind === "custom") || !mainsOf(r).length) return null;
       // 已经过去的日子不能补记，唯一的例外是今天（P8 spec §4.1）。
       if (isSettledDate(r.date) && r.date !== todayDateStr()) return null;

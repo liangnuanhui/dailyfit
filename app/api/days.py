@@ -43,7 +43,7 @@ from app.days_ops import (
 )
 from app.models import ensure_day, load_store, save_store
 from app.payloads import state_payload
-from app.schedule import settled_of
+from app.schedule import build_schedule, find_day, settled_of
 from app.settle import PLAN_KEYS, SettledDayError, settle_past
 
 router = APIRouter(tags=["days"], dependencies=[Depends(require_auth)])
@@ -159,12 +159,15 @@ def patch_day(
     if data.get("trainWithPreviousDay"):
         today_rec = (store.get("days") or {}).get(date.today().isoformat())
         today_settled = settled_of(today_rec)
+        # 并进已打卡的今天时，多出来的那一节就是这一天此刻显示的那节课——按钮说的就是它。
+        # 先记下来：重推今天不一定排得出它（今天打卡之后队列可能变过）。
+        pulled = _first_slot(store, date_str) if today_settled is not None else None
         train_with_previous_day(store, date_str)
         if today_settled is not None and settled_of(today_rec) is None:
             # 队列课并进了已打卡的今天：`train_with_previous_day` 摘掉了今天的固定记录、
             # 改了 `courseCount`。和上面 `courseCount` 那支同一套 recount（P8 spec §4.2），
             # 只是打的日子是明天，所以尾部「今天打卡就固定」那句管不到，下面单独补。
-            merged_into_today = (today_rec, list(today_settled.get("slots") or []))
+            merged_into_today = (today_rec, list(today_settled.get("slots") or []), pulled)
     if "note" in data:
         day["note"] = data["note"]
     if "extras" in data:
@@ -218,9 +221,10 @@ def patch_day(
         _keep_recorded_slots(day, carried_slots, data["courseCount"])
 
     if merged_into_today is not None:
-        today_rec, carried = merged_into_today
+        today_rec, carried, pulled = merged_into_today
         settle_past(store)
-        _keep_recorded_slots(today_rec, carried, today_rec["courseCount"])
+        _keep_recorded_slots(today_rec, carried, today_rec["courseCount"],
+                             pulled=[pulled] if pulled else None)
 
     save_store(store, user_id)
     payload = state_payload(store, user_id)
@@ -262,7 +266,18 @@ def _can_recount(date_str: str, settled: dict | None) -> bool:
             and date_str == date.today().isoformat())
 
 
-def _keep_recorded_slots(day: dict, carried: list, wanted: int) -> None:
+def _first_slot(store: dict, date_str: str) -> dict | None:
+    """这一天此刻排的第一节课，写成固定记录里一格的样子。"""
+    row = find_day(build_schedule(store), date_str)
+    mains = (row or {}).get("mains") or []
+    if not mains:
+        return None
+    return {"playlistId": mains[0].get("playlistId"),
+            "videoId": (mains[0].get("video") or {}).get("id")}
+
+
+def _keep_recorded_slots(day: dict, carried: list, wanted: int,
+                         pulled: list | None = None) -> None:
     """重推之后，把原来记着的那几节原样贴回去（P8 spec §4.3）。
 
     **这是本期唯一一处会静默毁数据的地方。**「已固定的日子改主课视频」改的是
@@ -271,6 +286,12 @@ def _keep_recorded_slots(day: dict, carried: list, wanted: int) -> None:
     多出来 / 少掉的那几格，原有的一格不动。
 
     同一次请求里又取消了打卡的话，尾部已经把 `settled` 摘掉了，这里没得贴，直接回来。
+
+    ``pulled``：多出来的那几格**是哪几节已经知道了**（「放在前一天训练」并进今天：就是被点
+    的那天的课）。这时不用重推出来的那几格——重推假设它排出来的前几格正是记录里的那几格，
+    今天打卡之后队列变过（清掉一个钉子、加一条占位的加练……）就不成立，贴回原有几格之后
+    多出来的那格可能和第一格是同一节，被点的那节反而不见了。重推照样跑：它定 `kind`、
+    `turns`，排空时照样 409。
     """
     fresh = day.get("settled")
     if not isinstance(fresh, dict):
@@ -282,6 +303,8 @@ def _keep_recorded_slots(day: dict, carried: list, wanted: int) -> None:
         raise SettledDayError("后面没有课可以挪过来了")
     keep = min(len(slots), len(carried))
     slots[:keep] = carried[:keep]
+    if pulled and wanted == len(carried) + len(pulled) and len(slots) == wanted:
+        slots = list(carried) + list(pulled)
     fresh["slots"] = slots
 
 
