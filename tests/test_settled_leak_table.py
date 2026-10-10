@@ -336,6 +336,20 @@ LEAK_TABLE: dict[tuple[str, str], list[Probe]] = {
         Probe("P6 今天和未来的休息日交换", "POST", "/api/days/swap",
               {"dateA": _d(0), "dateB": _d(5)}, check=_future_course_changed(_d(0))),
     ],
+    # P9-B 插入（P9 spec §3.2）：区间里任何一天过去了就 409，store 一个字节不变；两个
+    # 未来的日子之间插入，过去照样一格不变，而且这一段真的变了。
+    ("POST", "/api/days/insert"): [
+        Probe("P9-B 插入：两个过去的日子", "POST", "/api/days/insert",
+              {"from": PAST_WORKOUT_2, "to": PAST_WORKOUT}, status=409),
+        Probe("P9-B 插入：过去插到未来", "POST", "/api/days/insert",
+              {"from": PAST_WORKOUT, "to": FUTURE}, status=409),
+        Probe("P9-B 插入：未来插到过去", "POST", "/api/days/insert",
+              {"from": FUTURE, "to": PAST_WORKOUT}, status=409),
+        Probe("P9-B 插入：两个未来的日子", "POST", "/api/days/insert",
+              {"from": _d(6), "to": FUTURE}, check=_future_course_changed(FUTURE)),
+        Probe("P9-B 插入：今天插到未来", "POST", "/api/days/insert",
+              {"from": _d(0), "to": _d(5)}, check=_future_course_changed(_d(0))),
+    ],
     ("POST", "/api/days/complete"): [
         Probe("§1.3 只补打卡（complete 路由）", "POST", "/api/days/complete",
               {"date": PAST_WORKOUT}, allow=PAST_WORKOUT),
@@ -435,6 +449,9 @@ def test_spec_rows_1_2_and_1_3_are_all_in_the_table():
                 "§1.3 改成「休息」", "§1.3 改成「并课 ×2」", "§1.3 过去的休息日",
                 "§1.3「改主课视频」",
                 "§1.3 交换两个过去的训练日", "§1.3 只补打卡"):
+        assert row in names, row
+    # P9-B 插入：过去的两种方向都要 409，未来的那一趟要真的改到了课。
+    for row in ("P9-B 插入：过去插到未来", "P9-B 插入：未来插到过去", "P9-B 插入：两个未来的日子"):
         assert row in names, row
     # P6-A 验收 §11 第 4 条点名的：开关跟练、改排列、改勾选、休息、改主课视频、交换
     for row in ("关掉跟练", "打开跟练", "调换顺序", "改勾选", "未来休息", "未来改主课视频",

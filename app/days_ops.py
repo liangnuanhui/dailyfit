@@ -1,4 +1,4 @@
-"""Day-level operations: extras, swapping two days, changing a day's course."""
+"""Day-level operations: extras, swapping / inserting days, changing a day's course."""
 
 from __future__ import annotations
 
@@ -162,8 +162,8 @@ def swap_days(store: dict[str, Any], date_a: str, date_b: str) -> dict[str, Any]
     走到时练过几次、轮到第几位都和交换前一样（spec §2.3）。代价：这一段不再跟着片单
     自动重排，「恢复自动排课」可以逐天恢复（spec §6 第 3 条）。
 
-    加练和备注属于日期，不动。并了课的日子本期仍然不许换（P9-B 放开）；已固定的日子
-    不许换（P5 §6）。
+    并了课的日子整天搬过去（P9-B，spec §3.1 末段）：两节课跟着 `slots` 走，`turns` 照旧
+    留在日期上。加练和备注属于日期，不动。已固定的日子不许换（P5 §6）。
     """
     if date_a == date_b:
         raise ValueError("不能与自己交换")
@@ -178,21 +178,60 @@ def swap_days(store: dict[str, Any], date_a: str, date_b: str) -> dict[str, Any]
     if off:
         raise ValueError(f"{'、'.join(off)} 不在日历上，不能交换")
     span = _dates_between(*sorted((date_a, date_b)))
+    _move_courses(store, rows, span, {date_a: date_b, date_b: date_a})
+    return store
+
+
+def insert_day(store: dict[str, Any], from_date: str, to_date: str) -> dict[str, Any]:
+    """把 `from_date` 的课插到 `to_date`，中间那一段依次让一格（P9 spec §3.2）。
+
+    * from 晚于 to（13 → 3）：13 号的课到 3 号，3–12 号的课依次到 4–13 号；
+    * from 早于 to（3 → 13）：3 号的课到 13 号，4–13 号的课依次到 3–12 号。
+
+    和交换是同一套搬法（`_move_courses`）：这一段每一天照此刻显示的内容冻结成手动行，
+    然后只搬 `kind` / `slots` / `restReason` 和练没练，**`turns` 留在日期上**（spec §2.3）。
+    休息日、手动行、并了课的日子都当普通的一行跟着移（裁定第 2、3 条）；加练和备注留在
+    原来的日期。区间之外一格不变是构造出来的：段里 `turns` 的总和、课的多重集合都没变
+    （spec §2.3），段里的自选视频仍然都在区间之前那些日子的后面。
+
+    这一段里任何一天已经过去 → `SettledDayError`（409）；两端不在日历上 → `ValueError`
+    （400），什么都不改。相邻两天插入和交换结果相同。
+    """
+    if from_date == to_date:
+        raise ValueError("不能插到自己这一天")
+    lo, hi = sorted((from_date, to_date))
+    rows = build_schedule(store)
+    off = [d for d in (lo, hi) if find_day(rows, d) is None]
+    if off:
+        raise ValueError(f"{'、'.join(off)} 不在日历上，不能插入")
+    span = _dates_between(lo, hi)
+    settled = [d for d in span if is_settled(store, d)]
+    if settled:
+        raise SettledDayError(f"{'、'.join(settled)} 已经过去了，不能再插入")
+    # 目标日 ← 来源日。往前插：to 接 from，其余每天接前一天；往后插反过来。
+    sources = [from_date] + span[:-1] if from_date > to_date else span[1:] + [from_date]
+    _move_courses(store, rows, span, dict(zip(span, sources)))
+    return store
+
+
+def _move_courses(store: dict[str, Any], rows: list[dict[str, Any]], span: list[str],
+                  source_of: dict[str, str]) -> None:
+    """交换和插入共用的搬法：`span` 里每一天先照此刻显示的冻结成手动行，然后
+    `source_of` 里的每一天接过来源日的课（`kind` / `slots` / `restReason`）和练没练
+    （`completed` / `completedAt`），`turns` 留在原地。没出现在 `source_of` 里的日子只冻结。
+    """
     plans = {d: materialize(store, d, rows) for d in span}
-    for d in (date_a, date_b):
-        if len(plan_slots(plans[d])) > 1:
-            raise ValueError(f"{d} 并了课，先拆开再交换")
     days = store.get("days") or {}
     done = {d: {"completed": bool((days.get(d) or {}).get("completed")),
-                "completedAt": (days.get(d) or {}).get("completedAt")} for d in (date_a, date_b)}
-    for d in span:
-        if d not in (date_a, date_b):
-            _write(store, d, plans[d])
-    for here, there in ((date_a, date_b), (date_b, date_a)):
+                "completedAt": (days.get(d) or {}).get("completedAt")} for d in span}
+    for here in span:
+        there = source_of.get(here, here)
+        if there == here:
+            _write(store, here, plans[here])
+            continue
         moved = {k: plans[there][k] for k in _MOVES_WITH_THE_COURSE if k in plans[there]}
         _write(store, here, {**moved, "turns": plan_turns(plans[here])})
         ensure_day(store, here).update(done[there])
-    return store
 
 
 def override_day_course(store: dict[str, Any], date_str: str, video_id: str) -> None:

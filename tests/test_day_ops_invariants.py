@@ -29,8 +29,18 @@ P9-A 起这份文件是 P9 的验收之一（`docs/plans/2026-10-08-p9a-plan.md`
   （P6 spec §4.5 修订框；P9 spec §3.1：先冻结整段再交换两端，构造性地成立）。
 * ``swap-is-own-undo``：同一对日子交换两次，日历逐格回到原样（`kind` 也一样：P9 起
   交换搬的是 `kind` / `slots`，不再借改主课视频，spec §3.1）。
+* ``swap-available``：两个不同的、没过去的日子（都在日历上）交换必须 200——P9-B 起并了课
+  的日子也能换（spec §3.1 末段）。
+* ``insert-only-range``：把 from 插到 to（P9 spec §3.2，P9-B）：区间之外每一天逐格不变
+  （裁定第 4 条、spec §2.3）；区间之内是原来那一段循环移一位——to 是原来 from 的课，
+  其余每天是原来相邻那天的课（`kind` 和主课一起比）；区间里每一天的 `turns` 和加练
+  原地不动（spec §2.3、§3.2）。
+* ``insert-is-undone-by-reverse``：from → to 之后再 to → from，日历逐格回到原样。
+* ``insert-available``：两个不同的、没过去的日子插入必须 200（和 ``swap-available`` 同理）。
 * ``prev-does-it``：「放在前一天训练」返回 200，那节课必须出现在目标日的主课里，
-  这天不再是它（P8 spec §3；P9 spec §3.5：被挪的课一律进目标日的 `slots`，不再变成加练）。
+  这天回到自动行（P8 spec §3；P9 spec §3.5：被挪的课一律进目标日的 `slots`，不再变成加练；
+  这天「删掉 `plan`、回到自动行，生成器会把下一节课填进来」——填进来的可以正好是下一遍的
+  同一节，由 ``queue-consistent`` 查）。
 * ``prev-available``：P8 §5.3 说按钮该出现的情形，服务端不许拒绝。P9 起往前跨休息日
   不再看它占不占轮转位（spec §3.5、P9 裁定 D5），目标日加上这天的课不超过 10 节就该放行。
 * ``prev-queue-shifts``：「放在前一天训练」之后，这天起自动行排出来的课串整体提前一天：
@@ -58,7 +68,8 @@ P9-A 起这份文件是 P9 的验收之一（`docs/plans/2026-10-08-p9a-plan.md`
 **和手动行有关的 Q / 课串比较**：spec §6 第 2 条定了休息 / 放在前一天训练 / 并课拆课造成
 顺延或提前时，手动行原地不动，自动行绕着它们走——课串不再是「整体挪一天」。所以
 ``keeps_queue`` 和 ``*-keeps-streams`` 在操作那天之后还有带课（或占轮转位）的手动行时
-不查，`manual-rows-stay` 和 `queue-consistent` 照查。
+不查，`manual-rows-stay` 和 `queue-consistent` 照查。sequential 下操作那天起有加练时同样
+不查（``shift_unchecked``：加练让片单从那一天起算「开了头」，spec §2.2 第 5 条、§3.7）。
 
 ## 跑法
 
@@ -193,10 +204,33 @@ def manual_rows_from(store: dict, ds: str) -> list[str]:
     return sorted(out)
 
 
+def dated_extras_from(store: dict, ds: str) -> list[str]:
+    """`ds` 起（含）还没写定、带着加练的日子。"""
+    return sorted(k for k, r in (store.get("days") or {}).items()
+                  if k >= ds and not is_recorded(r) and (r.get("extras") or []))
+
+
+def shift_unchecked(ctx, store_b: dict, store_a: dict, ds: str) -> bool:
+    """「课串整体挪一天」比不了的情形：`ds` 之后有手动行（见 ``manual_rows_from``），或者
+    sequential 下 `ds` 起有加练。
+
+    后一条（P9-B 加插入操作之后随机序列变了，撞出来的；main 上的 P9-A 代码同样复现）：
+    加练属于日期（spec §3.7），sequential 里「这一遍开没开头」只看走过的日子（spec §2.2
+    第 5 条），所以一条加练让它的片单**从那一天起**算开了头。课串整体挪一天之后，两个片单
+    打平的那一天落在加练的前面还是后面就变了，谁先练也跟着变——这是规则本身，不是 bug。
+    rotate 不受影响：轮到哪个片单只看 `turn`，取哪一节看的是 `counts + ahead`，加练在
+    前在后加起来是同一个数。
+    """
+    if manual_rows_from(store_b, ds) or manual_rows_from(store_a, ds):
+        return True
+    return ctx.cfg.mode == "sequential" and bool(
+        dated_extras_from(store_b, ds) or dated_extras_from(store_a, ds))
+
+
 def keeps_queue(ctx, store_b: dict, store_a: dict, cal_b: dict, cal_a: dict, ds: str,
                 inv: str, what: str) -> None:
-    """Q 不变（只是在日期上整体挪动）。`ds` 之后有手动行时不查（见 ``manual_rows_from``）。"""
-    if manual_rows_from(store_b, ds) or manual_rows_from(store_a, ds):
+    """Q 不变（只是在日期上整体挪动）。比不了的时候不查（见 ``shift_unchecked``）。"""
+    if shift_unchecked(ctx, store_b, store_a, ds):
         return
     qb, qa = queue_stream(cal_b), queue_stream(cal_a)
     check(same_prefix(qb, qa), inv,
@@ -206,8 +240,9 @@ def keeps_queue(ctx, store_b: dict, store_a: dict, cal_b: dict, cal_a: dict, ds:
 def keeps_streams(ctx, store_b: dict, store_a: dict, cal_b: dict, cal_a: dict, ds: str,
                   inv: str, what: str) -> None:
     """一天在自动行和「片单外的自选视频」之间换来换去（改主课 / 清掉改主课，spec §3.3）：
-    rotate 下每个片单自己的课串不变；sequential 下 Q 不变。`ds` 之后有手动行时不查。"""
-    if manual_rows_from(store_b, ds) or manual_rows_from(store_a, ds):
+    rotate 下每个片单自己的课串不变；sequential 下 Q 不变。比不了的时候不查（见
+    ``shift_unchecked``）。"""
+    if shift_unchecked(ctx, store_b, store_a, ds):
         return
     if ctx.cfg.mode == "sequential":
         qb, qa = queue_stream(cal_b), queue_stream(cal_a)
@@ -450,7 +485,8 @@ def check_past(before: dict, after: dict, cal_b: dict, cal_a: dict, touches_toda
 # ---------------------------------------------------------------------------
 
 OP_WEIGHTS = {
-    "swap": 3, "swap2": 1, "pin": 3, "unpin": 2, "rest": 2, "unrest": 2, "rest_undo": 1,
+    "swap": 3, "swap2": 1, "insert": 3, "insert2": 1, "pin": 3, "unpin": 2,
+    "rest": 2, "unrest": 2, "rest_undo": 1,
     "prev": 6, "prev_undo": 2, "split": 2, "merge": 1, "extra": 2, "unextra": 2,
     "check": 1, "uncheck": 1,
 }
@@ -468,7 +504,7 @@ def gen_ops(rng: random.Random) -> list[tuple]:
     ops = []
     for _ in range(rng.randint(5, 15)):
         k = rng.choices(kinds, weights)[0]
-        if k in ("swap", "swap2"):
+        if k in ("swap", "swap2", "insert", "insert2"):
             ops.append((k, rng.randrange(OP_SPAN), rng.randrange(OP_SPAN)))
         elif k == "pin":
             ops.append((k, rng.randrange(100), rng.randrange(100), rng.random() < 0.35))
@@ -543,6 +579,10 @@ def run_op(ctx: Ctx, op: tuple) -> str:
         # 冻结整段：a 到 b 之间每一天都写成手动行（spec §3.1），内容不变。
         touched = {x for x in cal_b if min(a, b) <= x <= max(a, b)}
         status, body = app.request("POST", "/api/days/swap", {"dateA": a, "dateB": b})
+        if a != b:
+            check(status == 200, "swap-available",
+                  f"交换 {a} ↔ {b}（{brief(cal_b.get(a))} ↔ {brief(cal_b.get(b))}）"
+                  f"按 spec 该放行，实际 {status} {body.get('error')}")
         if status == 200 and kind == "swap":
             def _swap(after, cal_a, a=a, b=b):
                 sb, sa = snapshot(cal_b, 0), snapshot(cal_a, 0)
@@ -568,6 +608,51 @@ def run_op(ctx: Ctx, op: tuple) -> str:
                 check(not diff, "swap-is-own-undo",
                       f"交换两次之后这些天变了：{[(x, sb[x], sa[x]) for x in diff[:4]]}")
             extra_checks.append(_swap2)
+
+    elif kind in ("insert", "insert2"):
+        lo = 0 if d(0) in opn else 1
+        a, b = d(lo + op[1] % OP_SPAN), d(lo + op[2] % OP_SPAN)
+        desc = f"插入 {a} → {b}"
+        span = sorted(x for x in cal_b if min(a, b) <= x <= max(a, b))
+        # 冻结整段再循环移一位（spec §3.2）：这一段每一天都被碰了。
+        touched = set(span)
+        status, body = app.request("POST", "/api/days/insert", {"from": a, "to": b})
+        if a != b:
+            check(status == 200, "insert-available",
+                  f"插入 {a} → {b} 按 spec 该放行，实际 {status} {body.get('error')}")
+        if status == 200 and kind == "insert":
+            # 目标日 ← 来源日：往前插 to 接 from、其余接前一天；往后插反过来。
+            sources = [a] + span[:-1] if a > b else span[1:] + [a]
+            source_of = dict(zip(span, sources))
+
+            def _insert(after, cal_a, a=a, b=b, source_of=source_of):
+                sb, sa = snapshot(cal_b, 0), snapshot(cal_a, 0)
+                for ds in sb:
+                    if ds in source_of:
+                        continue
+                    check(sa[ds] == sb[ds], "insert-only-range",
+                          f"插入 {a} → {b} 改到了区间外的 {ds}：{sb[ds]} → {sa[ds]}")
+                for x, y in source_of.items():
+                    want, got = sb[y][:2], sa[x][:2]
+                    check(got == want, "insert-only-range",
+                          f"插入 {a} → {b} 之后 {x} 应该是原来 {y} 的 {want}，实际 {got}")
+                    check(sa[x][2] == sb[x][2], "insert-only-range",
+                          f"插入 {a} → {b} 搬动了 {x} 的加练：{sb[x][2]} → {sa[x][2]}")
+                    tb, ta = (cal_b.get(x) or {}).get("turns"), (cal_a.get(x) or {}).get("turns")
+                    check(ta == tb, "insert-only-range",
+                          f"插入 {a} → {b} 改了 {x} 的 turns：{tb} → {ta}")
+            extra_checks.append(_insert)
+        if status == 200 and kind == "insert2":
+            desc = f"插入 {a} → {b} 再插回 {b} → {a}"
+            s2, b2 = app.request("POST", "/api/days/insert", {"from": b, "to": a})
+            check(s2 == 200, "insert-is-undone-by-reverse", f"插回去返回 {s2} {b2}")
+
+            def _insert2(after, cal_a):
+                sb, sa = snapshot(cal_b, 0), snapshot(cal_a, 0)
+                diff = [ds for ds in sb if sb[ds] != sa[ds]]
+                check(not diff, "insert-is-undone-by-reverse",
+                      f"插入再插回之后这些天变了：{[(x, sb[x], sa[x]) for x in diff[:4]]}")
+            extra_checks.append(_insert2)
 
     elif kind == "pin":
         cands = [x for x in opn if (cal_b.get(x) or {}).get("kind") != "rest"]
@@ -698,9 +783,12 @@ def run_op(ctx: Ctx, op: tuple) -> str:
                 check(x in mains_of(trow), "prev-does-it",
                       f"{ds} 的 {x} 放在前一天训练，目标日 {tdate} 的主课里没有它："
                       f"{brief(cal_b.get(tdate))} → {brief(trow)}")
-                check(x not in mains_of(cal_a.get(ds)), "prev-does-it",
-                      f"{ds} 放在前一天训练之后还是 {x}")
-                if manual_rows_from(before, ds) or manual_rows_from(after, ds):
+                # 这一天回到自动行（spec §3.5）。生成器填进来的可以正好又是 x——x 是它那个
+                # 片单这一遍的最后一节、挪走之后这天轮到下一遍的第一节就是它（P9-B 随机序列
+                # 撞出来的，main 上同样复现），那一节对不对由 `queue-consistent` 查。
+                check(plan_of(rec_of(after, ds)) is None, "prev-does-it",
+                      f"{ds} 放在前一天训练之后没有回到自动行：{plan_of(rec_of(after, ds))}")
+                if shift_unchecked(ctx, before, after, ds):
                     return
                 sb, sa = auto_stream_from(before, cal_b, ds), auto_stream_from(after, cal_a, ds)
                 want = drop_first(sb, x) if was_auto else sb
