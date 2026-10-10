@@ -157,13 +157,14 @@ def test_every_button_that_moves_the_plan_says_what_it_does():
         ("改主课视频", "换个视频练，原来这节课挪到${w.next}。"),
         ("拆开", "只练一节，多出来的那节挪到${w.next}。"),
         ("＋ 加练", "的课照常，另外多练一节；练过的课之后不再重复排。"),
+        ("恢复自动排课", "改回按片单自动排的课，后面的课可能跟着挪。"),
     ):
         assert f">{button}</button>`" in drawer, button
         assert hint in drawer, (button, hint)
     assert 'data-act="merge-into-prev"' in drawer
     assert '"放在前一天训练"' in drawer
     assert "这节课挪到前一天一起练，后面的课都提前一天。" in drawer
-    assert "拖到另一天：两天的课互换" in drawer
+    assert "拖到另一天：交换或插入" in drawer
     assert "跳过今日课" not in drawer and "rest-skip" not in drawer
 
 
@@ -220,8 +221,75 @@ def test_the_button_also_shows_when_the_previous_day_is_pinned():
     assert "队列课塞不进钉死的日子" not in js
 
 
-def test_the_button_stops_at_a_rest_day_that_holds_a_turn():
-    """N3：交换换出来的休息日占着轮转位（行上 `turns` > 0），跨过它挪过去的不是这节课。
-    前端和服务端（`days_ops._previous_training_day`）同一条判据：遇到它就停，不渲染按钮。"""
+def test_the_button_crosses_a_rest_day_that_holds_a_turn():
+    """P9-C（P9 spec §3.5、P9 裁定 D5）：交换换出来、占着轮转位的休息日（行上 `turns` > 0）
+    也跨过去——目标日接过的是这天的课和它占的位置，休息日那一位原地不动。前端和服务端
+    （`days_ops._previous_training_day`）同一条判据，原 N3 那条「遇到它就停」删掉。"""
     merge = _js().split("function mergeTargetOf(")[1].split("\n  }\n")[0]
-    assert "r.turns" in merge
+    assert "r.turns" not in merge
+    assert 'if (r.kind === "rest" || r.status === "rest") continue;' in merge
+
+
+def test_the_button_hides_when_the_two_days_would_pass_ten_courses():
+    """服务端两种目标日都按「两天加起来不超过 10 节」拒绝（`train_with_previous_day`，
+    「前一天已经排满了」）；前端同一条，不再只看普通训练日（P9 起手动行也吃节数）。"""
+    merge = _js().split("function mergeTargetOf(")[1].split("\n  }\n")[0]
+    assert "mainsOf(r).length + moving > 10" in merge
+    assert 'r.kind === "workout" && mainsOf(r).length >= 10' not in merge
+
+
+# ---------------------------------------------------------------------------
+# P9-C：放下之后选「和这天交换」/「插到这天」，手动行上「恢复自动排课」
+# ---------------------------------------------------------------------------
+
+
+def test_dropping_or_picking_a_second_day_asks_swap_or_insert():
+    """P9 spec §6 第 1 条（用户裁定）：放下之后弹出两个按钮，手机上的「交换」模式点完两天
+    之后也弹出同样两个按钮——两条路都先 `askMove`，不再直接交换。"""
+    js = _js()
+    ask = js.split("function askMove(")[1].split("\n  function ")[0]
+    assert '>和这天交换</button>' in ask and 'data-move="swap"' in ask
+    assert '>插到这天</button>' in ask and 'data-move="insert"' in ask
+    assert "两天的课互换，别的日子不变。" in ask
+    assert "insertHint(from, to)" in ask
+    # 放下之后补发的 click 没有按下，不能把弹窗当成「点了遮罩」关掉。
+    assert "pressedOnWrap = e.target === wrap" in ask
+    assert "e.target === wrap && pressedOnWrap" in ask
+    bind = js.split("function bindCalInteractions()")[1].split("\n  function ")[0]
+    assert bind.count("await askMove(") == 2, "拖动和交换模式都要先问"
+    assert bind.count("moveDay(how, ") == 2
+    # 放下的不是 YYYY-MM-DD（随手拖来的文字）就什么都不做，不弹「NaN月NaN日」的窗。
+    assert r'/^\d{4}-\d{2}-\d{2}$/.test(from || "")' in bind
+    assert "swapDates" not in js and "askConfirm" not in js
+
+
+def test_insert_goes_to_the_insert_route_with_from_and_to():
+    """`POST /api/days/insert` 的请求体是 `{from, to}`（P9 spec §3.2，P9-B）；交换照旧
+    `{dateA, dateB}`。"""
+    move = _js().split("async function moveDay(")[1].split("\n  function ")[0]
+    assert '"/api/days/insert"' in move and '"/api/days/swap"' in move
+    assert "{ from, to }" in move and "{ dateA: from, dateB: to }" in move
+
+
+def test_the_insert_hint_says_which_way_the_days_between_move():
+    """「只写结果」：往前插，中间的课往后挪；往后插，往前挪；相邻两天和交换一样。"""
+    hint = _js().split("function insertHint(")[1].split("\n  function ")[0]
+    assert "的课各往后挪一天。" in hint and "的课各往前挪一天。" in hint
+    assert "from > to" in hint
+
+
+def test_restore_auto_shows_only_on_a_manual_day_that_has_not_passed():
+    """P9 spec §6 第 3 条：放在那一天的详情卡片上。只有手动行有东西可恢复；过去的日子那一支
+    （`settled`）和休息日那一支（「取消休息」就是恢复）都不渲染它。"""
+    js = _js()
+    manual = js.split("function isManualDate(")[1].split("\n  }\n")[0]
+    assert "plan?.manual" in manual and "!plan.settled" in manual
+    drawer = js.split("function openDrawer(")[1].split("\n  function closeDrawer")[0]
+    actions = drawer.split("const planActions = settled")[1].split(".join(\"\")")[0]
+    settled_branch, rest_branch, open_branch = (
+        actions.split(": isRest")[0], actions.split(": isRest")[1].split(": [")[0],
+        actions.split(": [")[1])
+    assert "restore-auto" not in settled_branch and "restore-auto" not in rest_branch
+    assert "isManualDate(dateStr)" in open_branch and 'data-act="restore-auto"' in open_branch
+    action = js.split("async function onDayAction(")[1].split("\n  function ")[0]
+    assert "restoreAuto: true" in action

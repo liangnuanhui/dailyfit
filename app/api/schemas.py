@@ -273,6 +273,7 @@ class DayPatch(BaseModel):
     mainOverrideVideoId: str | None = None
     courseCount: int | None = Field(default=None, ge=1, le=MAX_COURSE_COUNT)
     trainWithPreviousDay: bool | None = Field(default=None)
+    restoreAuto: bool | None = Field(default=None)
     note: str | None = None
     extras: list[ExtraIn] | None = None
     completed: bool | None = None

@@ -255,6 +255,18 @@ def clear_override(store: dict[str, Any], date_str: str) -> None:
         _back_to_auto(store, date_str)
 
 
+def restore_auto(store: dict[str, Any], date_str: str) -> None:
+    """「恢复自动排课」（P9 spec §6 第 3 条，P9-C）：删掉这一天的 `plan`，回到自动行。
+
+    手动行（交换 / 插入冻结的、改主课视频、并课、休息……）点了之后，这一天下次读取时由
+    生成器按当前片单重新填。加练、备注、练没练属于日期，不动。本来就是自动行的日子什么
+    都不做（开着旧页面的客户端可能晚一步发过来）。已经过去的日子 409（spec §2.5）。
+    """
+    if is_settled(store, date_str):
+        raise SettledDayError(f"{date_str} 已经过去了，不能再恢复自动排课")
+    _back_to_auto(store, date_str)
+
+
 def set_rest(store: dict[str, Any], date_str: str, reason: str | None) -> None:
     """休息：这天不占位置，后面的自动行整体顺延一天（spec §3.4）。"""
     _write(store, date_str, {"kind": "rest", "slots": [], "turns": 0,
@@ -365,7 +377,7 @@ def _previous_training_day(rows: list[dict[str, Any]], date_str: str) -> dict[st
 
     占着轮转位的休息日（交换换出来的，`turns` > 0）也跨：目标日接过的是这一天的
     `slots` 和 `turns`，休息日那一位原地不动，挪过去的就是这节课（P9 spec §3.5）。
-    前端 `mergeTargetOf` 在那种休息日前面仍然停下，P9-C 再放开。
+    前端 `mergeTargetOf` 是同一条判据（P9-C 起）。
     """
     i = next((n for n, r in enumerate(rows) if r["date"] == date_str), -1)
     for j in range(i - 1, -1, -1):

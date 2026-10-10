@@ -750,7 +750,8 @@ def test_no_route_writes_a_legacy_day_key():
                      {"extras": [{"videoId": "yt:a2", "id": "yt:a2", "title": "A2",
                                   "takesTurn": True}]},
                      {"completed": True},
-                     {"completed": False}):
+                     {"completed": False},
+                     {"restoreAuto": True}):
             status, payload = srv.request("PATCH", f"/api/days/{DAY}", body)
             assert status == 200, (body, payload)
         status, payload = srv.request("PATCH", f"/api/days/{later}", {"trainWithPreviousDay": True})

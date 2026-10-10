@@ -41,6 +41,7 @@ from app.days_ops import (
     insert_day,
     override_day_course,
     replace_day_extras,
+    restore_auto,
     set_course_count,
     set_rest,
     set_rest_reason,
@@ -152,6 +153,9 @@ def patch_day(
         _refuse_planning_a_settled_day(date_str, settled, data)
     day = ensure_day(store, date_str)
 
+    if data.get("restoreAuto"):
+        # 「恢复自动排课」（P9-C）：先删掉这一天的 plan，同一次请求里的别的字段再照常落。
+        restore_auto(store, date_str)
     if "status" in data:
         if data["status"] == "rest":
             set_rest(store, date_str, data.get("restReason"))

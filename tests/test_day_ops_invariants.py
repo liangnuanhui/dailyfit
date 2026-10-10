@@ -60,6 +60,9 @@ P9-A 起这份文件是 P9 的验收之一（`docs/plans/2026-10-08-p9a-plan.md`
 * ``future-extra-holds-one-course``：没写定的日子上加一条加练 = 那节课的「一次出现」
   （P9 裁定 D3，取代 P6 §4.2 修订 3）：自动行里那节课（从今天起第一次出现的那次）让给这条
   加练，同一个片单的下一节补位；删掉就还回来；其他一切不变。
+* ``restore-available`` / ``restore-does-it``：没过去的手动行「恢复自动排课」必须 200，
+  之后这一天没有 `plan`（P9 spec §6 第 3 条，P9-C）。它造成的顺延 / 提前由
+  ``queue-consistent`` 查，别的手动行由 ``manual-rows-stay`` 查。
 * ``checkin-keeps-calendar``：打卡 / 取消打卡今天（今天没有加练），整张日历的课一节不变
   ——打卡固定的正是此刻显示的那一行（`app/api/days.py` 尾部注释）。取消打卡时，如果后面
   某个手动行的自选视频 / 某天的加练就是今天这节（用户自己排出来的重复，spec §2.2 第 3 条
@@ -488,7 +491,7 @@ OP_WEIGHTS = {
     "swap": 3, "swap2": 1, "insert": 3, "insert2": 1, "pin": 3, "unpin": 2,
     "rest": 2, "unrest": 2, "rest_undo": 1,
     "prev": 6, "prev_undo": 2, "split": 2, "merge": 1, "extra": 2, "unextra": 2,
-    "check": 1, "uncheck": 1,
+    "check": 1, "uncheck": 1, "restore": 2,
 }
 
 
@@ -908,6 +911,26 @@ def run_op(ctx: Ctx, op: tuple) -> str:
                                                  f"未来日子 {ds} 删加练 {gvid} ", ctx.cfg.mode)
             extra_checks.append(_unextra)
 
+    elif kind == "restore":
+        cands = [x for x in opn if is_manual(rec_of(before, x))]
+        ds = pick(cands, op[1])
+        if ds is None:
+            return "（恢复自动排课：没有手动行，跳过）"
+        desc = f"恢复自动排课 {ds}（原来 {brief(cal_b.get(ds))}）"
+        touched = {ds}
+        status, body = patch(app, ds, {"restoreAuto": True})
+        check(status == 200, "restore-available",
+              f"{ds} 是没过去的手动行，恢复自动排课按 spec 该放行，实际 {status} "
+              f"{(body or {}).get('error')}")
+
+        def _restore(after, cal_a, ds=ds):
+            check(plan_of(rec_of(after, ds)) is None, "restore-does-it",
+                  f"{ds} 恢复自动排课之后还有 plan：{plan_of(rec_of(after, ds))}")
+        if status == 200:
+            extra_checks.append(_restore)
+        if ds == d(0):
+            touches_today = "row"
+
     elif kind in ("check", "uncheck"):
         t = d(0)
         today_rec = days_b.get(t) or {}
@@ -1140,8 +1163,8 @@ def test_train_with_previous_day_crosses_a_rest_day_that_holds_a_turn():
     热修第二轮让服务端在占轮转位的休息日前停下：那时并课靠 `courseCount + 1` 从队列现取，
     跨过这种休息日，目标日多吃的是休息日那一位轮到的课。P9 里「放在前一天训练」是把这一天的
     `slots` 和 `turns` 整份接到目标日上（spec §3.5），休息日那一位原地不动，挪过去的就是被点
-    的那节，所以服务端照常跨过去（P9 裁定 D5）。前端 `mergeTargetOf` 在 P9-C 之前仍然停下，
-    按钮不出现。"""
+    的那节，所以服务端照常跨过去（P9 裁定 D5）。前端 `mergeTargetOf` 从 P9-C 起同样跨过去
+    （`tests/test_plan_editing.py` 的 `test_the_button_crosses_a_rest_day_that_holds_a_turn`）。"""
     store = two_playlists(start=0, a=A_LEN, b=B_LEN)
     rec(store, 5, plan=dict(REST_PLAN))
     with Boot(seed=_seed_with(store)) as app:

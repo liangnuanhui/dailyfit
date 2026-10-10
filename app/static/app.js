@@ -130,7 +130,7 @@
         hint.textContent = "";
       } else if (state.swapPick) {
         hint.hidden = false;
-        hint.textContent = `已选 ${shortMd(state.swapPick)} · 再点另一天，确认后交换`;
+        hint.textContent = `已选 ${shortMd(state.swapPick)} · 再点另一天，选交换还是插入`;
       } else {
         hint.hidden = false;
         hint.textContent = "交换模式：点第一天，再点第二天。点「取消」退出。";
@@ -162,7 +162,12 @@
     updateSwapUi();
   }
 
-  function askConfirm(message, okLabel = "交换") {
+  /**
+   * 放下 / 点完第二天之后问一句：「和这天交换」还是「插到这天」（P9 spec §6 第 1 条）。
+   * 电脑上拖动和手机上的「交换」模式走的都是这一个，所以两边是同一种操作。
+   * resolve `"swap"` / `"insert"`，取消（点外面、Esc、「取消」）是 `null`。
+   */
+  function askMove(from, to) {
     return new Promise((resolve) => {
       const existing = $("#confirm-gate");
       if (existing) existing.remove();
@@ -171,29 +176,57 @@
       wrap.className = "confirm-gate";
       wrap.innerHTML = `
         <div class="confirm-card" role="dialog" aria-modal="true">
-          <p>${escapeHtml(message)}</p>
-          <div class="confirm-actions">
-            <button class="btn" type="button" data-confirm="no">取消</button>
-            <button class="btn primary" type="button" data-confirm="yes">${escapeHtml(
-              okLabel
-            )}</button>
+          <p>${escapeHtml(`${shortDateCn(from)} → ${shortDateCn(to)}`)}</p>
+          <div class="action-list">
+            ${actionRow(
+              `<button class="btn primary" type="button" data-move="swap">和这天交换</button>`,
+              "两天的课互换，别的日子不变。"
+            )}
+            ${actionRow(
+              `<button class="btn" type="button" data-move="insert">插到这天</button>`,
+              insertHint(from, to)
+            )}
+          </div>
+          <div class="confirm-actions" style="margin-top:12px">
+            <button class="btn" type="button" data-move="cancel">取消</button>
           </div>
         </div>`;
-      const finish = (ok) => {
+      const finish = (how) => {
         wrap.remove();
-        resolve(ok);
+        resolve(how);
       };
+      // 点遮罩取消，但只认在遮罩上按下去的那一下：放下（drop）之后浏览器要是补发一次
+      // click，它没有对应的按下，不能把刚弹出来的选择关掉。
+      let pressedOnWrap = false;
+      wrap.addEventListener("pointerdown", (e) => {
+        pressedOnWrap = e.target === wrap;
+      });
       wrap.addEventListener("click", (e) => {
-        if (e.target === wrap) finish(false);
+        if (e.target === wrap && pressedOnWrap) finish(null);
       });
       wrap.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") finish(false);
+        if (e.key === "Escape") finish(null);
       });
-      wrap.querySelector('[data-confirm="no"]').onclick = () => finish(false);
-      wrap.querySelector('[data-confirm="yes"]').onclick = () => finish(true);
+      $$("[data-move]", wrap).forEach((btn) => {
+        btn.onclick = () => finish(btn.dataset.move === "cancel" ? null : btn.dataset.move);
+      });
       document.body.appendChild(wrap);
-      wrap.querySelector('[data-confirm="yes"]').focus();
+      wrap.querySelector('[data-move="swap"]').focus();
     });
+  }
+
+  /**
+   * 「插到这天」点下去的结果（P9 spec §3.2）：from 的课到 to，中间那一段各让一天。
+   * 只写结果，不写原理（P6 spec §4.5）。
+   */
+  function insertHint(from, to) {
+    const f = shortDateCn(from);
+    const t = shortDateCn(to);
+    if (shiftDateStr(from, -1) === to || shiftDateStr(from, 1) === to)
+      return `${f} 的课挪到 ${t}，${t} 的课挪到 ${f}。`;
+    return from > to
+      ? `${f} 的课挪到 ${t}，${t} 到 ${shortDateCn(shiftDateStr(from, -1))} 的课各往后挪一天。`
+      : `${f} 的课挪到 ${t}，${shortDateCn(shiftDateStr(from, 1))} 到 ${t} 的课各往前挪一天。`;
   }
 
   const $ = (sel, el = document) => el.querySelector(sel);
@@ -380,6 +413,15 @@
    */
   function isSettledDate(ds) {
     return !!(dayMap()[ds]?.settled || state.data.store.days?.[ds]?.plan?.settled);
+  }
+
+  /**
+   * 这一天是不是手动排过、还没过去（P9 spec §2.4：交换 / 插入冻结的、改主课视频、并课、
+   * 休息……都会打这个标记）。只有它才有「恢复自动排课」可点（spec §6 第 3 条）。
+   */
+  function isManualDate(ds) {
+    const plan = state.data.store.days?.[ds]?.plan;
+    return !!(plan?.manual && !plan.settled);
   }
 
   /**
@@ -817,34 +859,27 @@
   }
 
   /**
-   * 「放在前一天训练」要挪到哪一天（P8 spec §3.1，P8-B §4.2）。
+   * 「放在前一天训练」要挪到哪一天（P8 spec §3.1，P9 spec §3.5）。
    *
-   * 从这一天往前找，**只跨过不占轮转位的休息日**，第一个有课的日子就是它——普通训练日
-   * 或者钉死的自选视频日都行。休息日不占队列位，跨过去之后队列怎么走完全不变；交换换出来
-   * 的休息日占着一位（`turns` > 0），跨过去挪的就不是这节课了，停；加练日占不占位
-   * 要看别的条件，讲不清楚，不跨。找不到（前面是加练日、真正过去的日子、或者这天就是
-   * 日历第一行）返回 `null`，按钮就不渲染。
+   * 从这一天往前找，**只跨过休息日**，第一个有课的日子就是它——普通训练日或者手动排过的
+   * 日子都行。休息日占不占轮转位都跨（P9 裁定 D5）：目标日接过的是这一天的课和它占的位置，
+   * 休息日那一位原地不动，挪过去的就是这节课。加练日、真正过去的日子、或者这天就是日历
+   * 第一行：返回 `null`，按钮不渲染。两天加起来超过 10 节也不渲染（服务端「前一天已经排满了」）。
    *
-   * 两头是什么日子都能挪，服务端分三条路走（`days_ops.train_with_previous_day`）：
-   * 队列课挪进钉死的日子时落在加练位上，并带走这天的轮转位，后面的课照样提前一天。
+   * 和服务端 `days_ops._previous_training_day` / `train_with_previous_day` 同一条判据。
    */
   function mergeTargetOf(dateStr) {
     const rows = schedule();
     const i = rows.findIndex((r) => r.date === dateStr);
     if (i <= 0) return null;
+    const moving = mainsOf(rows[i]).length;
     for (let j = i - 1; j >= 0; j--) {
       const r = rows[j];
-      if (r.kind === "rest" || r.status === "rest") {
-        // 交换换出来的休息日占着轮转位（`turns` > 0）：跨过它挪过去的不是这节课，停。
-        // 和服务端 `days_ops._previous_training_day` 同一条判据。
-        if (r.turns) return null;
-        continue;
-      }
+      if (r.kind === "rest" || r.status === "rest") continue;
       if (!(r.kind === "workout" || r.kind === "custom") || !mainsOf(r).length) return null;
       // 已经过去的日子不能补记，唯一的例外是今天（P8 spec §4.1）。
       if (isSettledDate(r.date) && r.date !== todayDateStr()) return null;
-      // 目标日是普通训练日时才有节数上限（钉死的日子不吃 courseCount）。
-      if (r.kind === "workout" && mainsOf(r).length >= 10) return null;
+      if (mainsOf(r).length + moving > 10) return null;
       return r;
     }
     return null;
@@ -935,13 +970,19 @@
               )
             : "",
           splitRow,
+          isManualDate(dateStr)
+            ? actionRow(
+                `<button class="btn" type="button" data-act="restore-auto">恢复自动排课</button>`,
+                `${w.day}改回按片单自动排的课，后面的课可能跟着挪。`
+              )
+            : "",
         ].join("");
     d.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
         <div>
           <h2>${escapeHtml(row.dateLabel || dateStr)}</h2>
           <div class="sub">${escapeHtml(dateStr)} · 当天操作${
-            settled ? "" : " · 拖到另一天：两天的课互换"
+            settled ? "" : " · 拖到另一天：交换或插入"
           }</div>
         </div>
         <button class="btn ghost" type="button" data-close>关闭</button>
@@ -1102,6 +1143,13 @@
         });
         return;
       }
+      if (act === "restore-auto") {
+        await runBusy("保存中…", async () => {
+          await patchDay(dateStr, { restoreAuto: true });
+          toast("已恢复自动排课");
+        });
+        return;
+      }
       if (act === "split-last") {
         const count = (mainsOf(row).length || 1) - 1;
         if (count < 1) {
@@ -1226,20 +1274,26 @@
     });
   }
 
-  async function swapDates(a, b) {
-    if (!a || !b || a === b) return;
+  /** 交换或插入（P9 spec §3.1、§3.2）。`how` 是 `askMove` 给的 `"swap"` / `"insert"`。 */
+  async function moveDay(how, from, to) {
+    if (!from || !to || from === to) return;
+    const swap = how === "swap";
     try {
-      toast(`交换 ${a.slice(5)} ↔ ${b.slice(5)} …`);
-      state.data = await api("/api/days/swap", {
+      toast(
+        swap
+          ? `交换 ${shortMd(from)} ↔ ${shortMd(to)} …`
+          : `把 ${shortMd(from)} 插到 ${shortMd(to)} …`
+      );
+      state.data = await api(swap ? "/api/days/swap" : "/api/days/insert", {
         method: "POST",
-        body: JSON.stringify({ dateA: a, dateB: b }),
+        body: JSON.stringify(swap ? { dateA: from, dateB: to } : { from, to }),
       });
       state.swapMode = false;
       state.swapPick = null;
-      toast("已交换两天内容");
+      toast(swap ? "已交换两天内容" : `已插到 ${shortMd(to)}`);
       render();
     } catch (e) {
-      toast("交换失败: " + e.message);
+      toast((swap ? "交换失败: " : "插入失败: ") + e.message);
     }
   }
 
@@ -2051,8 +2105,8 @@
       .join("");
 
     const touchHelp = isCoarsePointer()
-      ? "点一天打开详情。要换天：点「交换」，再点两天并确认，两天的课互换。"
-      : "点一天打开详情；拖到另一天：两天的课互换。也可点「交换」后点选两天。";
+      ? "点一天打开详情。要挪课：点「交换」，再点两天，选交换还是插入。"
+      : "点一天打开详情；拖到另一天：选交换还是插入。也可点「交换」后点选两天。";
 
     $("#view-plan").innerHTML = `
       <div class="topbar">
@@ -2076,7 +2130,7 @@
         </div>
         <p id="swap-hint" class="swap-hint" ${state.swapMode ? "" : "hidden"}>${
           state.swapPick
-            ? `已选 ${shortMd(state.swapPick)} · 再点另一天，确认后交换`
+            ? `已选 ${shortMd(state.swapPick)} · 再点另一天，选交换还是插入`
             : state.swapMode
               ? "交换模式：点第一天，再点第二天。点「取消」退出。"
               : ""
@@ -2086,7 +2140,7 @@
           <div class="cal-dow">四</div><div class="cal-dow">五</div><div class="cal-dow">六</div><div class="cal-dow">日</div>
           ${calHtml}
         </div>
-        <p class="cal-legend">点日期看详情 · 拖到另一天：两天的课互换 · 酸绿主课 · 蓝点加练 · 虚线休息</p>
+        <p class="cal-legend">点日期看详情 · 拖到另一天：交换或插入 · 酸绿主课 · 蓝点加练 · 虚线休息</p>
       </div>
       ${arrangeCardHtml()}
       <div class="card">
@@ -2149,7 +2203,7 @@
           return;
         }
         if (isSettledDate(ds)) {
-          toast("已经过去的日子不能交换");
+          toast("已经过去的日子不能交换或插入");
           return;
         }
         if (!state.swapPick) {
@@ -2158,16 +2212,16 @@
           return;
         }
         if (state.swapPick === ds) {
-          toast("再点另一天交换，或点「取消」退出");
+          toast("再点另一天，或点「取消」退出");
           return;
         }
         const from = state.swapPick;
-        const ok = await askConfirm(`交换 ${shortMd(from)} 和 ${shortMd(ds)} 的训练内容？`);
-        if (!ok) {
-          toast("已取消交换");
+        const how = await askMove(from, ds);
+        if (!how) {
+          toast("已取消");
           return;
         }
-        swapDates(from, ds);
+        moveDay(how, from, ds);
       });
     });
 
@@ -2196,18 +2250,29 @@
         el.classList.add("drag-over");
       });
       el.addEventListener("dragleave", () => el.classList.remove("drag-over"));
-      el.addEventListener("drop", (e) => {
+      el.addEventListener("drop", async (e) => {
         e.preventDefault();
         e.stopPropagation();
         el.classList.remove("drag-over");
         const from = e.dataTransfer.getData("text/plain") || state.dragDate;
         const to = el.dataset.date;
-        state._ignoreNextCalClick = true;
+        // 拖进来的不是日历上的某一天（比如一段随手选中的文字），不弹窗、也不吞下一下点击。
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(from || "")) return;
         if (isSettledDate(to)) {
-          toast("已经过去的日子不能交换");
+          toast("已经过去的日子不能交换或插入");
           return;
         }
-        if (from && to && from !== to) swapDates(from, to);
+        if (!to || from === to) return;
+        state._ignoreNextCalClick = true;
+        const how = await askMove(from, to);
+        // 放下那一下要是带出了一次 click，弹窗盖着、它落在遮罩上（askMove 不认没有按下的
+        // click）；这个标记就没人消费，不清掉的话，选完之后点日历的下一下会被吞掉。
+        state._ignoreNextCalClick = false;
+        if (!how) {
+          toast("已取消");
+          return;
+        }
+        moveDay(how, from, to);
       });
     });
   }

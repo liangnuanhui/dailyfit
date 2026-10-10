@@ -325,6 +325,14 @@ LEAK_TABLE: dict[tuple[str, str], list[Probe]] = {
         Probe("今天打卡", "PATCH", f"/api/days/{_d(0)}", {"completed": True}),
         Probe("P6 未来并课", "PATCH", f"/api/days/{FUTURE}", {"courseCount": 2},
               check=_future_course_changed(FUTURE)),
+        # P9-C「恢复自动排课」（P9 spec §6 第 3 条）：过去的日子 409；未来的休息日（手动行）
+        # 恢复之后这一天真的又排上了课。
+        Probe("P9-C 过去的训练日「恢复自动排课」", "PATCH", f"/api/days/{PAST_WORKOUT}",
+              {"restoreAuto": True}, status=409),
+        Probe("P9-C 过去的自选视频日「恢复自动排课」", "PATCH", f"/api/days/{_d(-23)}",
+              {"restoreAuto": True}, status=409),
+        Probe("P9-C 未来的休息日「恢复自动排课」", "PATCH", f"/api/days/{_d(5)}",
+              {"restoreAuto": True}, check=_future_course_changed(_d(5))),
     ],
     ("POST", "/api/days/swap"): [
         Probe("§1.3 交换两个过去的训练日", "POST", "/api/days/swap",
@@ -452,6 +460,9 @@ def test_spec_rows_1_2_and_1_3_are_all_in_the_table():
         assert row in names, row
     # P9-B 插入：过去的两种方向都要 409，未来的那一趟要真的改到了课。
     for row in ("P9-B 插入：过去插到未来", "P9-B 插入：未来插到过去", "P9-B 插入：两个未来的日子"):
+        assert row in names, row
+    # P9-C 恢复自动排课：过去的 409，未来的那一趟要真的改到了课。
+    for row in ("P9-C 过去的训练日「恢复自动排课」", "P9-C 未来的休息日「恢复自动排课」"):
         assert row in names, row
     # P6-A 验收 §11 第 4 条点名的：开关跟练、改排列、改勾选、休息、改主课视频、交换
     for row in ("关掉跟练", "打开跟练", "调换顺序", "改勾选", "未来休息", "未来改主课视频",
