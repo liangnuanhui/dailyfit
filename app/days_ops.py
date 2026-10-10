@@ -103,12 +103,19 @@ def add_day_extra(store: dict[str, Any], date_str: str, extra: dict[str, Any] | 
     day.setdefault("extras", []).append(filled)
     if vid and filled.get("title") and not _looks_like_url_title(filled.get("title")):
         lib = store.setdefault("library", {}).setdefault("videos", {})
+        known = vid in lib
         prev = lib.get(vid, {})
         lib[vid] = {
             **prev,
             "id": vid,
             "title": filled.get("title") or prev.get("title"),
-            "url": filled.get("url") or prev.get("url"),
+            # 片库里已有的视频：来源和链接是导入时定下的，加练不许改写（N4）。`sourceName`
+            # 决定每一行的标签（`schedule.main_display_label`），盖成「加练」的话，这个视频
+            # 排过的过去每一天都会从「A Day1」变成「加练 Day1」——P5「过去不许改写」。
+            # `playlistId` 不在下面列出，`**prev` 原样带着。只有片库里原本没有这个视频，
+            # 才用加练带来的值、用「加练」兜底。
+            "url": prev.get("url") if known and prev.get("url") else (
+                filled.get("url") or prev.get("url")),
             "durationSec": filled.get("durationSec")
             if filled.get("durationSec") is not None
             else prev.get("durationSec"),
@@ -116,7 +123,8 @@ def add_day_extra(store: dict[str, Any], date_str: str, extra: dict[str, Any] | 
             "dayLabel": filled.get("dayLabel")
             if filled.get("dayLabel") is not None
             else prev.get("dayLabel"),
-            "sourceName": filled.get("sourceName") or prev.get("sourceName") or "加练",
+            "sourceName": (prev.get("sourceName") or "") if known else (
+                filled.get("sourceName") or "加练"),
         }
     return filled
 
@@ -299,11 +307,19 @@ def train_with_previous_day(store: dict[str, Any], date_str: str) -> str:
 
 
 def _previous_training_day(rows: list[dict[str, Any]], date_str: str) -> dict[str, Any] | None:
-    """往前找，只跨过休息日，第一个有课的日子（P8 spec §3.1，P8-B §4.2 放宽了 kind）。"""
+    """往前找，只跨过休息日，第一个有课的日子（P8 spec §3.1，P8-B §4.2 放宽了 kind）。
+
+    能跨休息日的前提是「休息日不占队列位」（`turns` 为 0）。交换换出来的休息日占着轮转位
+    （`takesTurn`，P6 §4.5 修订框）：跨过它，目标日多吃的是休息日那一位轮到的课，不是这天
+    的课——按钮说「这节课挪到 X 日」就成了假话。所以遇到它就停，没有目标日。
+    前端 `mergeTargetOf` 是同一条判据。
+    """
     i = next((n for n, r in enumerate(rows) if r["date"] == date_str), -1)
     for j in range(i - 1, -1, -1):
         r = rows[j]
         if r.get("kind") == "rest":
+            if r.get("turns"):
+                return None
             continue
         if r.get("kind") in ("workout", "custom") and (r.get("mains") or []):
             return r

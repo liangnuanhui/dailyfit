@@ -218,3 +218,10 @@ def test_the_button_also_shows_when_the_previous_day_is_pinned():
     merge = js.split("function mergeTargetOf(")[1].split("\n  }\n")[0]
     assert 'r.kind !== "workout"' not in merge
     assert "队列课塞不进钉死的日子" not in js
+
+
+def test_the_button_stops_at_a_rest_day_that_holds_a_turn():
+    """N3：交换换出来的休息日占着轮转位（行上 `turns` > 0），跨过它挪过去的不是这节课。
+    前端和服务端（`days_ops._previous_training_day`）同一条判据：遇到它就停，不渲染按钮。"""
+    merge = _js().split("function mergeTargetOf(")[1].split("\n  }\n")[0]
+    assert "r.turns" in merge
