@@ -379,7 +379,7 @@
    * 把休息、并课都摆出来，点了才 409——7/15 那个 bug 的同一个形状。
    */
   function isSettledDate(ds) {
-    return !!(dayMap()[ds]?.settled || state.data.store.days?.[ds]?.settled);
+    return !!(dayMap()[ds]?.settled || state.data.store.days?.[ds]?.plan?.settled);
   }
 
   /**
@@ -1558,11 +1558,11 @@
     return Object.keys(days)
       .filter((d) => {
         const rec = days[d] || {};
-        const s = rec.settled;
-        if (!s) return false;
+        const p = rec.plan;
+        if (!p || !p.settled) return false;
         return (
-          s.kind !== "empty" ||
-          !!(rec.completed || rec.note || (rec.extras || []).length || rec.mainOverrideVideoId)
+          p.kind !== "empty" ||
+          !!((p.slots || []).length || rec.completed || rec.note || (rec.extras || []).length)
         );
       })
       .sort();
@@ -2554,7 +2554,7 @@
               <div class="stat">
                 <div class="label">改课</div>
                 <div class="value" style="font-size:28px;color:var(--ember)">${
-                  Object.values(state.data.store.days || {}).filter((d) => d.mainOverrideVideoId)
+                  Object.values(state.data.store.days || {}).filter((d) => d.plan?.kind === "custom")
                     .length
                 }</div>
               </div>
