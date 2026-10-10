@@ -182,6 +182,39 @@ def swap_days(store: dict[str, Any], date_a: str, date_b: str) -> dict[str, Any]
     return store
 
 
+def insert_day(store: dict[str, Any], from_date: str, to_date: str) -> dict[str, Any]:
+    """把 `from_date` 的课插到 `to_date`，中间那一段依次让一格（P9 spec §3.2）。
+
+    * from 晚于 to（13 → 3）：13 号的课到 3 号，3–12 号的课依次到 4–13 号；
+    * from 早于 to（3 → 13）：3 号的课到 13 号，4–13 号的课依次到 3–12 号。
+
+    和交换是同一套搬法（`_move_courses`）：这一段每一天照此刻显示的内容冻结成手动行，
+    然后只搬 `kind` / `slots` / `restReason` 和练没练，**`turns` 留在日期上**（spec §2.3）。
+    休息日、手动行、并了课的日子都当普通的一行跟着移（裁定第 2、3 条）；加练和备注留在
+    原来的日期。区间之外一格不变是构造出来的：段里 `turns` 的总和、课的多重集合都没变
+    （spec §2.3），段里的自选视频仍然都在区间之前那些日子的后面。
+
+    这一段里任何一天已经过去 → `SettledDayError`（409）；两端不在日历上 → `ValueError`
+    （400），什么都不改。相邻两天插入和交换结果相同。
+    """
+    if from_date == to_date:
+        raise ValueError("不能插到自己这一天")
+    lo, hi = sorted((from_date, to_date))
+    span = _dates_between(lo, hi)
+    settled = [d for d in span if is_settled(store, d)]
+    if settled:
+        raise SettledDayError(f"{'、'.join(settled)} 已经过去了，不能再插入")
+
+    rows = build_schedule(store)
+    off = [d for d in (lo, hi) if find_day(rows, d) is None]
+    if off:
+        raise ValueError(f"{'、'.join(off)} 不在日历上，不能插入")
+    # 目标日 ← 来源日。往前插：to 接 from，其余每天接前一天；往后插反过来。
+    sources = [from_date] + span[:-1] if from_date > to_date else span[1:] + [from_date]
+    _move_courses(store, rows, span, dict(zip(span, sources)))
+    return store
+
+
 def _move_courses(store: dict[str, Any], rows: list[dict[str, Any]], span: list[str],
                   source_of: dict[str, str]) -> None:
     """交换和插入共用的搬法：`span` 里每一天先照此刻显示的冻结成手动行，然后
