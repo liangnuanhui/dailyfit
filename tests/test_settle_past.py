@@ -492,3 +492,15 @@ def test_a_settled_rest_day_writes_its_reason_into_the_plan():
     settle_past(store, today=date(2026, 10, 8))
     assert store["days"]["2026-10-06"]["plan"]["restReason"] == "出差"
     assert store["days"]["2026-10-07"]["plan"]["kind"] == "workout"
+
+
+def test_a_manual_row_settles_with_its_plan_unchanged():
+    """手动行写定时 `plan` 原样留下，只加 `settled`——不从日历那一行反推（那样会丢掉行上
+    表达不出来的东西）。"""
+    store = base_store()
+    plan = {"kind": "custom", "turns": 0, "manual": True,
+            "slots": [{"playlistId": None, "videoId": "yt:x1", "addedBy": "insert"}]}
+    store["days"]["2026-07-24"] = {"date": "2026-07-24", "plan": deepcopy(plan)}
+    from datetime import date
+    settle_past(store, today=date(2026, 7, 25))
+    assert store["days"]["2026-07-24"]["plan"] == {**plan, "settled": True}

@@ -119,3 +119,26 @@ def test_swap_freezes_the_days_between_and_only_swaps_the_ends():
     after = build_schedule(store)
     assert [r["main"]["id"] for r in after[:6]] == ["yt:a2", "yt:a1", "yt:b2", "yt:b1",
                                                   "yt:b1", "yt:a1"]
+
+
+def test_swapping_with_a_day_the_calendar_does_not_reach_is_refused_and_changes_nothing():
+    """200 天后不在日历上（推算窗口 120 天）：没有「此刻显示的内容」可换，拒绝（400），
+    store 一个字不动——不许把中间 120 天冻结成手动行。"""
+    from copy import deepcopy
+
+    store = base_store()
+    kept = deepcopy(store)
+    try:
+        swap_days(store, "2026-07-25", "2027-02-09")
+    except ValueError as e:
+        assert "日历" in str(e)
+    else:
+        raise AssertionError("expected swap to be refused")
+    assert store == kept
+    try:
+        swap_days(store, "2026-07-20", "2026-07-25")      # 开练日之前
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("expected swap to be refused")
+    assert store == kept

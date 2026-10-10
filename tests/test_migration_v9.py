@@ -135,6 +135,72 @@ def test_a_pin_beyond_the_default_horizon_survives():
     assert migrated["days"]["2026-12-31"]["plan"]["kind"] == "rest"
 
 
+def _sig(rows):
+    return [(r["date"], r["kind"], [m["video"]["id"] for m in r["mains"]],
+             r.get("restReason"), r["turns"], r["completed"]) for r in rows]
+
+
+def test_a_pin_far_ahead_does_not_change_the_days_the_user_sees():
+    """§5.1 比的是用户看到的日历：旧引擎默认窗口（从第一个没写定的日子起 120 天）。130 天后
+    的改主课视频在旧代码里看不见、也不占位，迁移不许把它算进来——不然 25 号的并课按一个
+    更宽的日历钉下来，成了 a1、a2 而不是 b1、a1。窗口外钉死的日子一对一翻译。"""
+    store = base_store()
+    store["days"]["2026-07-25"] = _day("2026-07-25", courseCount=2)
+    store["days"]["2026-12-01"] = _day("2026-12-01", status="planned", mainOverrideVideoId="yt:a1")
+    migrated, _ = _same_calendar(store)
+    assert migrated["days"]["2026-12-01"]["plan"] == {
+        "kind": "custom", "turns": 0, "manual": True,
+        "slots": [{"playlistId": None, "videoId": "yt:a1"}]}
+
+
+def test_a_far_extra_of_a_long_time_user_does_not_change_the_days_the_user_sees():
+    """开练 200 天的老用户：窗口从今天起算，不从开练日起算。今天 + 150 的加练不在窗口里。"""
+    store = base_store()
+    today = date(2027, 2, 9)                          # START + 200
+    store["days"]["2027-02-10"] = _day("2027-02-10", courseCount=2)
+    store["days"]["2027-07-09"] = _day("2027-07-09", extras=[
+        {"id": "yt:a1", "videoId": "yt:a1", "title": "A1"}])
+    migrated, _ = _same_calendar(store, today=today)
+    assert [e["id"] for e in migrated["days"]["2027-07-09"]["extras"]] == ["yt:a1"]
+
+
+def test_pins_the_old_calendar_never_reaches_are_translated_one_to_one():
+    """迁移那一刻没有跟练中的片单，旧日历第一天就收工，休息和改主课视频都没出现在日历上；
+    比开练日还早的休息也一样。它们照样一对一翻译成手动行，不许丢——之后重新跟练，日历和
+    旧代码看到的一样。"""
+    store = base_store()
+    for p in store["library"]["playlists"].values():
+        p["following"] = False
+    store["days"]["2026-07-20"] = _day("2026-07-20", status="rest", restReason="开练前")
+    store["days"]["2026-07-29"] = _day("2026-07-29", status="rest", restReason="出差", takesTurn=True)
+    store["days"]["2026-08-01"] = _day("2026-08-01", status="planned", mainOverrideVideoId="yt:x1")
+    migrated, stats = _same_calendar(store)
+    days = migrated["days"]
+    assert days["2026-07-20"]["plan"] == {
+        "kind": "rest", "slots": [], "turns": 0, "restReason": "开练前", "manual": True}
+    assert days["2026-07-29"]["plan"] == {
+        "kind": "rest", "slots": [], "turns": 1, "restReason": "出差", "manual": True}
+    assert days["2026-08-01"]["plan"] == {
+        "kind": "custom", "turns": 0, "manual": True,
+        "slots": [{"playlistId": None, "videoId": "yt:x1"}]}
+    assert stats["pinned"] == 3
+    old = deepcopy(store)
+    for s in (old, migrated):
+        for p in s["library"]["playlists"].values():
+            p["following"] = True
+    legacy_settle_past(old, today=START)
+    assert _sig(build_schedule(migrated)) == _sig(legacy_build(old))
+
+
+def test_an_override_whose_video_is_not_in_the_library_keeps_its_video():
+    """改主课视频的视频不在片库里：日历上那一行没有主课，但 `plan` 里不许丢掉这个视频。"""
+    store = base_store()
+    store["days"]["2026-07-25"] = _day("2026-07-25", status="planned", mainOverrideVideoId="yt:gone")
+    migrated, _ = _same_calendar(store)
+    assert migrated["days"]["2026-07-25"]["plan"]["slots"] == [
+        {"playlistId": None, "videoId": "yt:gone"}]
+
+
 def test_when_the_new_rules_would_change_a_day_the_migration_widens_the_pins():
     """spec §5.3：新旧引擎规则不完全一样，迁移必须自己把差出来的那一段也钉住。
 

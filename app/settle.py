@@ -25,6 +25,7 @@ handler 拿到手的就已经是固定好的 store。
 
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import date, timedelta
 from typing import Any
 
@@ -112,9 +113,15 @@ def settle_past(store: dict[str, Any], *, today: date | None = None) -> list[str
     by_date = {row["date"]: row for row in rows if row["date"] <= last.isoformat()}
     for ds in pending:
         rec = days.setdefault(ds, {"date": ds})
-        plan = plan_from_row(by_date.get(ds))
-        if is_manual(rec):
-            plan["manual"] = True
+        row = by_date.get(ds)
+        if is_manual(rec) and row is not None and rec["plan"].get("kind") != "empty":
+            # 手动行照它存着的 `plan` 出行：原样写定，不从那一行反推（反推只拿得回行上
+            # 显示出来的，比如没有视频的那一格就丢了）。
+            plan = deepcopy(rec["plan"])
+        else:
+            plan = plan_from_row(row)
+            if is_manual(rec):
+                plan["manual"] = True
         plan["settled"] = True
         rec["plan"] = plan
     return pending

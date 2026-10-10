@@ -764,6 +764,22 @@ def _strip_legacy_keys(rec: dict[str, Any]) -> None:
             extra.pop("takesTurn", None)
 
 
+def _one_to_one_plan(rec: dict[str, Any]) -> dict[str, Any] | None:
+    """不靠旧引擎、只看日记录本身能翻译的那几样：休息、改主课视频（`takesTurn` 就是一位，
+    加练上的 `takesTurn` 每条再一位——和旧引擎那一行的 `turns` 同一个算法）。`courseCount`
+    没有引擎说不清是哪几节，翻不出来，返回 None。"""
+    from app.legacy_schedule import extra_turns
+
+    turns = (1 if rec.get("takesTurn") else 0) + extra_turns(rec)
+    if rec.get("status") == "rest":
+        return {"kind": "rest", "slots": [], "turns": turns,
+                "restReason": rec.get("restReason") or "休息", "manual": True}
+    if rec.get("mainOverrideVideoId"):
+        return {"kind": "custom", "turns": turns, "manual": True,
+                "slots": [{"playlistId": None, "videoId": rec["mainOverrideVideoId"]}]}
+    return None
+
+
 def _strip_stray_legacy_fields(days: dict[str, Any], stats: dict[str, int]) -> dict[str, int]:
     """已经是 v9 的 store 又带上了旧字段（回滚过，或者有进程照旧形状写了一条）。
 
@@ -779,19 +795,14 @@ def _strip_stray_legacy_fields(days: dict[str, Any], stats: dict[str, int]) -> d
             continue
         if "plan" not in rec:
             settled = settled_of(rec)
-            turns = 1 if rec.get("takesTurn") else 0
             if settled is not None:
                 rec["plan"] = _settled_to_plan(rec, settled)
                 stats["recorded"] += 1
-            elif rec.get("status") == "rest":
-                rec["plan"] = {"kind": "rest", "slots": [], "turns": turns,
-                               "restReason": rec.get("restReason") or "休息", "manual": True}
-                stats["pinned"] += 1
-            elif rec.get("mainOverrideVideoId"):
-                rec["plan"] = {"kind": "custom", "turns": turns, "manual": True,
-                               "slots": [{"playlistId": None,
-                                          "videoId": rec["mainOverrideVideoId"]}]}
-                stats["pinned"] += 1
+            else:
+                plan = _one_to_one_plan(rec)
+                if plan is not None:
+                    rec["plan"] = plan
+                    stats["pinned"] += 1
         _strip_legacy_keys(rec)
         if set(rec) <= {"date"}:
             del days[ds]
@@ -809,7 +820,7 @@ def migrate_days_to_plan(store: dict[str, Any], *, today: date | None = None) ->
     ``today``：先按旧规则固定过去时的「今天」（P9 spec §5.2 第 0 条）。不给就是真的今天；
     测试传一个固定日期，场景才不随运行那天变。
     """
-    from app.legacy_schedule import FUTURE_DAYS, build_forward_schedule as legacy_build, settled_of
+    from app.legacy_schedule import build_forward_schedule as legacy_build, settled_of
     from app.legacy_schedule import settle_past as legacy_settle_past
     from app.plan import plan_from_row
     from app.schedule import build_forward_schedule as new_build
@@ -827,13 +838,11 @@ def migrate_days_to_plan(store: dict[str, Any], *, today: date | None = None) ->
     # 手动行却不动，日历就对不上了（P9 spec §5.2 第 0 条）。
     legacy_settle_past(store, today=today)
 
-    start_s = (store.get("settings") or {}).get("startDate") or date.today().isoformat()
-    start = date.fromisoformat(start_s)
-    pinned = sorted(ds for ds, rec in days.items()
-                    if settled_of(rec) is None and _is_pinned(rec))
-    horizon = FUTURE_DAYS if not pinned else max(
-        FUTURE_DAYS, (date.fromisoformat(pinned[-1]) - start).days + 1)
-    before = legacy_build(store, horizon_days=horizon)
+    # 「迁移前」= 旧代码此刻真正显示的那张日历：默认窗口，从第一个没写定的日子起 FUTURE_DAYS
+    # 天，和新引擎的窗口是同一段。**不许为了够到远处钉死的日子加宽**：旧引擎进入推算时把
+    # 窗口里的改主课视频和加练先记成练过，窗口一宽，远处的也算进来，眼前这几天就排得和
+    # 用户看到的不一样了（P9 spec §5.2 第 2 条）。
+    before = legacy_build(store)
     by_date = {row["date"]: row for row in before}
 
     def pin(ds: str) -> bool:
@@ -841,7 +850,11 @@ def migrate_days_to_plan(store: dict[str, Any], *, today: date | None = None) ->
         if row is None or row.get("kind") not in ("workout", "custom", "rest"):
             return False
         rec = days.setdefault(ds, {"date": ds})
-        rec["plan"] = {**plan_from_row(row), "manual": True}
+        plan = {**plan_from_row(row), "manual": True}
+        # 改主课视频照日记录写（`_settled_to_plan` 同一个理由）：行上的主课是展示用的。
+        if plan["kind"] == "custom" and rec.get("mainOverrideVideoId"):
+            plan["slots"] = [{"playlistId": None, "videoId": rec["mainOverrideVideoId"]}]
+        rec["plan"] = plan
         return True
 
     for ds in sorted(days):
@@ -850,8 +863,17 @@ def migrate_days_to_plan(store: dict[str, Any], *, today: date | None = None) ->
         if settled is not None:
             rec["plan"] = _settled_to_plan(rec, settled)
             stats["recorded"] += 1
-    for ds in pinned:
-        stats["pinned"] += pin(ds)
+    for ds in sorted(ds for ds, rec in days.items()
+                     if settled_of(rec) is None and _is_pinned(rec)):
+        if pin(ds):
+            stats["pinned"] += 1
+            continue
+        # 旧日历够不到的日子（窗口之外、开练日之前、排课在这之前收工了）：用户从没看到
+        # 旧引擎给它排什么，只翻译日记录本身说清楚了的（§5.2 第 6 条同一套），不丢。
+        plan = _one_to_one_plan(days[ds])
+        if plan is not None:
+            days[ds]["plan"] = plan
+            stats["pinned"] += 1
 
     for ds in list(days):
         rec = days[ds]
@@ -860,7 +882,7 @@ def migrate_days_to_plan(store: dict[str, Any], *, today: date | None = None) ->
             del days[ds]
 
     while True:
-        after = {row["date"]: row for row in new_build(store, horizon_days=horizon)}
+        after = {row["date"]: row for row in new_build(store)}
         dates = sorted(set(by_date) | set(after))
         bad = next((ds for ds in dates
                     if _signature(by_date.get(ds) or {}) != _signature(after.get(ds) or {})), None)

@@ -172,6 +172,11 @@ def swap_days(store: dict[str, Any], date_a: str, date_b: str) -> dict[str, Any]
         raise SettledDayError(f"{'、'.join(settled)} 已经过去了，不能再和别的日子交换")
 
     rows = build_schedule(store)
+    # 两端都得在日历上（开练日之后、推算窗口之内）：「照此刻显示的内容」才有东西可换。
+    # 窗口外的日子显示不出来，换过去只会把中间一整段冻结成手动行（P9 spec §3.1）。
+    off = [d for d in sorted((date_a, date_b)) if find_day(rows, d) is None]
+    if off:
+        raise ValueError(f"{'、'.join(off)} 不在日历上，不能交换")
     span = _dates_between(*sorted((date_a, date_b)))
     plans = {d: materialize(store, d, rows) for d in span}
     for d in (date_a, date_b):
