@@ -81,11 +81,12 @@ FREE = deps.UNLOCKED
 #                                 /api/tracks/{tid}`、`POST /api/tracks/{tid}/rounds`、
 #                                 `PATCH /api/tracks/{tid}/rounds/current`、
 #                                 `POST /api/days/restore`；加 `PATCH /api/playlists/{pid}`）
-#   P7-A 同步片单 +1         24 行  ← 今天（加 `POST /api/library/sync`）
+#   P7-A 同步片单 +1         24 行（加 `POST /api/library/sync`）
+#   P9-B 插入 +1             25 行  ← 今天（加 `POST /api/days/insert`）
 #
-# 这 24 行里 `/static/<rel>` 是 `StaticFiles` 挂载，没有 endpoint 函数，所以它不在这个
+# 这 25 行里 `/static/<rel>` 是 `StaticFiles` 挂载，没有 endpoint 函数，所以它不在这个
 # dict 里，由 `test_every_route_in_the_spec_table_is_registered` 单独断言。
-# 其余 **23** 行都在，也就是 `SPEC_TABLE` 的长度、以及实际注册的 `APIRoute` 条数。
+# 其余 **24** 行都在，也就是 `SPEC_TABLE` 的长度、以及实际注册的 `APIRoute` 条数。
 # 原编号保留，缺号处即删掉的那几条；P3-B 之后新增的用 `+n` 编号。
 SPEC_TABLE: dict[tuple[str, str], str] = {
     # #   方法      路径                              鉴权  锁
@@ -116,6 +117,8 @@ SPEC_TABLE: dict[tuple[str, str], str] = {
     # 一个两段式。标成全程锁 = 一次同步冻住整站，而且测试全绿、页面正常。
     ("POST", "/api/library/sync"): SELF,                # +13 是 自管锁 api/library
     ("POST", "/api/days/swap"): FULL,                   # 17 是  全程锁 api/days
+    # P9-B 插入（P9 spec §3.2）：和交换同一套，纯本地读—改—写，全程锁。
+    ("POST", "/api/days/insert"): FULL,                 # +14 是 全程锁 api/days
     ("POST", "/api/days/complete"): FULL,               # 18 是  全程锁 api/days
     ("PATCH", "/api/days/{date_str}"): FULL,            # 22 是  全程锁 api/days
     #                     ↑ spec 里写作 `/api/days/<date>`
@@ -225,7 +228,7 @@ def test_full_lock_routes_actually_wrap_the_handler():
 def test_every_route_in_the_spec_table_is_registered():
     """spec §5 那张表（原 22 行 → P3-0 删 5 条后 17 行 → P3-B/P3-C 各 +2 后 21 行
     → P4-C +5 后 26 行 → P4-D +1 后 27 行 → P5-A +1 后 28 行 → P6-A -6 +1 后 23 行
-    → P7-A +1 后 24 行，其中 23 行在 `SPEC_TABLE` 里、`/static` 单独查）：
+    → P7-A +1 后 24 行 → P9-B +1 后 25 行，其中 24 行在 `SPEC_TABLE` 里、`/static` 单独查）：
     **多一条少一条都要红**。
 
     §6 点名的迁移风险就是「路由是一条条手抄的，容易漏掉某个 `if path ==` 分支」。
@@ -236,13 +239,13 @@ def test_every_route_in_the_spec_table_is_registered():
     mounts = [r for r in asgi_app.routes if isinstance(r, Mount) and r.path == "/static"]
     assert len(mounts) == 1, [getattr(r, "path", None) for r in asgi_app.routes]
 
-    # 24 = SPEC_TABLE 的 23 行 + `/static` 这个 Mount，也就是上面那笔账的今天值
+    # 25 = SPEC_TABLE 的 24 行 + `/static` 这个 Mount，也就是上面那笔账的今天值
     # （17 = P3-0 之后剩下的那张表；+2 = P3-B 的两条 Google 登录路由；
     #  +2 = P3-C 的两条 GitHub 登录路由；+5 = P4-C 的五条编排路由；
     #  +1 = P4-D 的队列编辑器；+1 = P5-A 的补回错过的课；
     #  -6 +1 = P6-A 删掉轨道那五条和补回，加上片单那一条；
-    #  +1 = P7-A 的 `POST /api/library/sync`）。
-    assert len(SPEC_TABLE) + len(mounts) == 24
+    #  +1 = P7-A 的 `POST /api/library/sync`；+1 = P9-B 的 `POST /api/days/insert`）。
+    assert len(SPEC_TABLE) + len(mounts) == 25
 
 
 def test_routers_are_registered_before_the_bare_path_fallback():
@@ -755,6 +758,8 @@ def test_no_route_writes_a_legacy_day_key():
         status, payload = srv.request("POST", "/api/days/complete", {"date": DAY})
         assert status == 200, payload
         status, payload = srv.request("POST", "/api/days/swap", {"dateA": DAY, "dateB": later})
+        assert status == 200, payload
+        status, payload = srv.request("POST", "/api/days/insert", {"from": later, "to": DAY})
         assert status == 200, payload
         for ds, rec in srv.store()["days"].items():
             assert not set(rec) & set(LEGACY_DAY_KEYS), (ds, rec)

@@ -1,6 +1,6 @@
-"""日期上的三条写路由：`PATCH /api/days/<date>`、`POST /api/days/{swap,complete}`。
+"""日期上的四条写路由：`PATCH /api/days/<date>`、`POST /api/days/{swap,insert,complete}`。
 
-spec §5 第 17/18/22 行：**都要鉴权、都是全程锁**。P5-A 加过的第四条
+spec §5 第 17/18/22 行：**都要鉴权、都是全程锁**。P5-A 加过的另一条
 `POST /api/days/restore`（补回错过的课）随 P6 删了：下一节只看练过的记录，没打卡的课
 第二天自己会排回来（P6 spec §4.2、§8）。
 
@@ -33,11 +33,12 @@ from fastapi import APIRouter, Depends
 
 from app import auth
 from app.api.deps import require_auth, store_guard, token_from
-from app.api.schemas import CompleteIn, DayPatch, SwapIn, parse_iso_date
+from app.api.schemas import CompleteIn, DayPatch, InsertIn, SwapIn, parse_iso_date
 from app.days_ops import (
     add_day_extra,
     clear_override,
     clear_rest,
+    insert_day,
     override_day_course,
     replace_day_extras,
     set_course_count,
@@ -66,6 +67,24 @@ def swap(body: SwapIn,
     """
     store = load_store(user_id)
     swap_days(store, body.dateA, body.dateB)
+    save_store(store, user_id)
+    payload = state_payload(store, user_id)
+    payload["auth"] = auth.auth_status(token)
+    return payload
+
+
+@router.post("/api/days/insert")
+@store_guard
+def insert(body: InsertIn,
+           user_id: str = Depends(require_auth),
+           token: str | None = Depends(token_from)):
+    """把 `from` 那天的课插到 `to`，中间那一段依次让一格（P9 spec §3.2）。
+
+    和 `/api/days/swap` 同一套：鉴权、全程锁、返回整份 state。已经过去的日子 409，
+    不在日历上的 400（`days_ops.insert_day`）。
+    """
+    store = load_store(user_id)
+    insert_day(store, body.from_, body.to)
     save_store(store, user_id)
     payload = state_payload(store, user_id)
     payload["auth"] = auth.auth_status(token)

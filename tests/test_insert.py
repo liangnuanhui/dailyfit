@@ -7,9 +7,12 @@
 
 from copy import deepcopy
 
+from app import models
 from app.days_ops import insert_day, override_day_course, set_course_count, set_rest, swap_days
 from app.plan import is_manual, plan_of
 from app.schedule import build_schedule
+from tests.boot import Boot
+from tests.playlist_store import courses, d, rec, two_playlists
 from tests.test_schedule import base_store
 
 
@@ -190,3 +193,57 @@ def test_inserting_with_a_day_the_calendar_does_not_reach_is_refused_and_changes
         else:
             raise AssertionError(f"expected insert {a} → {b} to be refused")
         assert store == kept, (a, b)
+
+
+# ---------------------------------------------------------------------------
+# 路由：POST /api/days/insert
+# ---------------------------------------------------------------------------
+
+
+def _seed_with(store: dict):
+    return lambda: models.save_store(store, models.owner_user_id())
+
+
+def test_insert_route_moves_the_course_and_returns_the_whole_state():
+    """`{from, to}`，和 `/api/days/swap` 一样返回整份 state。`two_playlists`：排列 [A, B]，
+    今天起 a1 b1 a2 b2 a3 b3 a4；5 天后（b3）插到 1 天后。"""
+    store = two_playlists(start=0)
+    with Boot(seed=_seed_with(store)) as app:
+        before = courses(app.store(), 0, 8)
+        assert [c[1] for c in before] == [("yt:a1",), ("yt:b1",), ("yt:a2",), ("yt:b2",),
+                                          ("yt:a3",), ("yt:b3",), ("yt:a4",), ("yt:b4",)]
+        status, body = app.request("POST", "/api/days/insert", {"from": d(5), "to": d(1)})
+        assert status == 200, (status, body)
+        shown = next(r for r in body["schedule"] if r["date"] == d(1))
+        assert shown["main"]["id"] == "yt:b3" and "store" in body, shown
+        after = courses(app.store(), 0, 8)
+        assert [c[1] for c in after] == [("yt:a1",), ("yt:b3",), ("yt:b1",), ("yt:a2",),
+                                         ("yt:b2",), ("yt:a3",), ("yt:a4",), ("yt:b4",)]
+
+
+def test_insert_route_refuses_past_days_with_409_and_writes_nothing():
+    """spec §2.5：涉及的日期有一天过去了就 409（`SettledDayError`，和交换同一个状态码），
+    store 一个字节不变。过去 → 未来、未来 → 过去、已打卡的今天，三种都试。"""
+    store = two_playlists(start=-3)
+    rec(store, 0, completed=True, completedAt=f"{d(0)}T09:00:00")
+    with Boot(seed=_seed_with(store)) as app:
+        kept = app.store()
+        for frm, to in ((d(-2), d(3)), (d(3), d(-1)), (d(0), d(4)), (d(4), d(0))):
+            status, body = app.request("POST", "/api/days/insert", {"from": frm, "to": to})
+            assert status == 409, (frm, to, status, body)
+            assert "过去" in body["error"], body
+            assert app.store() == kept, (frm, to)
+
+
+def test_insert_route_refuses_bad_bodies_and_off_calendar_days_with_400():
+    store = two_playlists(start=0)
+    with Boot(seed=_seed_with(store)) as app:
+        kept = app.store()
+        for body in ({"from": "nope", "to": d(1)},
+                     {"from": d(1)},
+                     {"dateA": d(1), "dateB": d(2)},
+                     {"from": d(2), "to": d(2)},
+                     {"from": d(2), "to": d(200)}):
+            status, resp = app.request("POST", "/api/days/insert", body)
+            assert status == 400 and "error" in resp, (body, status, resp)
+            assert app.store() == kept, body

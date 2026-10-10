@@ -162,6 +162,22 @@ class SwapIn(BaseModel):
         return parse_iso_date(v)
 
 
+class InsertIn(BaseModel):
+    """`POST /api/days/insert`（P9-B，spec §3.2）：把 `from` 那天的课插到 `to`。
+
+    `from` 是 Python 关键字，字段叫 `from_`，请求体里照 spec 写 `from`。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    from_: str = Field(alias="from")
+    to: str
+
+    @field_validator("from_", "to")
+    @classmethod
+    def _iso(cls, v: Any) -> str:
+        return parse_iso_date(v)
+
+
 class CompleteIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     date: str
