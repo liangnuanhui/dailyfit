@@ -75,6 +75,7 @@ P9-A 起这份文件是 P9 的验收之一（`docs/plans/2026-10-08-p9a-plan.md`
 不查（``shift_unchecked``：加练让片单从那一天起算「开了头」，spec §2.2 第 5 条、§3.7）。
 ``split-does-it`` 拆的那天自己是手动行、而且它在某次「并进已固定的今天」之前就在
 （``Ctx.stranded``）时也不比 Q：那次后面的自动行整体提前，它原地不动（spec §9.3 第 1 条）。
+拆下来的那节被拆的那天之后、没写定的日子上的加练占着时也不比 Q（spec §3.7、D3、§9.3 第 1 条）。
 
 ## 跑法
 
@@ -859,7 +860,15 @@ def run_op(ctx: Ctx, op: tuple) -> str:
             # 这一天自己是那样的手动行时同理：它在「并进已固定的今天」之前就在，那次后面的
             # 自动行整体提前、它原地不动，轮转跟它错开了一格，「别的手动行」却可能一个都不剩
             # （种子 508；spec §9.1 E5 末段、§9.3 第 1 条，用户 2026-10-11 接受这个代价）。
-            if not other_manual_rows(before, ds) and not stranded:
+            # 还回去的那节被 `ds` 之后某个没写定的日子上的加练占着时同理：加练 = 那节课的
+            # 「一次出现」（spec §3.7、P9 裁定 D3），还回去的那节不会排在它前面（不然就练两遍），
+            # 后面的课先顶上来（种子 403；spec §9.3 第 1 条，2026-10-11 接受）。
+            removed = list(mains_of(cal_b.get(ds)))
+            for v in mains_of(cal_a.get(ds)):
+                removed = drop_first(removed, v)
+            held = any(v in extras_of(r) for k, r in cal_a.items()
+                       if k > ds and not r.get("settled") for v in removed)
+            if not other_manual_rows(before, ds) and not stranded and not held:
                 keeps_queue(ctx, before, after, cal_b, cal_a, ds, "split-does-it", f"拆开 {ds} ")
         if status == 200:
             extra_checks.append(_split)
