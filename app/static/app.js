@@ -875,7 +875,7 @@
     const moving = mainsOf(rows[i]).length;
     for (let j = i - 1; j >= 0; j--) {
       const r = rows[j];
-      if (r.kind === "rest" || r.status === "rest") continue;
+      if (r.kind === "rest") continue;
       if (!(r.kind === "workout" || r.kind === "custom") || !mainsOf(r).length) return null;
       // 已经过去的日子不能补记，唯一的例外是今天（P8 spec §4.1）。
       if (isSettledDate(r.date) && r.date !== todayDateStr()) return null;
@@ -910,10 +910,10 @@
     state.drawerDate = dateStr;
     const row = dayMap()[dateStr] || { date: dateStr, kind: "empty" };
     const d = $("#drawer");
-    const isRest = row.kind === "rest" || row.status === "rest";
+    const isRest = row.kind === "rest";
     const extrasOnly = !!row.extrasOnly;
     const mains = mainsOf(row);
-    // Empty / legacy day keeps the placeholder card the old markup rendered.
+    // A day without mains (empty or rest) keeps the placeholder card.
     const mainCards = mains.length ? mains : [{}];
     // 已经过去的日子（服务端固定下来的，P5-A）是记录，不是计划：休息 / 并课 / 交换一律
     // 不渲染——服务端对它们回 409，界面上先邀请再惩罚更糟（P5 spec §6）。
@@ -1121,7 +1121,7 @@
     try {
       if (act === "rest") {
         await runBusy("保存中…", async () => {
-          if (row.kind === "rest" || row.status === "rest") {
+          if (row.kind === "rest") {
             await patchDay(dateStr, { status: "planned", restReason: "" });
             toast("已取消休息");
           } else {
@@ -1163,7 +1163,7 @@
         return;
       }
       if (act === "complete") {
-        if (row.kind === "rest" || row.status === "rest") {
+        if (row.kind === "rest") {
           toast("休息日无需标记完成");
           return;
         }
@@ -1399,7 +1399,7 @@
     const isRest = row?.kind === "rest";
     const extrasOnly = !!row?.extrasOnly;
     const mains = mainsOf(row);
-    // Empty / legacy day keeps the placeholder card the old markup rendered.
+    // A day without mains (empty or rest) keeps the placeholder card.
     const mainCards = mains.length ? mains : [{}];
     const multi = mainCards.length > 1;
 

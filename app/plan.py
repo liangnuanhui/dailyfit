@@ -17,7 +17,8 @@ from __future__ import annotations
 from typing import Any
 
 # v9 之前描述「这天练什么」的那几个日记录字段。v9 之后**一个都不许再出现**：
-# 迁移的形状判据就是它们在不在（`app/migrations.has_legacy_day_fields`）。
+# 迁移的形状判据就是它们在不在（`app/migrations.has_legacy_day_fields`）。读它们的只许是迁移和
+# 冻结的旧引擎（`tests/test_no_legacy_reads.py` 守着）；PATCH 请求体里的同名键是另一回事。
 LEGACY_DAY_KEYS = ("status", "restReason", "courseCount", "mainOverrideVideoId",
                    "takesTurn", "settled")
 
