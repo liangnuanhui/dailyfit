@@ -73,6 +73,9 @@ P9-A 起这份文件是 P9 的验收之一（`docs/plans/2026-10-08-p9a-plan.md`
 ``keeps_queue`` 和 ``*-keeps-streams`` 在操作那天之后还有带课（或占轮转位）的手动行时
 不查，`manual-rows-stay` 和 `queue-consistent` 照查。sequential 下操作那天起有加练时同样
 不查（``shift_unchecked``：加练让片单从那一天起算「开了头」，spec §2.2 第 5 条、§3.7）。
+``split-does-it`` 拆的那天自己是手动行、而且它在某次「并进已固定的今天」之前就在
+（``Ctx.stranded``）时也不比 Q：那次后面的自动行整体提前，它原地不动（spec §9.3 第 1 条）。
+拆下来的那节被拆的那天之后、没写定的日子上的加练占着时也不比 Q（spec §3.7、D3、§9.3 第 1 条）。
 
 ## 跑法
 
@@ -83,7 +86,8 @@ P9-A 起这份文件是 P9 的验收之一（`docs/plans/2026-10-08-p9a-plan.md`
 排查被某条失败盖住的别的失败：`DAY_OPS_SKIP=swap,swap2`（不生成这几种操作）、
 `DAY_OPS_MUTE=swap-only-two-days,...`（这几条不变量不查）。也可以直接
 `python -m tests.test_day_ops_invariants 200 300`（200 个种子、最多 300 秒，打印每条
-不变量的命中次数和最小化结果）。
+不变量的命中次数和最小化结果）。单跑一个种子：`DAY_OPS_ONLY_SEED=508`。种子是 P9-C 加
+「恢复自动排课」之前记下的，要配 `DAY_OPS_SKIP=restore` 才是当时那条序列。
 
 文件末尾是随机测试找出来的 bug 各自的确定性复现（都已修好、是绿的）。N2 的两条在
 `tests/test_plan_engine.py`。
@@ -117,6 +121,8 @@ OFF_IDS = ["yt:x1", "yt:x2"]           # 不在任何片单里的视频
 OP_SPAN = 12                            # 操作落在今天 / 明天起的 12 天里
 CHECK_DAYS = 40                         # 日历比到 40 天后
 DEFAULT_SEEDS = int(os.environ.get("DAY_OPS_SEEDS", "30"))
+# 只跑这一个种子（四种开局都跑），复现报告里的某个种子用。
+ONLY_SEED = os.environ.get("DAY_OPS_ONLY_SEED")
 TIME_BUDGET = float(os.environ.get("DAY_OPS_BUDGET", "25"))
 REST_PLAN = {"kind": "rest", "slots": [], "turns": 0, "restReason": "休息", "manual": True}
 
@@ -523,6 +529,9 @@ def gen_ops(rng: random.Random) -> list[tuple]:
 class Ctx:
     def __init__(self, app: Boot, cfg: Cfg):
         self.app, self.cfg = app, cfg
+        # 「放在前一天训练」并进已固定的今天时，后面已经在的手动行（见 ``_split``）。
+        # 手动行一旦回到自动行就划掉。
+        self.stranded: set[str] = set()
 
 
 def open_days(store: dict) -> list[str]:
@@ -780,6 +789,10 @@ def run_op(ctx: Ctx, op: tuple) -> str:
                   f"{ds}（{row['kind']}）放在前一天训练，目标日 {tdate}"
                   f"（{target['kind']}{'，已固定' if target.get('settled') else ''}）"
                   f"按 spec 该放行，实际 {status} {body.get('error')}")
+        if status == 200 and is_recorded(days_b.get(tdate)):
+            # 目标日是已固定的今天：它不算手动行，后面的自动行整体提前一天，这一刻已经在的
+            # 手动行原地不动（spec §6 第 2 条），轮转跟它们错开了一格（spec §9.1 E5 末段、§9.3）。
+            ctx.stranded |= set(manual_rows_from(before, tdate))
         if status == 200:
             def _prev(after, cal_a, ds=ds, x=x, tdate=tdate, was_auto=was_auto):
                 trow = cal_a.get(tdate) or {}
@@ -836,14 +849,26 @@ def run_op(ctx: Ctx, op: tuple) -> str:
         status, body = patch(app, ds, {"courseCount": n - 1})
         if ds == d(0):
             touches_today = "slot0"
+        stranded = ds in ctx.stranded
 
-        def _split(after, cal_a, ds=ds, n=n):
+        def _split(after, cal_a, ds=ds, n=n, stranded=stranded):
             check(len(mains_of(cal_a.get(ds))) == n - 1, "split-does-it",
                   f"{ds} 拆开之后应该 {n - 1} 节，实际 {brief(cal_a.get(ds))}")
             # 拆开 = 并课反过来，只在「这一天之外没有手动行」时比 Q：这一天是更早的操作并出来的
             # 手动行，别的日子在那之后顺延 / 提前过的话，它原地不动（spec §6 第 2 条），还回去的
             # 那节不一定就是下一个自动行要排的那节。
-            if not other_manual_rows(before, ds):
+            # 这一天自己是那样的手动行时同理：它在「并进已固定的今天」之前就在，那次后面的
+            # 自动行整体提前、它原地不动，轮转跟它错开了一格，「别的手动行」却可能一个都不剩
+            # （种子 508；spec §9.1 E5 末段、§9.3 第 1 条，用户 2026-10-11 接受这个代价）。
+            # 还回去的那节被 `ds` 之后某个没写定的日子上的加练占着时同理：加练 = 那节课的
+            # 「一次出现」（spec §3.7、P9 裁定 D3），还回去的那节不会排在它前面（不然就练两遍），
+            # 后面的课先顶上来（种子 403；spec §9.3 第 1 条，2026-10-11 接受）。
+            removed = list(mains_of(cal_b.get(ds)))
+            for v in mains_of(cal_a.get(ds)):
+                removed = drop_first(removed, v)
+            held = any(v in extras_of(r) for k, r in cal_a.items()
+                       if k > ds and not r.get("settled") for v in removed)
+            if not other_manual_rows(before, ds) and not stranded and not held:
                 keeps_queue(ctx, before, after, cal_b, cal_a, ds, "split-does-it", f"拆开 {ds} ")
         if status == 200:
             extra_checks.append(_split)
@@ -970,6 +995,7 @@ def run_op(ctx: Ctx, op: tuple) -> str:
     desc = f"{desc} → {status}" + (f" {body.get('error')}" if status != 200 and body else "")
     after = app.store()
     cal_a = calendar(after)
+    ctx.stranded = {k for k in ctx.stranded if is_manual(rec_of(after, k))}
     try:
         check(status is None or status < 500, "no-5xx", f"{desc}")
         if status is not None and status != 200:
@@ -1060,7 +1086,7 @@ def cfg_for(seed: int, mode: str, today_done: bool) -> Cfg:
     return Cfg(mode, today_done, past)
 
 
-def explore(seeds: range, *, budget: float = TIME_BUDGET, shrink_budget: float = 15.0,
+def explore(seeds, *, budget: float = TIME_BUDGET, shrink_budget: float = 15.0,
             verbose: bool = False) -> dict[str, tuple]:
     """跑一批种子，每条不变量留第一个失败。返回 {inv: (cfg, seed, ops, v, log)}。"""
     found: dict[str, tuple] = {}
@@ -1090,7 +1116,8 @@ def explore(seeds: range, *, budget: float = TIME_BUDGET, shrink_budget: float =
 
 def test_random_day_op_sequences_keep_the_invariants():
     """随机序列 + 不变量。默认每种开局 `DAY_OPS_SEEDS`（5）个种子、总时长 ≤ `DAY_OPS_BUDGET`。"""
-    found = explore(range(DEFAULT_SEEDS))
+    seeds = [int(ONLY_SEED)] if ONLY_SEED else range(DEFAULT_SEEDS)
+    found = explore(seeds)
     if found:
         text = "\n\n".join(report(cfg, seed, ops, v, log)
                            for _inv, (cfg, seed, ops, v, log) in sorted(found.items()))
