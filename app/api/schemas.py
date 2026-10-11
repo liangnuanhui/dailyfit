@@ -11,7 +11,7 @@ spec §7。第一段只建模型，第二段上半段挂到路由上。
 1. **`model_dump(exclude_unset=True)`，永远。** 现有 handler 全靠
    `if "x" in data:` 区分「没传」和「传了 null」，而 `null` 是有意义的值。
    直接读 `patch.consumeTrack` 会把「没传」也读成 `None`，一次只改备注的 PATCH
-   会顺手清空当天的 `extras`、抹掉 `status`。见 `DayPatch` 的 docstring。
+   会顺手清空当天的 `extras`、把手动排的课清掉（`mainOverrideVideoId: null`）。见 `DayPatch` 的 docstring。
 2. **能装下未知字段的模型必须 `extra="allow"`**（`VideoIn` / `ExtraIn` / `PlaylistIn`）。
    这三种东西现在是被整个 dict 展开合并进 store 的
    （`app/server.py:478-482` 的 `**v`、`app/days_ops.py:31` 的 `fetch_and_fill_extra`），
@@ -259,7 +259,7 @@ class DayPatch(BaseModel):
 
     理由：代码靠 `"mainOverrideVideoId" in data` 区分「没传」和「传了 null」，而
     `null` 是有意义的值（清掉改主课视频）。少了 `exclude_unset`，每个没传的字段都会
-    变成 `None`，一次只改备注的 PATCH 会把当天的 `extras` 清空、把 `status` 抹掉——
+    变成 `None`，一次只改备注的 PATCH 会把当天的 `extras` 清空、把改主课视频清掉——
     **不报错、不冲突、没有任何痕迹**。这是本次迁移最容易静默毁数据的一处（spec §7.1、§15）。
 
     `extra="forbid"`：前端发错字段名要 400，不许被静默忽略。P6 删掉的 `shiftSchedule`

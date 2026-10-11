@@ -41,7 +41,8 @@ class SettledDayError(Exception):
     """
 
 
-# 固定之后不许再改的日记录字段（spec §6 的 ❌ 那几行）。
+# 固定之后不许再改的计划类 PATCH 字段（spec §6 的 ❌ 那几行）。这是**请求体字段名**，沿用
+# v9 之前的旧名，不是日记录上的字段：handler 把它们翻译成 `plan`（`app/api/days.py`）。
 PLAN_KEYS = ("status", "restReason", "courseCount", "mainOverrideVideoId")
 
 def is_settled(store: dict[str, Any], date_str: str) -> bool:

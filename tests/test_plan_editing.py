@@ -227,7 +227,7 @@ def test_the_button_crosses_a_rest_day_that_holds_a_turn():
     （`days_ops._previous_training_day`）同一条判据，原 N3 那条「遇到它就停」删掉。"""
     merge = _js().split("function mergeTargetOf(")[1].split("\n  }\n")[0]
     assert "r.turns" not in merge
-    assert 'if (r.kind === "rest" || r.status === "rest") continue;' in merge
+    assert 'if (r.kind === "rest") continue;' in merge
 
 
 def test_the_button_hides_when_the_two_days_would_pass_ten_courses():

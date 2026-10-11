@@ -3,7 +3,7 @@
 设计说明：P2 的目的只是让 P3 能给每张表加 `user_id` 做隔离，不是让 SQL 能查到
 day 的每个字段。所以是「实体一行 + JSON payload」而不是把 extras/queue 再拆
 成子表——那是 handoff 文档警告过的过度设计。日历渲染要求 dict **精确往返**
-（字段有无都不能变，比如 `courseCount` 缺席 ≠ 等于 1 再补上），JSON payload
+（字段有无都不能变，比如没有 `plan` 的日子是自动行，补上一份就成了手动行），JSON payload
 天然满足这个约束；`pos` 列保留 dict 插入顺序，因为前端展示顺序与
 `/api/store/export` 的 diff 都依赖它。
 
