@@ -7,7 +7,7 @@
       --line-strong: rgba(232, 236, 210, 0.18);
       --text: #e8ecd2;
       --muted: #9aa38a;
-      --faint: #6b735c;
+      --faint: #899279;
       --acid: #d6f34a;
       --acid-dim: rgba(214, 243, 74, 0.14);
       --ember: #ff7a45;
@@ -552,6 +552,19 @@
       font-weight: 700;
       letter-spacing: 0.02em;
     }
+    .day-head { display: flex; align-items: baseline; justify-content: space-between; gap: 2px; }
+    .day-manual {
+      color: var(--muted);
+      font-size: 10px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .manual-day-note {
+      margin: 10px 0 0;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.5;
+    }
     .day-tag {
       font-size: 10px;
       line-height: 1.25;
@@ -1088,6 +1101,7 @@
         gap: 3px;
       }
       .day-num { font-size: 15px; }
+      .day-manual { font-size: 8px; }
       .day-tag {
         font-size: 9px;
         -webkit-line-clamp: 2;

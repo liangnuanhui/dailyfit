@@ -171,7 +171,7 @@ app_looks_alive() {
   if [ -e "$DB" ]; then
     # 只认"锁住了"，不认"打不开"：库损坏时 sqlite3 也会失败，而那是要恢复的理由，
     # 不是拒绝恢复的理由。
-    probe="$(sqlite3 "$DB" 'BEGIN EXCLUSIVE; ROLLBACK;' 2>&1 || true)"
+    probe="$(sqlite3 "$DB" 'BEGIN EXCLUSIVE;' 2>&1 || true)"
     case "$probe" in
       *locked*|*busy*|*BUSY*)
         alive_reason="有别的进程正拿着 ${DB} 的写锁（${probe}）"

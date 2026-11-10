@@ -1,5 +1,6 @@
 import tempfile
 from contextlib import contextmanager
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -73,7 +74,7 @@ def test_review_weeks_includes_hydrated_extra_duration():
     store["days"]["2026-07-24"] = _day_with_extra(
         {"title": BARE_URL, "url": BARE_URL, "durationSec": None}
     )
-    weeks = review_weeks(store, 12)
+    weeks = review_weeks(store, 12, today=date(2026, 7, 24))
     week = next(w for w in weeks if w["weekStart"] <= "2026-07-24" <= w["weekEnd"])
     assert week["sessions"] == 2
     assert week["durationSec"] == 600 + 800

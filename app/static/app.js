@@ -171,12 +171,13 @@
     return new Promise((resolve) => {
       const existing = $("#confirm-gate");
       if (existing) existing.remove();
+      const previousFocus = document.activeElement;
       const wrap = document.createElement("div");
       wrap.id = "confirm-gate";
       wrap.className = "confirm-gate";
       wrap.innerHTML = `
-        <div class="confirm-card" role="dialog" aria-modal="true">
-          <p>${escapeHtml(`${shortDateCn(from)} → ${shortDateCn(to)}`)}</p>
+        <div class="confirm-card" role="dialog" aria-modal="true" aria-labelledby="move-dialog-title">
+          <p id="move-dialog-title">${escapeHtml(`${shortDateCn(from)} → ${shortDateCn(to)}`)}</p>
           <div class="action-list">
             ${actionRow(
               `<button class="btn primary" type="button" data-move="swap">和这天交换</button>`,
@@ -191,8 +192,19 @@
             <button class="btn" type="button" data-move="cancel">取消</button>
           </div>
         </div>`;
+      document.body.appendChild(wrap);
+      const backgrounds = [...document.body.children]
+        .filter((background) => background !== wrap)
+        .map((background) => ({ background, wasInert: background.inert }));
+      backgrounds.forEach(({ background }) => {
+        background.inert = true;
+      });
       const finish = (how) => {
         wrap.remove();
+        backgrounds.forEach(({ background, wasInert }) => {
+          background.inert = wasInert;
+        });
+        if (previousFocus?.isConnected) previousFocus.focus();
         resolve(how);
       };
       // 点遮罩取消，但只认在遮罩上按下去的那一下：放下（drop）之后浏览器要是补发一次
@@ -205,12 +217,33 @@
         if (e.target === wrap && pressedOnWrap) finish(null);
       });
       wrap.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") finish(null);
+        if (e.key === "Escape") {
+          e.preventDefault();
+          finish(null);
+        } else if (e.key === "Tab") {
+          const focusable = $$("button:not([disabled])", wrap);
+          const first = focusable[0];
+          const last = focusable[focusable.length - 1];
+          if (!first) {
+            e.preventDefault();
+          } else if (
+            e.shiftKey &&
+            (document.activeElement === first || !wrap.contains(document.activeElement))
+          ) {
+            e.preventDefault();
+            last.focus();
+          } else if (
+            !e.shiftKey &&
+            (document.activeElement === last || !wrap.contains(document.activeElement))
+          ) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
       });
       $$("[data-move]", wrap).forEach((btn) => {
         btn.onclick = () => finish(btn.dataset.move === "cancel" ? null : btn.dataset.move);
       });
-      document.body.appendChild(wrap);
       wrap.querySelector('[data-move="swap"]').focus();
     });
   }
@@ -299,8 +332,16 @@
   }
 
   function showLogin(show) {
+    // A session can expire while a day drawer is open. Release its inert background
+    // before showing the login gate, or the password field becomes unreachable.
+    if (show) {
+      $("#confirm-gate")?.querySelector('[data-move="cancel"]')?.click();
+      closeDrawer();
+      $("#login-gate").inert = false;
+    }
     $("#login-gate").classList.toggle("show", !!show);
     $("#app").style.visibility = show ? "hidden" : "visible";
+    if (show) $("#login-password").focus();
   }
 
   /**
@@ -906,7 +947,45 @@
     )}</span></div>`;
   }
 
+  let drawerReturnFocus = null;
+  let drawerBackgrounds = null;
+
+  function focusableInDrawer() {
+    return $$(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      $("#drawer")
+    ).filter((el) => el.getClientRects().length && !el.closest("[hidden], [inert]"));
+  }
+
+  function onDrawerKeydown(e) {
+    const d = $("#drawer");
+    if (!d.classList.contains("open") || $("#confirm-gate")) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      closeDrawer();
+    } else if (e.key === "Tab") {
+      const focusable = focusableInDrawer();
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (!first) {
+        e.preventDefault();
+        d.focus();
+      } else if (e.shiftKey && (document.activeElement === first || !d.contains(document.activeElement))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (document.activeElement === last || !d.contains(document.activeElement))) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+  }
+
   function openDrawer(dateStr) {
+    const firstOpen = !drawerBackgrounds;
+    if (firstOpen) drawerReturnFocus = document.activeElement;
+    const previousDrawerFocus = !firstOpen && $("#drawer").contains(document.activeElement)
+      ? document.activeElement
+      : null;
     state.drawerDate = dateStr;
     const row = dayMap()[dateStr] || { date: dateStr, kind: "empty" };
     const d = $("#drawer");
@@ -922,6 +1001,7 @@
     // P8：「拆开」是个例外。今天在明天到来之前都还在发生，它练了几节今天自己说了算
     // （P8 spec §4.1、§5.1）——并错了要能一键退回来，不必先取消打卡再重新打。
     const settled = isSettledDate(dateStr);
+    const manual = isManualDate(dateStr);
     // P8：这天的课能不能挪到上一个训练日一起练（spec §3.1、§5.3）。
     const mergeTarget =
       !settled && !isRest && (row.kind === "workout" || row.kind === "custom") &&
@@ -980,7 +1060,7 @@
     d.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
         <div>
-          <h2>${escapeHtml(row.dateLabel || dateStr)}</h2>
+          <h2 id="drawer-title">${escapeHtml(row.dateLabel || dateStr)}</h2>
           <div class="sub">${escapeHtml(dateStr)} · 当天操作${
             settled ? "" : " · 拖到另一天：交换或插入"
           }</div>
@@ -1008,7 +1088,15 @@
               ? `<span class="pill sky">自选视频</span>`
               : ""
           }
+          ${manual ? `<span class="pill rest">已固定</span>` : ""}
         </div>
+        ${
+          manual
+            ? `<p class="manual-day-note">这天的安排不会随片单自动变化；${
+                isRest ? "点下方的取消休息即可恢复自动排课。" : "可在下方恢复自动排课。"
+              }</p>`
+            : ""
+        }
       </section>
       <section>
         <h3>主课</h3>
@@ -1090,6 +1178,12 @@
     d.classList.add("open");
     $("#overlay").classList.add("open");
     d.setAttribute("aria-hidden", "false");
+    if (firstOpen) {
+      drawerBackgrounds = [...document.body.children]
+        .filter((el) => el !== d && el !== $("#overlay") && el !== $("#confirm-gate"))
+        .map((el) => ({ el, wasInert: el.inert }));
+      drawerBackgrounds.forEach(({ el }) => { el.inert = true; });
+    }
 
     $("[data-close]", d)?.addEventListener("click", closeDrawer);
     $$("[data-act]", d).forEach((btn) =>
@@ -1098,13 +1192,29 @@
     $$("[data-del-extra]", d).forEach((btn) =>
       btn.addEventListener("click", () => deleteExtra(row.date, +btn.dataset.delExtra))
     );
+    // A data refresh replaces the drawer's children; keep the same control when possible.
+    const selector = previousDrawerFocus?.getAttribute("data-act")
+      ? `[data-act="${previousDrawerFocus.getAttribute("data-act")}"]`
+      : previousDrawerFocus?.hasAttribute("data-close") ? "[data-close]" : null;
+    if (!$("#confirm-gate")) (selector && $(selector, d) || $("[data-close]", d) || d).focus();
   }
 
   function closeDrawer() {
-    $("#drawer").classList.remove("open");
+    const d = $("#drawer");
+    if (!d.classList.contains("open") || $("#confirm-gate")) return;
+    d.classList.remove("open");
     $("#overlay").classList.remove("open");
-    $("#drawer").setAttribute("aria-hidden", "true");
     state.drawerDate = null;
+    (drawerBackgrounds || []).forEach(({ el, wasInert }) => { el.inert = wasInert; });
+    drawerBackgrounds = null;
+    const origin = drawerReturnFocus;
+    drawerReturnFocus = null;
+    const day = origin?.dataset?.date || origin?.dataset?.open;
+    const target = origin?.isConnected ? origin
+      : day && $(`#cal-grid button[data-date="${day}"]`) ||
+        day && $(`[data-open="${day}"]`) || $("#nav button.active");
+    target?.focus();
+    d.setAttribute("aria-hidden", "true");
   }
 
   async function patchDay(dateStr, body) {
@@ -1292,6 +1402,7 @@
       state.swapPick = null;
       toast(swap ? "已交换两天内容" : `已插到 ${shortMd(to)}`);
       render();
+      $(`#cal-grid button[data-date="${to}"]`)?.focus();
     } catch (e) {
       toast((swap ? "交换失败: " : "插入失败: ") + e.message);
     }
@@ -2040,6 +2151,7 @@
         const r = byDate[ds];
         const dayNum = +ds.slice(-2);
         const isToday = ds === state.data.today;
+        const manual = !!r && isManualDate(ds);
         let cls = "day-cell";
         if (isToday) cls += " today";
         const extrasOnly = !!r?.extrasOnly;
@@ -2064,7 +2176,9 @@
         const disabled = !r && ds < startPlan;
         return `<button class="${cls}" type="button" data-date="${ds}"
           ${draggable ? 'draggable="true"' : ""} ${disabled ? "disabled" : ""}>
-          <div class="day-num">${dayNum}</div>
+          <div class="day-head"><span class="day-num">${dayNum}</span>${
+            manual ? `<span class="day-manual">已固定</span>` : ""
+          }</div>
           <div class="day-tag">${tag}</div>
           ${dots}
         </button>`;
@@ -3326,7 +3440,7 @@
       <div class="topbar">
         <div>
           <h1>账号</h1>
-          <p>密码保护与本地备份。</p>
+          <p>账号状态与训练数据备份。</p>
         </div>
       </div>
       <div class="card">
@@ -3337,10 +3451,9 @@
               ? authInfo.authenticated
                 ? '<span class="pill ok">已登录</span>'
                 : '<span class="pill ember">未登录</span>'
-              : '<span class="pill acid">开放模式（未设置密码）</span>'
+              : '<span class="pill acid">无需登录</span>'
           }
         </p>
-        <p class="hint">设置环境变量 <code>FORGEBOARD_PASSWORD</code> 后重启服务即可启用登录墙。</p>
         <div class="top-actions" style="margin-top:14px">
           ${
             authInfo.authRequired && authInfo.authenticated
@@ -3350,10 +3463,10 @@
         </div>
       </div>
       <div class="card" style="margin-top:16px">
-        <h2>本地备份</h2>
-        <p style="color:var(--muted);font-size:13px">下载完整 <code>store.json</code>（换设备或灾备）。</p>
+        <h2>下载训练数据备份</h2>
+        <p style="color:var(--muted);font-size:13px">训练数据保存在服务器；可下载一份备份文件自行保存。</p>
         <div class="top-actions" style="margin-top:12px">
-          <button class="btn" type="button" id="dl-store">下载 store.json</button>
+          <button class="btn" type="button" id="dl-store">下载备份</button>
         </div>
       </div>`;
 
@@ -3387,6 +3500,7 @@
     if (btn) showView(btn.dataset.view);
   });
   $("#overlay").addEventListener("click", closeDrawer);
+  document.addEventListener("keydown", onDrawerKeydown);
   $("#login-btn").addEventListener("click", async () => {
     const password = $("#login-password").value;
     try {

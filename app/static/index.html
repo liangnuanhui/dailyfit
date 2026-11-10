@@ -76,14 +76,14 @@
   <div class="login-gate" id="login-gate">
     <div class="login-card">
       <h1>FORGEBOARD</h1>
-      <p style="color:var(--muted);font-size:14px;margin:0 0 18px">登录后才能查看与修改训练计划。</p>
+      <p style="color:var(--muted);font-size:14px;margin:0 0 18px">登录后查看和管理你的训练计划。</p>
       <div class="login-providers" id="login-providers"></div>
       <div class="field">
-        <label>密码</label>
-        <input type="password" id="login-password" autocomplete="current-password" placeholder="FORGEBOARD_PASSWORD" />
+        <label for="login-password">密码</label>
+        <input type="password" id="login-password" autocomplete="current-password" placeholder="请输入密码" />
       </div>
       <button class="btn primary" type="button" id="login-btn" style="width:100%;margin-top:8px">登录</button>
-      <p class="hint">在服务器环境变量中设置 <code>FORGEBOARD_PASSWORD</code>。未设置时为开放模式。</p>
+      <p class="hint">请输入你的登录密码。</p>
       <p id="login-error" style="color:#ffb090;font-size:13px;display:none;margin-top:10px"></p>
     </div>
   </div>
@@ -106,15 +106,15 @@
         <button data-view="account" type="button"><span class="ico">◉</span> 账号</button>
       </nav>
       <div class="sidebar-foot">
-        <strong>本地数据</strong><br />
-        数据：<code>data/store.json</code><br />
+        <strong>训练数据</strong><br />
+        日程和记录保存在服务器<br />
         点日期看详情 · 拖拽或「交换」换天
       </div>
     </aside>
 
     <main class="main">
       <div class="proto-banner">
-        <span><b>ForgeBoard</b> · 休息 / 改视频 / 加练 · 换天需确认 · 时长补全
+        <span><b>ForgeBoard</b> · 你的训练计划与记录
           <span id="deploy-marker" title="部署版本：分支@短提交" style="margin-left:8px;padding:2px 8px;border-radius:999px;background:rgba(214,243,74,.15);color:var(--acid);font-size:11px;font-weight:600;font-variant-numeric:tabular-nums">local@dev</span>
         </span>
         <span id="banner-today">—</span>
@@ -130,7 +130,7 @@
   </div>
 
   <div class="overlay" id="overlay"></div>
-  <aside class="drawer" id="drawer" aria-hidden="true"></aside>
+  <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" aria-hidden="true" tabindex="-1"></aside>
   <div class="toast" id="toast"></div>
 
   <script src="/static/app.js"></script>
