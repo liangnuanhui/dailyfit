@@ -354,25 +354,200 @@
    * 写死的按钮会把用户送进一个必然 404 的页面，还看起来像功能坏了。
    * href 用普通链接（整页跳转），OAuth 授权跳转不能走 fetch。
    */
-  function renderLoginProviders(providers) {
+  const IDENTITY_LABELS = {
+    google: "Google",
+    github: "GitHub",
+    wechat: "微信",
+    xiaohongshu: "小红书",
+    phone: "手机号",
+  };
+
+  let _xhsPollTimer = null;
+
+  function stopXhsPoll() {
+    if (_xhsPollTimer) {
+      clearTimeout(_xhsPollTimer);
+      _xhsPollTimer = null;
+    }
+  }
+
+  async function startXhsQrFlow(panel, purpose, onSuccess) {
+    stopXhsPoll();
+    panel.hidden = false;
+    panel.innerHTML = `<p class="hint" style="margin:6px 0">正在生成小红书扫码授权…</p>`;
+    try {
+      const data = await api("/api/auth/oauth/xiaohongshu/start", {
+        method: "POST",
+        body: JSON.stringify({ purpose }),
+      });
+      const qr = escapeHtml(data.qrUrl || "");
+      const codeNote = data.userCode ? ` · 确认码 <b>${escapeHtml(data.userCode)}</b>` : "";
+      panel.innerHTML = `<div class="note" style="margin:8px 0">
+        <p style="margin:0 0 6px">请用小红书 App 扫码或在手机端打开授权链接完成确认${codeNote}：</p>
+        <p style="margin:0 0 8px;word-break:break-all"><a style="color:var(--acid)" href="${qr}" target="_blank" rel="noopener">${qr}</a></p>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <span id="xhs-poll-status" style="color:var(--muted);font-size:12px">等待扫码确认…</span>
+          <button class="linkish" type="button" id="xhs-poll-cancel">取消</button>
+        </div>
+      </div>`;
+      $("#xhs-poll-cancel", panel).onclick = () => {
+        stopXhsPoll();
+        panel.hidden = true;
+        panel.innerHTML = "";
+      };
+      const poll = async () => {
+        try {
+          const res = await api(`/api/auth/oauth/xiaohongshu/poll?pollId=${encodeURIComponent(data.pollId)}`);
+          const st = $("#xhs-poll-status", panel);
+          if (res.state === "authorized") {
+            stopXhsPoll();
+            panel.hidden = true;
+            panel.innerHTML = "";
+            await onSuccess(res);
+            return;
+          }
+          if (res.state === "expired" || res.state === "denied") {
+            stopXhsPoll();
+            if (st) st.textContent = res.state === "denied" ? "已取消小红书授权" : "二维码已过期，请重新点击发起";
+            return;
+          }
+          _xhsPollTimer = setTimeout(poll, Math.max(2000, (res.intervalSec || 3) * 1000));
+        } catch (err) {
+          stopXhsPoll();
+          const st = $("#xhs-poll-status", panel);
+          if (st) st.textContent = err.message || "轮询失败，请重试";
+        }
+      };
+      _xhsPollTimer = setTimeout(poll, Math.max(2000, (data.intervalSec || 3) * 1000));
+    } catch (err) {
+      panel.innerHTML = `<p role="alert" style="color:#ffb090;font-size:13px;margin:6px 0">${escapeHtml(err.message)}</p>`;
+    }
+  }
+
+  function bindSmsWidget(root, purpose, onSuccess) {
+    const form = $("[data-sms-form]", root);
+    if (!form) return;
+    const phoneInput = $("[data-sms-phone]", form);
+    const codeInput = $("[data-sms-code]", form);
+    const sendBtn = $("[data-sms-send]", form);
+    const submitBtn = $("[data-sms-submit]", form);
+    const msgEl = $("[data-sms-msg]", form);
+    let challengeId = "";
+    let timer = null;
+
+    sendBtn.onclick = async () => {
+      const phone = phoneInput.value.trim();
+      if (!phone) return phoneInput.focus();
+      sendBtn.disabled = true;
+      msgEl.textContent = "";
+      try {
+        const res = await api("/api/auth/sms/send", {
+          method: "POST",
+          body: JSON.stringify({ phone, purpose }),
+        });
+        challengeId = res.challengeId;
+        msgEl.style.color = "var(--ok)";
+        msgEl.textContent = `验证码已发送至 ${res.phoneMask || "手机号"}`;
+        codeInput.focus();
+        let left = res.cooldownSec || 60;
+        sendBtn.textContent = `${left}s 后重发`;
+        clearInterval(timer);
+        timer = setInterval(() => {
+          left -= 1;
+          if (left <= 0) {
+            clearInterval(timer);
+            sendBtn.disabled = false;
+            sendBtn.textContent = "获取验证码";
+          } else {
+            sendBtn.textContent = `${left}s 后重发`;
+          }
+        }, 1000);
+      } catch (err) {
+        sendBtn.disabled = false;
+        msgEl.style.color = "#ffb090";
+        msgEl.textContent = err.message || "发送失败";
+      }
+    };
+
+    form.onsubmit = async (ev) => {
+      ev.preventDefault();
+      const phone = phoneInput.value.trim();
+      const code = codeInput.value.trim();
+      if (!challengeId) {
+        msgEl.style.color = "#ffb090";
+        msgEl.textContent = "请先获取短信验证码";
+        return;
+      }
+      if (!code) return codeInput.focus();
+      submitBtn.disabled = true;
+      msgEl.textContent = "";
+      try {
+        const res = await api("/api/auth/sms/verify", {
+          method: "POST",
+          body: JSON.stringify({ challengeId, phone, code, purpose }),
+        });
+        clearInterval(timer);
+        await onSuccess(res);
+      } catch (err) {
+        msgEl.style.color = "#ffb090";
+        msgEl.textContent = err.message || "验证失败";
+      } finally {
+        submitBtn.disabled = false;
+      }
+    };
+  }
+
+  function renderLoginProviders(authInfo) {
     const box = $("#login-providers");
     if (!box) return;
-    const list = Array.isArray(providers) ? providers : [];
-    if (!list.length) {
+    const list = Array.isArray(authInfo?.providers) ? authInfo.providers : [];
+    const xhs = !!authInfo?.xhsEnabled;
+    const sms = !!authInfo?.smsEnabled;
+    const smsPaused = !!authInfo?.smsPaused;
+    if (!list.length && !xhs && !sms && !smsPaused) {
       box.innerHTML = "";
       box.classList.remove("show");
       return;
     }
-    box.innerHTML =
-      list
-        .map(
-          (p) =>
-            `<a class="btn ghost login-provider" href="${escapeHtml(p.href || "#")}">${escapeHtml(
-              p.label || p.id || "第三方登录",
-            )}</a>`,
-        )
-        .join("") + `<div class="login-or">或用密码</div>`;
+    const parts = list.map(
+      (p) =>
+        `<a class="btn ghost login-provider" href="${escapeHtml(p.href || "#")}">${escapeHtml(
+          p.label || p.id || "第三方登录",
+        )}</a>`,
+    );
+    if (xhs) {
+      parts.push(`<button class="btn ghost login-provider" type="button" id="login-xhs-btn">使用小红书扫码登录</button><div id="login-xhs-panel" hidden></div>`);
+    }
+    if (sms) {
+      parts.push(`<form data-sms-form style="margin:10px 0 6px">
+        <div class="field"><label for="login-sms-phone">手机号验证码登录</label>
+          <div style="display:flex;gap:8px"><input id="login-sms-phone" data-sms-phone type="tel" inputmode="tel" placeholder="11 位大陆手机号" autocomplete="tel" />
+          <button class="btn ghost" type="button" data-sms-send style="white-space:nowrap">获取验证码</button></div>
+        </div>
+        <div class="field"><input data-sms-code type="text" inputmode="numeric" maxlength="8" placeholder="输入短信验证码" autocomplete="one-time-code" /></div>
+        <button class="btn primary" type="submit" data-sms-submit style="width:100%">手机号登录</button>
+        <p data-sms-msg role="alert" style="font-size:12px;margin:6px 0 0"></p>
+      </form>`);
+    } else if (smsPaused) {
+      parts.push(`<p class="hint" style="margin:6px 0">短信验证码当前已暂停，请使用其他登录方式。</p>`);
+    }
+    box.innerHTML = parts.join("") + `<div class="login-or">或用站主密码</div>`;
     box.classList.add("show");
+    if (xhs) {
+      $("#login-xhs-btn", box).onclick = () =>
+        startXhsQrFlow($("#login-xhs-panel", box), "login", async (res) => {
+          state.auth = { ...state.auth, ...res, authenticated: true };
+          showLogin(false);
+          await refresh();
+        });
+    }
+    if (sms) {
+      bindSmsWidget(box, "login", async (res) => {
+        state.auth = { ...state.auth, ...res, authenticated: true };
+        showLogin(false);
+        await refresh();
+      });
+    }
   }
 
   /** Badge: branch@shortSha from build-info.json (written at CD / docker build) */
@@ -397,12 +572,16 @@
     loadBuildBadge();
     try {
       state.auth = await api("/api/auth/status");
-      renderLoginProviders(state.auth.providers);
+      renderLoginProviders(state.auth);
       if (state.auth.authRequired && !state.auth.authenticated) {
         showLogin(true);
         return;
       }
       showLogin(false);
+      if (window.location.hash === "#account") {
+        state.view = "account";
+        history.replaceState(null, "", window.location.pathname);
+      }
       await refresh();
     } catch (e) {
       toast("无法连接服务: " + e.message);
@@ -3808,42 +3987,106 @@
   }
 
   function renderAccount() {
-    const authInfo = state.data?.auth || state.auth;
+    const authInfo = { ...state.auth, ...(state.data?.auth || {}) };
+    const identities = Array.isArray(state.auth?.identities) ? state.auth.identities : [];
+    const boundProviders = new Set(identities.map((i) => i.provider));
+    const bindableOauth = (state.auth?.providers || []).filter((p) => !boundProviders.has(p.id));
+    const canBindXhs = !!state.auth?.xhsEnabled && !boundProviders.has("xiaohongshu");
+    const canBindSms = !!state.auth?.smsEnabled && !boundProviders.has("phone");
+
+    const identitiesHtml = identities.length
+      ? identities
+          .map(
+            (item) => `<div class="fact-row">
+              <strong class="fact-name">${escapeHtml(IDENTITY_LABELS[item.provider] || item.provider)}</strong>
+              <span class="fact-meta" style="grid-column:auto">${escapeHtml(item.label || "已绑定")}</span>
+            </div>`,
+          )
+          .join("")
+      : `<p class="review-empty">当前尚未绑定第三方登录方式。</p>`;
+
+    const bindButtons = [
+      ...bindableOauth.map(
+        (p) => `<a class="btn ghost" href="${escapeHtml(p.href)}?bind=1">绑定 ${escapeHtml(IDENTITY_LABELS[p.id] || p.id)}</a>`,
+      ),
+      ...(canBindXhs ? [`<button class="btn ghost" type="button" id="bind-xhs-btn">绑定小红书</button>`] : []),
+    ].join("");
 
     $("#view-account").innerHTML = `
       <div class="topbar">
         <div>
           <h1>账号</h1>
-          <p>账号状态与训练数据备份。</p>
+          <p>账号状态、登录方式绑定与训练数据备份。</p>
         </div>
       </div>
-      <div class="card">
-        <h2>账号</h2>
-        <p style="color:var(--muted);font-size:13px;line-height:1.5">
-          状态：${
-            authInfo.authRequired
-              ? authInfo.authenticated
-                ? '<span class="pill ok">已登录</span>'
-                : '<span class="pill ember">未登录</span>'
-              : '<span class="pill acid">无需登录</span>'
-          }
-        </p>
-        <div class="top-actions" style="margin-top:14px">
-          ${
-            authInfo.authRequired && authInfo.authenticated
-              ? `<button class="btn danger" type="button" id="logout-btn">退出登录</button>`
-              : ""
-          }
+      <div class="stack">
+        <div class="card">
+          <h2>账号</h2>
+          <p style="color:var(--muted);font-size:13px;line-height:1.5">
+            状态：${
+              authInfo.authRequired
+                ? authInfo.authenticated
+                  ? '<span class="pill ok">已登录</span>'
+                  : '<span class="pill ember">未登录</span>'
+                : '<span class="pill acid">无需登录</span>'
+            }
+          </p>
+          <div class="top-actions" style="margin-top:14px">
+            ${
+              authInfo.authRequired && authInfo.authenticated
+                ? `<button class="btn danger" type="button" id="logout-btn">退出登录</button>`
+                : ""
+            }
+          </div>
         </div>
-      </div>
-      <div class="card" style="margin-top:16px">
-        <h2>下载训练数据备份</h2>
-        <p style="color:var(--muted);font-size:13px">训练数据保存在服务器；可下载一份备份文件自行保存。</p>
-        <div class="top-actions" style="margin-top:12px">
-          <button class="btn" type="button" id="dl-store">下载备份</button>
+        ${
+          authInfo.authRequired && authInfo.authenticated
+            ? `<div class="card">
+                <h2>已绑定的登录方式</h2>
+                ${identitiesHtml}
+                ${bindButtons ? `<div class="top-actions" style="margin-top:12px">${bindButtons}</div>` : ""}
+                <div id="bind-xhs-panel" hidden></div>
+                ${
+                  canBindSms
+                    ? `<form data-sms-form style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+                        <div class="field"><label for="bind-sms-phone">绑定手机号</label>
+                          <div style="display:flex;gap:8px;flex-wrap:wrap"><input id="bind-sms-phone" data-sms-phone type="tel" inputmode="tel" placeholder="11 位大陆手机号" style="flex:1;min-width:180px" />
+                          <button class="btn ghost" type="button" data-sms-send>获取验证码</button></div>
+                        </div>
+                        <div class="field"><input data-sms-code type="text" inputmode="numeric" maxlength="8" placeholder="输入短信验证码" /></div>
+                        <button class="btn primary" type="submit" data-sms-submit>确认绑定手机号</button>
+                        <p data-sms-msg role="alert" style="font-size:12px;margin:6px 0 0"></p>
+                      </form>`
+                    : ""
+                }
+              </div>`
+            : ""
+        }
+        <div class="card">
+          <h2>下载训练数据备份</h2>
+          <p style="color:var(--muted);font-size:13px">训练数据保存在服务器；可下载一份备份文件自行保存。</p>
+          <div class="top-actions" style="margin-top:12px">
+            <button class="btn" type="button" id="dl-store">下载备份</button>
+          </div>
         </div>
       </div>`;
 
+    const accRoot = $("#view-account");
+    if (canBindXhs) {
+      $("#bind-xhs-btn", accRoot).onclick = () =>
+        startXhsQrFlow($("#bind-xhs-panel", accRoot), "bind", async () => {
+          toast("已绑定小红书账号");
+          state.auth = await api("/api/auth/status");
+          renderAccount();
+        });
+    }
+    if (canBindSms) {
+      bindSmsWidget(accRoot, "bind", async () => {
+        toast("已绑定手机号");
+        state.auth = await api("/api/auth/status");
+        renderAccount();
+      });
+    }
     $("#logout-btn")?.addEventListener("click", async (event) => {
       const button = event.currentTarget;
       button.disabled = true;
