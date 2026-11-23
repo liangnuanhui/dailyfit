@@ -66,7 +66,9 @@ from app.boot import guard_store_freshness  # noqa: E402
 from app.providers import ParseError, parse_url, playlist_url  # noqa: E402
 from app.sync_playlists import (  # noqa: E402
     SyncError,
+    bili_auto_enabled,
     bulk_removal_limit,
+    fetch_bili_source,
     plan_sync,
     record_failure,
     sync_playlist,
@@ -104,16 +106,22 @@ def fetch_all(
     """
     got: dict[tuple[str, str], dict] = {}
     failures: list[tuple[str, str, str]] = []
+    owner_id = models.owner_user_id(db_path)
     for user_id in users:
         store = models.load_store(user_id, db_path)
         playlists = ((store.get("library") or {}).get("playlists") or {})
         for pid, playlist in playlists.items():
+            if pid.startswith("custom:"):
+                continue
+            bili_source = pid.startswith("bili:")
+            if bili_source and not bili_auto_enabled(user_id, owner_id):
+                continue
             url = playlist.get("url") or playlist_url(pid)
             if not url:
                 failures.append((user_id, pid, "这个片单没有可以再打开的链接"))
                 continue
             try:
-                got[(user_id, pid)] = parse_url(url)
+                got[(user_id, pid)] = fetch_bili_source(pid, url) if bili_source else parse_url(url)
             except ParseError as e:
                 failures.append((user_id, pid, str(e) or "解析失败"))
     return got, failures

@@ -21,6 +21,7 @@ to the title).
 import os
 from contextlib import contextmanager
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 from app.providers import base
 from app.providers import bilibili as b
@@ -357,34 +358,35 @@ def slow_bili_get(clock: Clock, seconds: float, payload, calls: list):
     def fake(url: str) -> dict:
         calls.append(url)
         clock.advance(seconds)
-        return payload
+        return payload(url) if callable(payload) else payload
 
     return patch.object(b, "_api_get", side_effect=fake)
 
 
-# One archive a page against a total of 1000 — the loop never reaches the end.
-ENDLESS_SEASON = {
-    "code": 0,
-    "data": {
-        "meta": {"title": "合集·核心训练"},
-        "archives": [{"bvid": "BV1xx411c7mD", "title": "Day 1", "duration": 600}],
+def endless_season(url: str) -> dict:
+    number = int(parse_qs(urlsplit(url).query)["page_num"][0])
+    return {"code": 0, "data": {
+        "meta": {"title": "合集·核心训练", "mid": 1, "season_id": 2},
+        "archives": [{"bvid": f"BV{number:010d}", "title": "Day 1", "duration": 600}],
         "page": {"total": 1000},
-    },
-}
-ENDLESS_SERIES = {
-    "code": 0,
-    "data": {
-        "archives": [{"bvid": "BV1xx411c7mD", "title": "Day 1", "duration": 600}],
-        "page": {"num": 1, "size": 30, "total": 1000},
-    },
-}
+    }}
+
+
+def endless_series(url: str) -> dict:
+    if urlsplit(url).path == "/x/series/series":
+        return {"code": 0, "data": {"meta": {"mid": 1, "series_id": 2, "total": 1000}}}
+    number = int(parse_qs(urlsplit(url).query)["pn"][0])
+    return {"code": 0, "data": {
+        "archives": [{"bvid": f"BV{number:010d}", "title": "Day 1", "duration": 600}],
+        "page": {"num": number, "size": 30, "total": 1000},
+    }}
 
 
 def test_season_paging_raises_rather_than_importing_half_a_season():
     clock = Clock()
     calls: list = []
 
-    with fake_clock(clock), slow_bili_get(clock, 15, ENDLESS_SEASON, calls):
+    with fake_clock(clock), slow_bili_get(clock, 15, endless_season, calls):
         msg = message_of(lambda: b._season_archives(1, 2))
 
     assert msg == b._PAGING_TIMEOUT_MSG
@@ -398,7 +400,7 @@ def test_series_paging_raises_on_the_same_terms_as_a_season():
     clock = Clock()
     calls: list = []
 
-    with fake_clock(clock), slow_bili_get(clock, 15, ENDLESS_SERIES, calls):
+    with fake_clock(clock), slow_bili_get(clock, 15, endless_series, calls):
         msg = message_of(lambda: b._series_archives(1, 2))
 
     assert msg == b._PAGING_TIMEOUT_MSG
@@ -411,7 +413,7 @@ def test_bilibili_paging_within_budget_is_untouched():
     one_page = {
         "code": 0,
         "data": {
-            "meta": {"title": "合集·核心训练"},
+            "meta": {"title": "合集·核心训练", "mid": 1, "season_id": 2},
             "archives": [{"bvid": "BV1xx411c7mD", "title": "Day 1", "duration": 600}],
             "page": {"total": 1},
         },
@@ -430,14 +432,13 @@ def test_favourites_paging_raises_rather_than_importing_half_a_collection():
     15s is 900 seconds, and ``has_more`` is the only thing that stops it."""
     clock = Clock()
     calls: list = []
-    endless_fav = {
-        "code": 0,
-        "data": {
-            "info": {"title": "健身收藏"},
-            "medias": [{"bvid": "BV1xx411c7mD", "type": 2, "title": "Day 1", "duration": 600}],
+    def endless_fav(url: str) -> dict:
+        number = int(parse_qs(urlsplit(url).query)["pn"][0])
+        return {"code": 0, "data": {
+            "info": {"title": "健身收藏", "id": 123},
+            "medias": [{"bvid": f"BV{number:010d}", "type": 2, "title": "Day 1", "duration": 600}],
             "has_more": True,
-        },
-    }
+        }}
 
     with fake_clock(clock), slow_bili_get(clock, 15, endless_fav, calls):
         msg = message_of(lambda: b._parse_fav("123"))
@@ -449,23 +450,16 @@ def test_favourites_paging_raises_rather_than_importing_half_a_collection():
 
 
 def test_a_list_kind_that_did_not_finish_asking_refuses_to_guess():
-    """``""`` from this function means "asked, and it is not a series", and
-    ``_parse_list`` reads that as permission to parse a 合集. A timeout must not
-    borrow that exit, or a 系列 gets parsed as a season and the user is handed
-    the wrong playlist with nothing to tell them so."""
     clock = Clock()
     calls: list = []
-    # Somebody else's lists, with a total big enough to keep the loop paging.
-    endless_lists = {
-        "code": 0,
-        "data": {
-            "items_lists": {
-                "seasons_list": [{"meta": {"season_id": 999}}],
-                "series_list": [{"meta": {"series_id": 888}}],
-                "page": {"total": 10000, "page_size": 20},
-            }
-        },
-    }
+
+    def endless_lists(url: str) -> dict:
+        number = int(parse_qs(urlsplit(url).query)["page_num"][0])
+        return {"code": 0, "data": {"items_lists": {
+            "seasons_list": [{"meta": {"season_id": 999 + number}}],
+            "series_list": [{"meta": {"series_id": 888 + number}}],
+            "page": {"total": 10000, "page_size": 20},
+        }}}
 
     with fake_clock(clock), slow_bili_get(clock, 15, endless_lists, calls):
         msg = message_of(lambda: b._list_kind("1", "42"))
@@ -486,7 +480,7 @@ def test_list_kind_still_answers_empty_when_it_did_finish_and_found_nothing():
             "items_lists": {
                 "seasons_list": [{"meta": {"season_id": 999}}],
                 "series_list": [],
-                "page": {"total": 20, "page_size": 20},
+                "page": {"total": 1, "page_size": 20},
             }
         },
     }
@@ -503,7 +497,7 @@ def test_favourites_within_budget_is_untouched():
     one_page = {
         "code": 0,
         "data": {
-            "info": {"title": "健身收藏"},
+            "info": {"title": "健身收藏", "id": 123},
             "medias": [{"bvid": "BV1xx411c7mD", "type": 2, "title": "Day 1", "duration": 600}],
             "has_more": False,
         },

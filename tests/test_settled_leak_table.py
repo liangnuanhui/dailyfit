@@ -257,6 +257,12 @@ LEAK_TABLE: dict[tuple[str, str], list[Probe]] = {
         Probe("只进片库", "POST", "/api/library/import",
               {"videos": [NEW_VIDEO], "enrichDurations": False}),
     ],
+    ("POST", "/api/library/bili-import"): [
+        Probe("手动导入 B 站视频", "POST", "/api/library/bili-import",
+              {"scope": "manual", "title": "练习片单",
+               "videos": [{"url": "https://www.bilibili.com/video/BV1MB4y1r7fu",
+                           "title": "Day 1"}]}),
+    ],
     ("POST", "/api/library/enrich-durations"): [
         Probe("补时长", "POST", "/api/library/enrich-durations", {},
               patch=(library_routes, "enrich_durations", _fake_enrich))],
