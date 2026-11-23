@@ -477,6 +477,10 @@ def claim_owner_email(conn: sqlite3.Connection) -> str | None:
 # ---------------------------------------------------------------------------
 
 
+class IdentityConflictError(ValueError):
+    """这个登录身份已经绑定在另一个账号上了，拒绝串号或覆盖。"""
+
+
 def identity_user(conn: sqlite3.Connection, provider: str,
                   provider_user_id: str) -> str | None:
     """这个 `(provider, sub)` 已经绑过哪个账号？没绑过就是 None。"""
@@ -484,6 +488,53 @@ def identity_user(conn: sqlite3.Connection, provider: str,
         "SELECT user_id FROM identities WHERE provider=? AND provider_user_id=?",
         (provider, provider_user_id)).fetchone()
     return row[0] if row else None
+
+
+def user_identities(conn: sqlite3.Connection, user_id: str) -> list[dict[str, str | None]]:
+    """列出某个账号已经绑定的全部登录方式（供账号页展示）。"""
+    rows = conn.execute(
+        "SELECT provider, provider_user_id, email, created_at FROM identities "
+        "WHERE user_id=? ORDER BY created_at, provider",
+        (user_id,),
+    ).fetchall()
+    return [
+        {
+            "provider": r[0],
+            "providerUserId": r[1],
+            "email": r[2],
+            "createdAt": r[3],
+        }
+        for r in rows
+    ]
+
+
+def bind_identity(conn: sqlite3.Connection, provider: str, provider_user_id: str,
+                  user_id: str, email: str | None = None) -> None:
+    """把 `(provider, sub)` 绑定到已登录账号上。调用方负责事务（推荐 BEGIN IMMEDIATE）。
+
+    * 已被**同一个**账号绑定：幂等刷新 `email`（不报错）。
+    * 已被**另一个**账号绑定：抛 `IdentityConflictError`，绝不改双方数据。
+    * 并发竞争时 `(provider, provider_user_id)` 主键唯一约束兜底，同样转成冲突错误。
+    """
+    require_user(conn, user_id)
+    existing = identity_user(conn, provider, provider_user_id)
+    if existing is not None and user_exists(conn, existing):
+        if existing != user_id:
+            raise IdentityConflictError("该登录方式已绑定到其他账号，无法重复绑定")
+        conn.execute(
+            "UPDATE identities SET email=? WHERE provider=? AND provider_user_id=?",
+            (email, provider, provider_user_id))
+        return
+    try:
+        conn.execute(
+            "INSERT INTO identities(provider, provider_user_id, user_id, email, created_at) "
+            "VALUES(?,?,?,?,?)",
+            (provider, provider_user_id, user_id, email,
+             datetime.now().isoformat(timespec="seconds")))
+    except sqlite3.IntegrityError:
+        holder = identity_user(conn, provider, provider_user_id)
+        if holder != user_id:
+            raise IdentityConflictError("该登录方式已绑定到其他账号，无法重复绑定") from None
 
 
 def link_identity(conn: sqlite3.Connection, provider: str, provider_user_id: str,
