@@ -22,7 +22,7 @@ spec §7。第一段只建模型，第二段上半段挂到路由上。
 from __future__ import annotations
 
 from datetime import date
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import (
     AliasChoices,
@@ -107,7 +107,25 @@ class ParseIn(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     url: str = ""
+    intent: Literal["library"] | None = None
     enrichDurations: bool = True
+
+
+class ManualBiliVideo(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: str = Field(min_length=1, max_length=4096)
+    title: str = Field(min_length=1, max_length=500)
+    durationSec: int | None = Field(default=None, strict=True, ge=0)
+
+
+class BiliImportIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    scope: Literal["single", "full", "subset", "manual"]
+    previewToken: str | None = Field(default=None, max_length=128)
+    videoIds: list[str] | None = None
+    videos: list[ManualBiliVideo] | None = Field(default=None, max_length=1000)
+    destinationId: str | None = None
+    title: str | None = Field(default=None, max_length=200)
 
 
 class ImportIn(BaseModel):

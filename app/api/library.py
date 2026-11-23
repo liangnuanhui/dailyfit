@@ -49,17 +49,25 @@ spec 多半是把「无锁集合」`UNLOCKED_API`（`app/server.py:86-88`，里�
 from __future__ import annotations
 
 import logging
-from typing import Any
+import re
+import secrets
+from threading import Lock
+from time import monotonic
+from typing import Any, NamedTuple
+from urllib.parse import urlsplit
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
 
 from app import auth
 from app.api.deps import require_auth, self_locked, token_from, unlocked
-from app.api.schemas import EnrichIn, ImportIn, ParseIn, SyncIn
+from app.api.schemas import BiliImportIn, EnrichIn, ImportIn, ManualBiliVideo, ParseIn, SyncIn
+from app.keywords import extract_day_label, extract_keywords
 from app.models import load_store, save_store, store_lock
 from app.payloads import state_payload
 from app.providers import (
     ParseError,
+    bilibili,
     enrich_durations,
     merge_enriched_durations,
     parse_or_library,
@@ -67,12 +75,17 @@ from app.providers import (
     playlist_url,
     select_library_batch,
     split_id,
+    video_id_from_url,
     watch_url,
 )
+from app.schedule import playlist_sequence
 from app.sync_playlists import (
     SyncError,
+    bili_auto_enabled,
     bulk_removal_limit,
+    checked_bili_source,
     describe,
+    fetch_bili_source,
     plan_sync,
     record_failure,
     sync_playlist,
@@ -81,6 +94,83 @@ from app.sync_playlists import (
 log = logging.getLogger("forgeboard.sync")
 # 三条都要鉴权（`/api/parse` 也要——见上面那段警告），所以挂在 router 上。
 router = APIRouter(tags=["library"], dependencies=[Depends(require_auth)])
+
+
+class _Preview(NamedTuple):
+    token: str
+    expires: float
+    parsed: dict
+
+
+# Single-worker application. The store never contains tokens or unconfirmed imports.
+_PREVIEW_TTL = 600
+_PREVIEW_CAPACITY = 128
+_PREVIEW_RATE = 6
+_preview_lock = Lock()
+_previews: dict[tuple[str, str], _Preview] = {}
+_attempts: dict[str, list[float]] = {}
+_in_flight: set[str] = set()
+
+
+def _require_bili_auto(user_id: str) -> None:
+    if not bili_auto_enabled(user_id, auth.owner_id()):
+        raise HTTPException(403, {"error": "此账号暂未开放 B 站自动导入，可以手动添加视频链接"})
+
+
+def _read_preview(url: str) -> dict:
+    parsed = bilibili.preview_url(url)
+    if parsed.get("type") == "playlist":
+        return checked_bili_source(parsed)
+    videos = parsed.get("videos") or []
+    if (parsed.get("type") != "video" or len(videos) != 1
+            or not (videos[0].get("id") or "").startswith("bili:")):
+        raise ParseError("无法确认当前视频，请重新预览或手动添加")
+    if parsed.get("collection") is not None:
+        collection = checked_bili_source(parsed["collection"])
+        members = {video["id"] for video in collection["videos"]}
+        vid = videos[0]["id"]
+        if vid not in members and vid.partition("?")[0] not in members:
+            raise ParseError("当前视频不在返回的片单里，请重新预览")
+        parsed = {**parsed, "collection": collection}
+    return parsed
+
+
+def _library_preview(url: str, user_id: str) -> dict:
+    _require_bili_auto(user_id)
+    if len(url) > 4096:
+        raise ValueError("分享链接太长，请直接粘贴视频或列表链接")
+    key = (user_id, url)
+    with _preview_lock:
+        now = monotonic()
+        cached = _previews.get(key)
+        if cached and cached.expires > now:
+            return {**cached.parsed, "previewToken": cached.token}
+        recent = [t for t in _attempts.get(user_id, []) if t > now - 60]
+        if user_id in _in_flight or len(recent) >= _PREVIEW_RATE:
+            raise HTTPException(429, {"error": "B 站查询过于频繁，请稍后重试或手动添加"})
+        _attempts[user_id] = [*recent, now]
+        _in_flight.add(user_id)
+    try:
+        parsed = _read_preview(url)
+        with _preview_lock:
+            if key not in _previews and len(_previews) >= _PREVIEW_CAPACITY:
+                del _previews[min(_previews, key=lambda k: _previews[k].expires)]
+            entry = _Preview(secrets.token_urlsafe(32), monotonic() + _PREVIEW_TTL, parsed)
+            _previews[key] = entry
+            return {**parsed, "previewToken": entry.token}
+    finally:
+        with _preview_lock:
+            _in_flight.discard(user_id)
+
+
+def _saved_preview(user_id: str, token: str | None) -> dict:
+    _require_bili_auto(user_id)
+    with _preview_lock:
+        now = monotonic()
+        for (owner, _), entry in _previews.items():
+            if owner == user_id and entry.expires > now and entry.token == token:
+                return entry.parsed
+    raise HTTPException(400, {"error": "预览无效或已过期，请重新预览"})
 
 
 @router.post("/api/parse")
@@ -94,8 +184,21 @@ def parse(body: ParseIn | None = None, user_id: str = Depends(require_auth)):
     `UNLOCKED_API` 走的就是 `nullcontext()`。
     """
     body = body or ParseIn()
-    store = load_store(user_id)
     url = (body.url or "").strip()
+    if bilibili.matches(url):
+        if body.intent == "library":
+            return _library_preview(url, user_id)
+        # Extras and course replacement use the exact episode, including its part.
+        try:
+            return bilibili.parse_video_url(url)
+        except ParseError:
+            vid = video_id_from_url(url)
+            video = load_store(user_id)["library"]["videos"].get(vid)
+            if not video:
+                raise
+            return {"type": "video", "playlistId": None, "title": video.get("title"),
+                    "url": video.get("url") or url, "videos": [video]}
+    store = load_store(user_id)
     result = parse_or_library(url, store.get("library", {}).get("videos"))
     # default: enrich ALL durations unless explicitly false
     if body.enrichDurations:
@@ -127,19 +230,112 @@ def _import(body: ImportIn, user_id: str, token: str | None) -> dict[str, Any]:
     """
     videos = [v.model_dump(exclude_unset=True) for v in body.videos]
     playlist = body.playlist.model_dump(exclude_unset=True) if body.playlist else {}
+    for row in (playlist, *videos):
+        if (str(row.get("id") or "").startswith(("bili:", "custom:"))
+                or str(row.get("playlistId") or "").startswith(("bili:", "custom:"))
+                or row.get("provider") == "bili" or bilibili.matches(row.get("url") or "")):
+            raise ValueError("B 站视频请先预览或使用手动添加，再确认保存")
     # default enrich all durations on import
     if body.enrichDurations:
         videos = enrich_durations(videos, limit=None)
 
     with store_lock():
-        return _import_write(videos, playlist, user_id, token)
+        return _import_write(load_store(user_id), videos, playlist, user_id, token)
+
+
+def _manual_video(row: ManualBiliVideo) -> dict:
+    url = row.url.strip()
+    parts = urlsplit(url)
+    if (parts.scheme not in ("http", "https")
+            or parts.netloc.lower() not in {"bilibili.com", "www.bilibili.com", "m.bilibili.com"}
+            or not re.fullmatch(r"/video/BV[A-Za-z0-9]{10}/?", parts.path)
+            or re.search(r"[\s\\\x00-\x1f\x7f]", url)):
+        raise ValueError("手动添加需要 B 站 BV 视频直达链接，可带 ?p=分集号")
+    native = bilibili.native_id_from_url(url)
+    if not native:
+        raise ValueError("视频链接或分集号无效")
+    title = row.title.strip()
+    if not title:
+        raise ValueError("请填写视频标题")
+    return {"id": f"bili:{native}", "url": bilibili.watch_url(native), "title": title,
+            "durationSec": row.durationSec, "dayLabel": extract_day_label(title),
+            "keywords": extract_keywords(title)}
+
+
+def _bili_selection(body: BiliImportIn, user_id: str) -> tuple[list[dict], dict]:
+    """Select exclusively from the signed-in user's server-side preview or offline rows."""
+    if body.scope == "manual":
+        if not body.videos or body.previewToken is not None or body.videoIds is not None:
+            raise ValueError("手动添加只接受确认过的视频链接和标题")
+        videos = [_manual_video(row) for row in body.videos]
+        if len({v["id"] for v in videos}) != len(videos):
+            raise ValueError("手动添加的链接里有重复的视频或分 P")
+        return videos, {}
+
+    preview = _saved_preview(user_id, body.previewToken)
+    if body.videos is not None:
+        raise ValueError("自动导入只接受预览里选中的视频 ID")
+    ids = body.videoIds
+    if body.scope == "single":
+        videos = preview["videos"]
+        if preview["type"] != "video" or (ids is not None and ids != [videos[0]["id"]]):
+            raise ValueError("请先预览要保存的单集")
+        return videos, {}
+
+    source = preview if preview["type"] == "playlist" else preview.get("collection")
+    if not source:
+        raise ValueError("此预览没有完整片单，请粘贴合集或系列页链接")
+    videos = source["videos"]
+    members = {v["id"] for v in videos}
+    if body.scope == "full":
+        if body.destinationId is not None or (
+                ids is not None and (set(ids) != members or len(ids) != len(members))):
+            raise ValueError("整套导入须保存完整的来源片单")
+        return videos, {"id": source["playlistId"], "title": source["title"], "url": source["url"]}
+    selected = set(ids or [])
+    if not selected or len(selected) != len(ids) or not selected <= members:
+        raise ValueError("请选择预览中的视频，每节只能选一次")
+    return [v for v in videos if v["id"] in selected], {}
+
+
+@router.post("/api/library/bili-import")
+@self_locked
+def bili_import(body: BiliImportIn, user_id: str = Depends(require_auth),
+                token: str | None = Depends(token_from)):
+    videos, playlist = _bili_selection(body, user_id)
+    with store_lock():
+        store = load_store(user_id)
+        playlists = store["library"]["playlists"]
+        title = (body.title or "").strip()
+        if body.scope == "full":
+            prev_title = (playlists.get(playlist["id"]) or {}).get("title")
+            playlist["title"] = prev_title or title or playlist["title"]
+        else:
+            pid = body.destinationId
+            if pid is not None:
+                if not pid.startswith("custom:") or pid not in playlists:
+                    raise ValueError("请选择自己已有的自建片单")
+            elif body.scope == "single" and not title:
+                pid = "custom:default"
+            else:
+                pid = f"custom:{uuid4().hex}"
+            playlist = {"id": pid, "title": (playlists.get(pid) or {}).get("title")
+                        or title or "我的片单"}
+            # A video record is shared across playlists. Retain any existing association.
+            videos = [{**v, "playlistId": (store["library"]["videos"].get(v["id"]) or {})
+                       .get("playlistId") or pid} for v in videos]
+        return _import_write(store, videos, playlist, user_id, token,
+                             manual_order=body.scope == "manual")
 
 
 def _import_write(
+    store: dict,
     videos: list[dict[str, Any]],
     playlist: dict[str, Any],
     user_id: str,
     token: str | None,
+    *,
+    manual_order: bool = False,
 ) -> dict[str, Any]:
     """The read-modify-write half of an import. Call with the lock held.
 
@@ -154,12 +350,13 @@ def _import_write(
     预览里没勾的那几节不会因此从片单里消失。新片单默认**不跟练**：跟练只由用户手动打开
     （P6 spec §2）。
     """
-    store = load_store(user_id)
-
     if playlist.get("id"):
         playlists = store["library"]["playlists"]
         prev = playlists.get(playlist["id"]) or {}
         incoming = [v["id"] for v in videos if v.get("id")]
+        if manual_order:
+            order = playlist_sequence(store, playlist["id"], include_excluded=True)
+            prev = {**prev, "order": list(dict.fromkeys([*order, *incoming]))}
         playlists[playlist["id"]] = {
             **prev,
             "id": playlist["id"],
@@ -245,6 +442,9 @@ def enrich(body: EnrichIn | None = None,
 
     ids = body.videoIds  # optional subset
     batch = select_library_batch(store["library"]["videos"], ids)
+    if (any(v["id"].startswith("bili:") for v in batch)
+            and not bili_auto_enabled(user_id, auth.owner_id())):
+        batch = [v for v in batch if not v["id"].startswith("bili:")]
     enriched = enrich_durations(batch, limit=None)
     with store_lock():
         store = load_store(user_id)
@@ -301,13 +501,20 @@ def library_sync(body: SyncIn | None = None,
     playlist = ((store.get("library") or {}).get("playlists") or {}).get(pid)
     if playlist is None:
         raise HTTPException(404, {"error": "片库里没有这个片单"})
+    if pid.startswith("custom:"):
+        raise ValueError("自建片单保留手动选择的视频，无需同步")
+    bili_source = pid.startswith("bili:")
+    if bili_source:
+        _require_bili_auto(user_id)
     url = playlist.get("url") or playlist_url(pid)
     if not url:
         raise HTTPException(400, {"error": "这个片单没有可以再打开的链接，同步不了"})
 
     # 锁外的慢调用。
     try:
-        parsed = parse_url(url)
+        if not bili_source and bilibili.matches(url):
+            raise ParseError("片单 ID 与 B 站来源链接不匹配")
+        parsed = fetch_bili_source(pid, url) if bili_source else parse_url(url)
     except ParseError as e:
         message = str(e) or "解析失败"
         log.warning("同步失败 %s: %s", pid, message)
