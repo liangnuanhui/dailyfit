@@ -4,13 +4,6 @@
 `GET /api/providers`，前端改成读它」。**P7 裁定今天仍然不还**，理由写在 §8 那一行里。
 这个文件是那次裁定的另一半：不还债，但**不许再让两张表默默漂开**。
 
-漂开这件事**已经发生了**，而且是这个文件第一次把它抓住的（见
-`test_bilibili_host_drift_is_exactly_the_known_gap`）：服务端
-`app/providers/bilibili.py:66` 的 `_HOSTS` 有三个域名，前端只有两个。
-**这里只登记，不修**——把 `bili2233.cn` 补进 `app/static/app.js` 会让一条今天
-落不到 provider 的链接开始解析成视频 id，那是用户看得见的行为变化，
-不属于「行为逐字节不变」的这一批。
-
 为什么用正则啃 `app.js` 而不是引一个 JS 引擎：这一批的硬约束是
 「不加任何依赖、页面行为一个字不变」。要比的只有名字、域名、播放链接模板三样，
 它们在 `app.js` 里都是字面量。**真正比不了的那一样恰好是重点**：
@@ -102,21 +95,9 @@ def test_youtube_host_list_matches():
     assert _frontend_table()["yt"]["hosts"] == list(youtube._HOSTS)
 
 
-def test_bilibili_host_drift_is_exactly_the_known_gap():
-    """**两张表今天是漂开的，就漂这一个域名。**
-
-    服务端 `bilibili._HOSTS` 有 `bili2233.cn`（另一个 B 站短链域名），前端没有。
-    于是 `https://bili2233.cn/xxx` 在服务端 `/api/parse` 认得，在浏览器里
-    `videoIdFromUrl()` 返回 `null`——加练输入框拿不到 id，只能退回原始 URL。
-
-    **这条断言钉的是「差集恰好是这一个」，不是「两边相等」。**
-    补齐它是一次行为变化（那个域名会开始解析），要单独立项；
-    而任何**新的**漂开都会让这条红——那才是这个文件存在的目的。
-    """
-    front = set(_frontend_table()["bili"]["hosts"])
-    server = set(bilibili._HOSTS)
-    assert front < server, (sorted(front), sorted(server))
-    assert server - front == {"bili2233.cn"}, sorted(server - front)
+def test_bilibili_host_list_matches():
+    """两种 B 站短链都能触发预览失败后的添加选项。"""
+    assert _frontend_table()["bili"]["hosts"] == list(bilibili._HOSTS)
 
 
 def test_the_expensive_half_of_the_mirror_is_a_function_not_data():

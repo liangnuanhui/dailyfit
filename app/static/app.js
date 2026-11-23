@@ -504,7 +504,7 @@
     },
     bili: {
       name: "哔哩哔哩",
-      hosts: ["bilibili.com", "b23.tv"],
+      hosts: ["bilibili.com", "b23.tv", "bili2233.cn"],
       nativeIdFromUrl(u) {
         const m = (u.pathname || "").match(/\/(BV[A-Za-z0-9]+|av\d+)/i);
         if (!m) return null;
@@ -3367,8 +3367,8 @@
 
   function newLibraryDraft() {
     return {
-      url: "", parsed: null, lookup: null, saving: false, error: "", savedId: "",
-      manual: false, links: "", rows: [], scope: "", selected: new Set(),
+      url: "", parsed: null, lookup: null, lookupError: "", saving: false, error: "", savedId: "",
+      manual: false, fallbackLink: "", links: "", rows: [], scope: "", selected: new Set(),
       destinationId: "", title: "",
     };
   }
@@ -3492,22 +3492,27 @@
     const d = libraryDraft;
     const preview = previewHtml(d);
     const saved = playlists()[d.savedId];
+    const error = d.error || (d.manual ? "" : d.lookupError);
+    const fallback = !d.manual && d.lookupError && d.fallbackLink;
+    const fallbackVideo = fallback ? manualVideo(d.fallbackLink) : null;
     root.innerHTML = `<fieldset ${d.saving ? "disabled" : ""}>
-      <div class="li-head"><h2>${d.manual ? "手动添加视频" : "添加片单"}</h2>
-        <button class="linkish" type="button" id="li-mode">${d.manual ? "返回链接预览" : "手动添加 B 站视频"}</button>
+      <div class="li-head"><h2>${d.manual ? "添加 B 站视频" : "添加片单"}</h2>
+        ${d.manual ? '<button class="linkish" type="button" id="li-mode">返回链接预览</button>' : ""}
       </div>
       ${d.manual ? `<form id="li-add">
-        <label>每行一个 B 站 BV 视频直达链接
+        <label>${d.rows.length ? "继续添加视频链接" : "粘贴 B 站视频页链接"}
           <textarea id="li-links" rows="3" placeholder="https://www.bilibili.com/video/BV…">${escapeHtml(d.links)}</textarea>
         </label>
-        <p class="note">短链和 av 号请先在 B 站打开，再复制 BV 链接。可保留分 P。</p>
+        <p class="note">在 B 站打开想添加的视频，复制地址栏里带 BV 的链接。添加多集时，每行粘贴一个链接。</p>
         <button class="btn ghost" type="submit">加入待保存清单</button>
       </form>` : `<form class="import-box" id="li-lookup">
         <input id="parse-url" type="text" aria-label="视频链接或分享文案" autocomplete="off"
           value="${escapeHtml(d.url)}" placeholder="YouTube 链接，或 B 站视频、片单、分享文案" />
         <button class="btn primary" id="parse-btn" ${d.lookup ? "disabled" : ""}>${d.lookup ? "查看中…" : "查看"}</button>
       </form>`}
-      <div class="li-error" role="alert" ${d.error ? "" : "hidden"}><span>${escapeHtml(d.error)}</span>${!d.manual && d.error ? '<button class="btn ghost" type="button" id="li-error-manual">改用手动添加</button>' : ""}</div>
+      <div class="li-error" role="alert" ${error ? "" : "hidden"}><span>${escapeHtml(error)}</span>
+        ${fallback ? `<button class="btn ghost" type="button" id="li-error-manual">${fallbackVideo ? "填写标题后添加" : "用单集链接添加"}</button>` : ""}
+      </div>
       ${preview ? `<form class="li-preview" id="li-preview">${preview}
         ${d.manual || d.scope !== "youtube" ? destinationHtml(d) : ""}
         <div class="li-actions">
@@ -3519,17 +3524,23 @@
     </fieldset>`;
     updateSaveControls(root, d);
 
-    const toggleManual = () => {
-      cancelLookup(d);
-      d.manual = !d.manual;
+    $("#li-mode", root)?.addEventListener("click", () => {
+      d.manual = false;
       d.error = "";
-      if (d.manual && !d.rows.length && !d.links && manualVideo(d.url)) d.links = d.url;
-      if (d.manual && !d.title) d.title = "我的 B 站片单";
-      renderImport(d.manual ? "#li-links" : "#parse-url");
-    };
-    $("#li-mode", root).onclick = toggleManual;
-    const errManual = $("#li-error-manual", root);
-    if (errManual) errManual.onclick = toggleManual;
+      renderImport("#parse-url");
+    });
+    $("#li-error-manual", root)?.addEventListener("click", () => {
+      d.manual = true;
+      d.error = "";
+      let focus = "#li-links";
+      if (fallbackVideo) {
+        let index = d.rows.findIndex(row => row.native === fallbackVideo.native);
+        if (index < 0) index = d.rows.push(fallbackVideo) - 1;
+        focus = `[data-row="${index}"] [data-field="title"]`;
+      }
+      if (!d.title) d.title = "我的 B 站片单";
+      renderImport(focus);
+    });
     if (d.manual) bindManual(root, d);
     else bindLookup(root, d);
     if (preview) bindPreview(root, d);
@@ -3554,6 +3565,8 @@
       d.parsed = null;
       d.scope = "";
       d.error = "";
+      d.lookupError = "";
+      d.fallbackLink = "";
       d.savedId = "";
       $("#li-preview", root)?.remove();
       $(".li-saved", root)?.remove();
@@ -3570,6 +3583,8 @@
       d.lookup = request;
       d.parsed = null;
       d.error = "";
+      d.lookupError = "";
+      d.fallbackLink = "";
       d.savedId = "";
       renderImport();
       try {
@@ -3587,8 +3602,9 @@
         d.title = parsed.title || "我的 B 站片单";
       } catch (err) {
         if (d.lookup !== request) return;
-        const msg = String(err.message || "解析失败").replace(/[。.]+$/, "");
-        d.error = msg.includes("手动添加") ? `${msg}。` : `${msg}。请检查链接，B 站视频也可手动添加。`;
+        d.fallbackLink = biliLinkFromPaste(url);
+        const msg = String(err.message || "无法读取这个链接").replace(/[。.]+$/, "");
+        d.lookupError = `${msg}。`;
       } finally {
         if (d.lookup === request) {
           d.lookup = null;
@@ -3596,6 +3612,13 @@
         }
       }
     };
+  }
+
+  function biliLinkFromPaste(value) {
+    if (/^BV[A-Za-z0-9]{10}$/.test(value) || /^av\d+$/i.test(value)) return PROVIDERS.bili.watchUrl(value);
+    const links = value.match(/https?:\/\/[^\s<>"'【】《》「」，。！？、]+/gi);
+    const link = links?.length === 1 ? links[0] : `https://${value}`;
+    return providerForUrl(link)[0] === "bili" ? link : "";
   }
 
   // Manual entry is entirely local until Save. Keep the page selector in the
