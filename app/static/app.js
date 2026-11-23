@@ -535,18 +535,10 @@
     box.classList.add("show");
     if (xhs) {
       $("#login-xhs-btn", box).onclick = () =>
-        startXhsQrFlow($("#login-xhs-panel", box), "login", async (res) => {
-          state.auth = { ...state.auth, ...res, authenticated: true };
-          showLogin(false);
-          await refresh();
-        });
+        startXhsQrFlow($("#login-xhs-panel", box), "login", checkAuthAndLoad);
     }
     if (sms) {
-      bindSmsWidget(box, "login", async (res) => {
-        state.auth = { ...state.auth, ...res, authenticated: true };
-        showLogin(false);
-        await refresh();
-      });
+      bindSmsWidget(box, "login", checkAuthAndLoad);
     }
   }
 
@@ -592,7 +584,7 @@
     $("#app").classList.add("loading");
     try {
       state.data = await api("/api/state");
-      state.auth = state.data.auth || state.auth;
+      state.auth = { ...state.auth, ...state.data.auth };
       // Follow current month on first load, after month rollover, or until user navigates away
       if (state.calYear == null || state.calFollowToday) {
         syncCalToToday();
@@ -4136,14 +4128,12 @@
     button.textContent = "正在登录…";
     $("#login-error").textContent = "";
     try {
-      const r = await api("/api/auth/login", {
+      await api("/api/auth/login", {
         method: "POST",
         body: JSON.stringify({ password: input.value }),
       });
-      state.auth = r;
       input.value = "";
-      showLogin(false);
-      await refresh();
+      await checkAuthAndLoad();
     } catch (e) {
       $("#login-error").textContent = e.message || "登录失败";
       input.focus();

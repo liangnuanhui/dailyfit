@@ -35,7 +35,7 @@ from copy import deepcopy
 from datetime import date, timedelta
 from typing import Any, Callable
 
-from app import models
+from app import models, oauth_wechat, oauth_xiaohongshu, sms_auth
 from app.api import library as library_routes
 from app.plan import is_recorded, plan_of
 from app.schedule import build_schedule
@@ -233,6 +233,25 @@ LEAK_TABLE: dict[tuple[str, str], list[Probe]] = {
         Probe("GitHub 登录跳转", "GET", "/api/auth/oauth/github", status=None)],
     ("GET", "/api/auth/callback/github"): [
         Probe("GitHub 回调", "GET", "/api/auth/callback/github?code=x&state=y", status=None)],
+    ("GET", "/api/auth/oauth/wechat"): [
+        Probe("未配置微信登录", "GET", "/api/auth/oauth/wechat", status=404,
+              patch=(oauth_wechat, "wechat_configured", lambda: False))],
+    ("GET", "/api/auth/callback/wechat"): [
+        Probe("未配置微信回调", "GET", "/api/auth/callback/wechat", status=404,
+              patch=(oauth_wechat, "wechat_configured", lambda: False))],
+    ("POST", "/api/auth/oauth/xiaohongshu/start"): [
+        Probe("未配置小红书扫码", "POST", "/api/auth/oauth/xiaohongshu/start", {}, status=404,
+              patch=(oauth_xiaohongshu, "xhs_configured", lambda: False))],
+    ("GET", "/api/auth/oauth/xiaohongshu/poll"): [
+        Probe("未配置小红书轮询", "GET", "/api/auth/oauth/xiaohongshu/poll", status=404,
+              patch=(oauth_xiaohongshu, "xhs_configured", lambda: False))],
+    ("POST", "/api/auth/sms/send"): [
+        Probe("未配置短信发送", "POST", "/api/auth/sms/send", {"phone": "13900000001"}, status=404,
+              patch=(sms_auth, "sms_configured", lambda: False))],
+    ("POST", "/api/auth/sms/verify"): [
+        Probe("未配置短信核验", "POST", "/api/auth/sms/verify",
+              {"challengeId": "example", "phone": "13900000001", "code": "000000"}, status=404,
+              patch=(sms_auth, "sms_configured", lambda: False))],
     ("POST", "/api/auth/login"): [
         Probe("登录", "POST", "/api/auth/login", {"password": "x"}, status=None)],
     ("POST", "/api/auth/logout"): [Probe("登出", "POST", "/api/auth/logout", {}, status=None)],

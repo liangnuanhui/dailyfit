@@ -15,6 +15,7 @@ services:
       FORGEBOARD_HOST: "0.0.0.0"
       FORGEBOARD_PORT: "8765"
       FORGEBOARD_RELOAD: "0"
+      FORGEBOARD_REGISTRATION_MODE: "${FORGEBOARD_REGISTRATION_MODE:-closed}"
       TZ: Asia/Shanghai
     volumes:
       # 你的训练数据：改计划会写进这里，容器删了也不会丢
