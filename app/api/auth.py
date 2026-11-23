@@ -85,6 +85,7 @@ def auth_status(token: str | None = Depends(token_from)):
     return {
         **base,
         "providers": oauth.enabled_providers(),
+        "ownerLoginEnabled": auth.owner_login_enabled(),
         "registrationMode": auth.registration_mode(),
         "smsEnabled": sms_auth.sms_configured() and not sms_auth.sms_paused(),
         "smsPaused": sms_auth.sms_configured() and sms_auth.sms_paused(),

@@ -28,6 +28,7 @@ r"""P2b-1 第二段（上）：路由抄进 `app/api/*.py` 之后的形状和行
 from __future__ import annotations
 
 from datetime import date, timedelta
+from unittest.mock import patch
 
 from fastapi.routing import APIRoute
 from starlette.routing import Mount
@@ -666,6 +667,7 @@ def test_login_unlocks_the_guarded_routes_and_logout_locks_them_again():
             "authRequired": True,
             "authenticated": False,
             "providers": [],
+            "ownerLoginEnabled": True,
             "registrationMode": "open",
             "smsEnabled": False,
             "smsPaused": False,
@@ -695,6 +697,23 @@ def test_login_unlocks_the_guarded_routes_and_logout_locks_them_again():
 
         status, body = srv.request("GET", "/api/state", headers=head)
         assert status == 401, (status, body)
+
+
+def test_disabling_owner_login_rejects_the_correct_password_and_keeps_the_gate():
+    with patch.dict("os.environ", {"FORGEBOARD_OWNER_LOGIN_ENABLED": "0"}), Boot(password="hunter2") as srv:
+        status, body = srv.request("GET", "/api/auth/status")
+        assert status == 200 and body["ownerLoginEnabled"] is False, (status, body)
+
+        status, headers, _ = srv.raw("POST", "/api/auth/login", {"password": "hunter2"})
+        assert status == 401, status
+        assert "set-cookie" not in {key.lower() for key in headers}, headers
+
+        status, body = srv.request("GET", "/api/state")
+        assert status == 401 and body["authRequired"] is True, (status, body)
+
+        with patch.dict("os.environ", {"FORGEBOARD_PASSWORD": ""}):
+            status, body = srv.request("GET", "/api/state")
+            assert status == 401 and body["authRequired"] is True, (status, body)
 
 
 def test_parse_still_needs_a_login_even_though_it_needs_no_lock():

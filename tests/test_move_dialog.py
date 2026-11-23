@@ -93,13 +93,13 @@ const cls = (initial) => ({
   toggle(name, enabled) {enabled ? this.add(name) : this.remove(name)}
 });
 const focus = {isConnected: true, focus() {document.activeElement = this}};
-const password = {focus() {document.activeElement = this}};
+const loginTitle = {focus() {document.activeElement = this}};
 const drawer = {classList: cls(['open']), setAttribute(name, value) {this[name] = value}};
 const overlay = {classList: cls(['open'])};
 const gate = {classList: cls([]), inert: true};
 const app = {style: {visibility: 'visible'}, inert: true};
 const elements = {'#drawer': drawer, '#overlay': overlay, '#login-gate': gate,
-  '#app': app, '#login-password': password, '#confirm-gate': null,
+  '#app': app, '#login-title': loginTitle, '#confirm-gate': null,
   '#view-library': {replaceChildren() {this.cleared = true}}};
 const document = {activeElement: focus};
 const $ = (selector) => elements[selector] || null;
@@ -114,7 +114,7 @@ assert.equal(gate.inert, false);
 assert.equal(gate.classList.contains('show'), true);
 assert.equal(elements['#view-library'].cleared, true);
 assert.equal(app.inert, false);
-assert.equal(document.activeElement, password);
+assert.equal(document.activeElement, loginTitle);
 """
     result = subprocess.run(["node", "-e", script, str(js_path)], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr or result.stdout
