@@ -63,6 +63,30 @@ def _conn():
     return db.connect(Path(models.DB_PATH))
 
 
+PUBLIC_MODE_ENV = "FORGEBOARD_PUBLIC_MODE"
+REGISTRATION_MODE_ENV = "FORGEBOARD_REGISTRATION_MODE"
+
+
+def public_mode() -> bool:
+    """是否处于公开运营模式。公开模式下始终要求有效会话，绝不回落成匿名站主。"""
+    return os.environ.get(PUBLIC_MODE_ENV, "").strip() == "1"
+
+
+def registration_mode() -> str:
+    """新用户注册开关：``closed`` 或 ``open``（不使用邀请码）。
+
+    * 显式设置了 `FORGEBOARD_REGISTRATION_MODE` 时按设置值生效（非法值按 `closed` 兜底）；
+    * 公开运营模式（`FORGEBOARD_PUBLIC_MODE=1`）未显式设置时默认 `closed`；
+    * 本地/非公开模式下未显式设置时保持历史默认 `open`，确保既有 OAuth 测试兼容。
+    """
+    raw = os.environ.get(REGISTRATION_MODE_ENV, "").strip().lower()
+    if raw in ("closed", "open"):
+        return raw
+    if raw:
+        return "closed"
+    return "closed" if public_mode() else "open"
+
+
 def password_configured() -> bool:
     return bool(os.environ.get("FORGEBOARD_PASSWORD", "").strip())
 
@@ -74,19 +98,11 @@ def get_password() -> str:
 def auth_required() -> bool:
     """这个实例要不要登录才能用？
 
-    **配了口令，或者配了任何一种第三方登录，就要。** 只看口令的话会留下一个安静
-    的洞：一台只配了 Google（P3-C 起：或只配了 GitHub）的机器上 `session_user()`
-    会对**任何人**返回 owner，登录按钮照常显示、点了也能登，但**不登也照样进得
-    去**——整个库对公网敞开，而且页面上看不出任何异常。
-
-    `any_provider_configured()` 是**并集**，不是「Google 配了没」：P3-C 加
-    GitHub 时如果忘了改这一行，一台只配 GitHub 的机器就正好落进上面那个洞里。
-
-    全都没配 = 本地开发的开放模式，行为和今天逐字一致。
+    **开启公开运营模式、配了口令、或配了任何一种登录方式（OAuth / 短信），就要。**
     """
     from app import oauth
 
-    return password_configured() or oauth.any_provider_configured()
+    return public_mode() or password_configured() or oauth.any_provider_configured()
 
 
 def owner_id() -> str:

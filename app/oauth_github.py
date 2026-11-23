@@ -184,14 +184,16 @@ def enabled_providers() -> list[dict[str, str]]:
 # ---------------------------------------------------------------------------
 
 
-def authorize_url() -> str:
+def authorize_url(*, bind_user_id: str | None = None, session_hash: str | None = None) -> str:
     """授权页地址（含新鲜的、**打了 github 标**的 `state`）。
 
     **不含 client secret**，只有 client_id —— 后者本来就是公开的。
     没有 `code_challenge`：GitHub 的 OAuth App 流程不支持 PKCE，
     发一个它不看的参数只会让人以为这条流程有 PKCE 保护。
     """
-    state, _ = oauth.new_state(PROVIDER, pkce=False)
+    state, _ = oauth.new_state(
+        PROVIDER, pkce=False, bind_user_id=bind_user_id, session_hash=session_hash
+    )
     params = {
         "client_id": client_id(),
         "redirect_uri": redirect_uri(),

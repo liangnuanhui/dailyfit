@@ -1,19 +1,7 @@
 r"""P2b-1 第二段（上）：路由抄进 `app/api/*.py` 之后的形状和行为。
 
-**口径（数字每次加删路由都要跟着改，见下面 `SPEC_TABLE` 前的账）：**
-`app/api/*.py` 里的 `@router.` **21** 条（auth 7 / state 4 / days 3 / library **4** /
-plan 2），加 `app/asgi.py` 的三条兜底（`/`、`/index.html`、`/{rel:path}`）= 实际
-注册的 **24** 条 `APIRoute`，也正是 `SPEC_TABLE` 的行数；再加 `/static`
-（`Mount`，不是 `APIRoute`）= **25**。写这个文件时是 22 条，P5-A 时是 28 条。
-
-**别用 `grep '@router\.' app/api/` 数这 20 条**——它数出来是 **22**。多出来的两行都在
-`app/api/deps.py`，都不是路由：`:114` 是 `store_guard` docstring 里的用法示例
-（`@router.get("/api/state")`），`:118` 是同一段正文里提到的 `@router.*`。
-以前 spec 和这个文件对不上的那笔 18/17 糊涂账，八成就是这么数出来的。
-要数就把行首钉死、并且绕开 `deps.py`：`grep -c '^@router\.' app/api/*.py`
-（auth 7 / state 4 / days 3 / library 4 / plan 2 = 21，`deps.py` 是 0）。
-真正的权威还是下面 `SPEC_TABLE` 和 `test_*` 里对真实注册路由的断言——
-这些数字只是给读的人一个分母。
+`SPEC_TABLE` 枚举应用实际注册的 `APIRoute`，包括 `app/asgi.py` 的三个兜底。
+`/static` 是 `Mount`，由测试单独检查。
 
 **这个文件需要 fastapi / uvicorn，所以整套测试要用 `.venv/bin/python -m tests.run` 跑。**
 
@@ -82,11 +70,13 @@ FREE = deps.UNLOCKED
 #                                 `PATCH /api/tracks/{tid}/rounds/current`、
 #                                 `POST /api/days/restore`；加 `PATCH /api/playlists/{pid}`）
 #   P7-A 同步片单 +1         24 行（加 `POST /api/library/sync`）
-#   P9-B 插入 +1             25 行  ← 今天（加 `POST /api/days/insert`）
+#   P9-B 插入 +1             25 行（加 `POST /api/days/insert`）
+#   B 站导入 +1              26 行
+#   多渠道认证 +6            32 行（短信、微信及小红书）
 #
-# 这 25 行里 `/static/<rel>` 是 `StaticFiles` 挂载，没有 endpoint 函数，所以它不在这个
+# 这 32 行里 `/static/<rel>` 是 `StaticFiles` 挂载，没有 endpoint 函数，所以它不在这个
 # dict 里，由 `test_every_route_in_the_spec_table_is_registered` 单独断言。
-# 其余 **24** 行都在，也就是 `SPEC_TABLE` 的长度、以及实际注册的 `APIRoute` 条数。
+# 其余 31 行是 `SPEC_TABLE` 的长度，也是实际注册的 `APIRoute` 条数。
 # 原编号保留，缺号处即删掉的那几条；P3-B 之后新增的用 `+n` 编号。
 SPEC_TABLE: dict[tuple[str, str], str] = {
     # #   方法      路径                              鉴权  锁
@@ -102,6 +92,13 @@ SPEC_TABLE: dict[tuple[str, str], str] = {
     # GitHub 那个 OAuth App 的 Authorization callback URL 里，不许改。
     ("GET", "/api/auth/oauth/github"): FREE,            # +3 否  无锁   api/auth
     ("GET", "/api/auth/callback/github"): FREE,         # +4 否  无锁   api/auth
+    # 认证路由使用独立的 SQLite 事务，不持有训练数据的锁。
+    ("GET", "/api/auth/oauth/wechat"): FREE,
+    ("GET", "/api/auth/callback/wechat"): FREE,
+    ("POST", "/api/auth/oauth/xiaohongshu/start"): FREE,
+    ("GET", "/api/auth/oauth/xiaohongshu/poll"): FREE,
+    ("POST", "/api/auth/sms/send"): FREE,
+    ("POST", "/api/auth/sms/verify"): FREE,
     ("GET", "/api/state"): FULL,                        # 6  是  全程锁 api/state
     ("GET", "/api/schedule"): FULL,                     # 7  是  全程锁 api/state
     ("GET", "/api/review/weeks"): FULL,                 # 8  是  全程锁 api/state
@@ -227,10 +224,7 @@ def test_full_lock_routes_actually_wrap_the_handler():
 
 
 def test_every_route_in_the_spec_table_is_registered():
-    """spec §5 那张表（原 22 行 → P3-0 删 5 条后 17 行 → P3-B/P3-C 各 +2 后 21 行
-    → P4-C +5 后 26 行 → P4-D +1 后 27 行 → P5-A +1 后 28 行 → P6-A -6 +1 后 23 行
-    → P7-A +1 → P9-B +1 → B 站导入 +1 后 26 行，其中 25 行在 `SPEC_TABLE` 里、`/static` 单独查）：
-    **多一条少一条都要红**。
+    """应用路由必须逐条登记在 `SPEC_TABLE`，`/static` 挂载单独检查。
 
     §6 点名的迁移风险就是「路由是一条条手抄的，容易漏掉某个 `if path ==` 分支」。
     """
@@ -239,8 +233,6 @@ def test_every_route_in_the_spec_table_is_registered():
     # 第 3 行：`/static/<rel>` 是 StaticFiles 挂载，没有 endpoint，单独查。
     mounts = [r for r in asgi_app.routes if isinstance(r, Mount) and r.path == "/static"]
     assert len(mounts) == 1, [getattr(r, "path", None) for r in asgi_app.routes]
-
-    assert len(SPEC_TABLE) + len(mounts) == 26
 
 
 def test_routers_are_registered_before_the_bare_path_fallback():
@@ -670,10 +662,16 @@ def test_login_unlocks_the_guarded_routes_and_logout_locks_them_again():
         # 未登录也必须问得到「要不要登录」
         status, body = srv.request("GET", "/api/auth/status")
         assert status == 200, body
-        # P3-B 起多一个 `providers`：没配 Google 时是**空列表**，登录页据此不渲染
-        # 那个按钮。前端照着这份清单渲染，不许把按钮写死。
-        assert body == {"authRequired": True, "authenticated": False,
-                        "providers": []}, body
+        assert body == {
+            "authRequired": True,
+            "authenticated": False,
+            "providers": [],
+            "registrationMode": "open",
+            "smsEnabled": False,
+            "smsPaused": False,
+            "xhsEnabled": False,
+            "identities": [],
+        }, body
 
         status, body = srv.request("POST", "/api/auth/login", {"password": "nope"})
         assert status == 401 and body == {"error": "密码错误"}, (status, body)

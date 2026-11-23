@@ -161,6 +161,10 @@ class OAuthError(ValueError):
     """
 
 
+class RegistrationClosedError(OAuthError):
+    """注册开关处于 closed 状态时拒绝新建账号。"""
+
+
 # ---------------------------------------------------------------------------
 # 配置（配了才存在）
 # ---------------------------------------------------------------------------
@@ -236,32 +240,28 @@ GOOGLE_ENTRY = {
 
 
 def enabled_providers() -> list[dict[str, str]]:
-    """下发给前端的登录方式清单，**两个 provider 的并集**。
-
-    都没配就是空列表——**前端照着渲染，不许写死**（`app/static/app.js` 的
-    `renderLoginProviders()`）。顺序是固定的：Google 在前，GitHub 在后，
-    免得登录页上的按钮每次刷新换个位置。
-    """
-    from app import oauth_github
+    """下发给前端的跳转式 OAuth 登录方式清单，按固定顺序聚合全部已配置 provider。"""
+    from app import oauth_github, oauth_wechat
 
     entries: list[dict[str, str]] = []
     if google_configured():
         entries.append(dict(GOOGLE_ENTRY))
     entries.extend(oauth_github.enabled_providers())
+    entries.extend(oauth_wechat.enabled_providers())
     return entries
 
 
 def any_provider_configured() -> bool:
-    """有没有**任何**一种第三方登录被配上了。
+    """有没有**任何**一种外部登录方式（OAuth 或短信）被配上了。"""
+    from app import oauth_github, oauth_wechat, oauth_xiaohongshu, sms_auth
 
-    `app/auth.py:auth_required()` 用它决定这台机器要不要登录墙。写成只看 Google
-    的话，一台只配了 GitHub 的机器会**不登也进得去**——登录按钮照常显示、点了
-    也能登，但整个库对公网敞开，页面上看不出任何异常。和 P3-B 那个「只看
-    `FORGEBOARD_PASSWORD`」的洞是同一个形状，所以这里必须是并集。
-    """
-    from app import oauth_github
-
-    return google_configured() or oauth_github.github_configured()
+    return (
+        google_configured()
+        or oauth_github.github_configured()
+        or oauth_wechat.wechat_configured()
+        or oauth_xiaohongshu.xhs_configured()
+        or sms_auth.sms_configured()
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -273,63 +273,57 @@ def any_provider_configured() -> bool:
 # ⚠️ `provider` 这一格不是记账，是隔离：`take_state()` 会拿它跟调用方自报的
 # provider 比对，对不上就当没这个 state。理由见模块 docstring
 # 「`state` 按 provider 隔离」——GitHub 没有 PKCE，`state` 是它唯一的 CSRF 防护。
-_STATES: dict[str, tuple[str, str, float]] = {}
+# state -> (provider, code_verifier, expires_at, bind_user_id, session_hash)
+_STATES: dict[str, tuple[str, str, float, str | None, str | None]] = {}
 
-# 没有 PKCE 的 provider（GitHub）在 verifier 那一格放它。
-# **是空字符串不是 None**：`take_state()` 用 `is None` 表示「这个 state 不作数」，
-# 拿 None 当「没有 verifier」会让两件事撞在一起，回调那边就分不出成功和失败了。
 NO_PKCE = ""
 
 
 def _purge_states(now: float | None = None) -> None:
     now = time.time() if now is None else now
-    for key in [k for k, (_p, _v, exp) in _STATES.items() if exp < now]:
+    for key in [k for k, entry in _STATES.items() if entry[2] < now]:
         _STATES.pop(key, None)
 
 
-def new_state(provider: str, *, pkce: bool = True) -> tuple[str, str]:
-    """(state, code_verifier)。两个都是新鲜随机数，一次性。
-
-    `pkce=False`（GitHub）时 verifier 是 `NO_PKCE`：那条流程不支持 PKCE，
-    发一个用不上的 verifier 只会让人以为它起了作用。
-    """
+def new_state(
+    provider: str,
+    *,
+    pkce: bool = True,
+    bind_user_id: str | None = None,
+    session_hash: str | None = None,
+) -> tuple[str, str]:
+    """(state, code_verifier)。一次性随机数；可选携带已登录用户的绑定意图。"""
     _purge_states()
     while len(_STATES) >= _MAX_STATES:
-        # 满了就丢最老的那条：宁可让一次陈旧的登录重来，也不让内存无限涨。
         oldest = min(_STATES, key=lambda k: _STATES[k][2])
         _STATES.pop(oldest, None)
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(64) if pkce else NO_PKCE
-    _STATES[state] = (provider, verifier, time.time() + STATE_TTL_SEC)
+    _STATES[state] = (
+        provider, verifier, time.time() + STATE_TTL_SEC, bind_user_id, session_hash,
+    )
     return state, verifier
 
 
-def take_state(state: str | None, provider: str = PROVIDER) -> str | None:
-    """校验并**立刻作废**这个 state，返回它配的 `code_verifier`。
-
-    缺失 / 不认识 / 过期 / **发给别的 provider** / 第二次拿同一个 → 一律 None。
-    `pop` 是「一次性」这三个字的全部实现：取出来的同时它就从表里没了，
-    重放拿到的只能是 None。
-
-    **`provider` 不是可选的语义**（默认值只是给 Google 那条既有调用点留的）：
-    一个 provider 发出去的 state 不许过另一个 provider 的回调，见模块 docstring。
-    provider 对不上时**照样 pop**：那个 state 只有受害者的浏览器知道，作废它
-    不给任何人好处，而留着它反倒多一次可以被拿去试第二个回调的机会。
-
-    成功时返回的可能是 `NO_PKCE`（空字符串）。调用方一律用 `is None` 判失败，
-    不许写 `if not verifier`。
-    """
+def take_state_detail(
+    state: str | None, provider: str = PROVIDER,
+) -> tuple[str, str | None, str | None] | None:
+    """校验并一次性作废 state，返回 ``(verifier, bind_user_id, session_hash)``。"""
     if not state or not isinstance(state, str):
         return None
     entry = _STATES.pop(state, None)
     if entry is None:
         return None
-    owner, verifier, exp = entry
-    if owner != provider:
+    owner, verifier, exp, bind_user_id, session_hash = entry
+    if owner != provider or time.time() > exp:
         return None
-    if time.time() > exp:
-        return None
-    return verifier
+    return verifier, bind_user_id, session_hash
+
+
+def take_state(state: str | None, provider: str = PROVIDER) -> str | None:
+    """校验并立刻作废 state，仅返回 `code_verifier`（兼容既有调用）。"""
+    detail = take_state_detail(state, provider=provider)
+    return None if detail is None else detail[0]
 
 
 def _challenge(verifier: str) -> str:
@@ -338,12 +332,12 @@ def _challenge(verifier: str) -> str:
     return base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
 
 
-def authorize_url() -> str:
+def authorize_url(*, bind_user_id: str | None = None, session_hash: str | None = None) -> str:
     """授权页地址（含新鲜的 `state` 与 PKCE challenge）。
 
     **不含 client secret**，只有 client_id —— 后者本来就是公开的。
     """
-    state, verifier = new_state(PROVIDER)
+    state, verifier = new_state(PROVIDER, bind_user_id=bind_user_id, session_hash=session_hash)
     params = {
         "client_id": client_id(),
         "redirect_uri": redirect_uri(),
@@ -487,24 +481,21 @@ def identity_from_token(token: dict[str, Any]) -> dict[str, Any]:
 
 def resolve_identity(conn: sqlite3.Connection, sub: str, email: str | None,
                      email_verified: bool, name: str | None = None,
-                     provider: str = PROVIDER) -> str:
+                     provider: str = PROVIDER,
+                     allow_create: bool | None = None) -> str:
     """把一个 provider 身份落到本站的某个 `user_id` 上。返回那个 id。
 
     三步，顺序不能换：
 
     1. **`(provider, sub)` 绑过了** → 就是那个人。邮箱变没变都不重新认亲。
     2. **没绑过、且邮箱已验证** → 按 `users.email` 找现有账号；找到就绑上去。
-    3. 其余情况（找不到，**或者邮箱没验证**）→ 建一个**全新的**账号。
-
-    ⚠️ 第 2 步那个 `email_verified` 是这一期最关键的一行：去掉它，任何人只要在
-    某个 provider 上把邮箱那栏填成受害者的地址，就能直接登进受害者的账号。
-    见模块 docstring。
-
-    ⚠️ 第 3 步里 `users.email` **只有已验证时才写**（`claim`）。未验证的邮箱只
-    记进 `identities.email`（审计用），绝不进认亲键——否则接管只是晚一步发生。
+    3. 其余情况（找不到，**或者邮箱没验证**）→ 仅在注册开放时建一个**全新的**账号，
+       `closed` 模式下抛 `RegistrationClosedError`。
 
     调用方负责事务（`with conn:`）。
     """
+    from app import auth
+
     key = db.normalize_email(email)
 
     existing = db.identity_user(conn, provider, sub)
@@ -514,14 +505,13 @@ def resolve_identity(conn: sqlite3.Connection, sub: str, email: str | None,
 
     user_id: str | None = None
     if email_verified and key is not None:
-        # ⬆⬆ `email_verified` 为假时**根本不查这一句**：查不到就不会误认，
-        #    查到了才是灾难。条件写在这里，不写在下面的 if 里。
         user_id = db.user_by_email(conn, key)
 
     if user_id is None:
+        can_create = (auth.registration_mode() == "open") if allow_create is None else allow_create
+        if not can_create:
+            raise RegistrationClosedError("当前暂未开放新用户注册")
         user_id = db.new_user_id()
-        # 兜底显示名用的是**参数** `provider`，不是模块级的 `PROVIDER`：
-        # 后者是 "google"，会给一个没名字没邮箱的 GitHub 用户挂上「google」。
         db.create_user(conn, user_id, name or key or provider)
         if email_verified and key is not None and db.user_by_email(conn, key) is None:
             db.set_user_email(conn, user_id, key)

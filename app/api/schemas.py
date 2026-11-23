@@ -102,6 +102,31 @@ class LoginIn(BaseModel):
     password: str = ""
 
 
+class SmsSendIn(BaseModel):
+    """`POST /api/auth/sms/send`：发送短信验证码（登录/注册或已登录绑定）。"""
+
+    model_config = ConfigDict(extra="forbid")
+    phone: str = Field(min_length=1, max_length=32)
+    purpose: Literal["login", "bind"] = "login"
+
+
+class SmsVerifyIn(BaseModel):
+    """`POST /api/auth/sms/verify`：核验短信验证码并建立会话或绑定手机号。"""
+
+    model_config = ConfigDict(extra="forbid")
+    challengeId: str = Field(min_length=1, max_length=128)
+    phone: str = Field(min_length=1, max_length=32)
+    code: str = Field(min_length=4, max_length=8)
+    purpose: Literal["login", "bind"] = "login"
+
+
+class XhsStartIn(BaseModel):
+    """`POST /api/auth/oauth/xiaohongshu/start`：发起小红书 Web 扫码设备授权。"""
+
+    model_config = ConfigDict(extra="forbid")
+    purpose: Literal["login", "bind"] = "login"
+
+
 class ParseIn(BaseModel):
     """`app/server.py:333-336`。`enrichDurations` 缺省 True（「除非显式 false」）。"""
 
