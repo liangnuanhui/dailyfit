@@ -333,17 +333,19 @@
 
   function showLogin(show) {
     // A session can expire while a day drawer is open. Release its inert background
-    // before showing the login gate, or the password field becomes unreachable.
+    // before showing the login gate so its controls can receive focus.
+    const gate = $("#login-gate");
+    const wasHidden = !gate.classList.contains("show");
     if (show) {
       resetLibraryDraft();
       $("#view-library").replaceChildren();
       $("#confirm-gate")?.querySelector('[data-move="cancel"]')?.click();
       closeDrawer();
-      $("#login-gate").inert = false;
+      gate.inert = false;
     }
-    $("#login-gate").classList.toggle("show", !!show);
+    gate.classList.toggle("show", !!show);
     $("#app").style.visibility = show ? "hidden" : "visible";
-    if (show) $("#login-password").focus();
+    if (show && wasHidden) $("#login-title").focus();
   }
 
   /**
@@ -498,6 +500,7 @@
   }
 
   function renderLoginProviders(authInfo) {
+    $("#owner-login").hidden = !authInfo?.ownerLoginEnabled;
     const box = $("#login-providers");
     if (!box) return;
     const list = Array.isArray(authInfo?.providers) ? authInfo.providers : [];
@@ -509,29 +512,30 @@
       box.classList.remove("show");
       return;
     }
-    const parts = list.map(
-      (p) =>
-        `<a class="btn ghost login-provider" href="${escapeHtml(p.href || "#")}">${escapeHtml(
-          p.label || p.id || "第三方登录",
-        )}</a>`,
-    );
+    const parts = list.map((provider) => {
+      const name = IDENTITY_LABELS[provider.id];
+      const label = name
+        ? `使用 ${name}${provider.id === "wechat" ? "扫码" : ""} 继续`
+        : provider.label || "使用第三方账号继续";
+      return `<a class="btn ghost login-provider" href="${escapeHtml(provider.href || "#")}">${escapeHtml(label)}</a>`;
+    });
     if (xhs) {
-      parts.push(`<button class="btn ghost login-provider" type="button" id="login-xhs-btn">使用小红书扫码登录</button><div id="login-xhs-panel" hidden></div>`);
+      parts.push(`<button class="btn ghost login-provider" type="button" id="login-xhs-btn">使用小红书扫码继续</button><div id="login-xhs-panel" hidden></div>`);
     }
     if (sms) {
-      parts.push(`<form data-sms-form style="margin:10px 0 6px">
-        <div class="field"><label for="login-sms-phone">手机号验证码登录</label>
-          <div style="display:flex;gap:8px"><input id="login-sms-phone" data-sms-phone type="tel" inputmode="tel" placeholder="11 位大陆手机号" autocomplete="tel" />
-          <button class="btn ghost" type="button" data-sms-send style="white-space:nowrap">获取验证码</button></div>
+      parts.push(`<form class="login-sms" data-sms-form>
+        <div class="field"><label for="login-sms-phone">手机号验证码</label>
+          <div class="login-phone-row"><input id="login-sms-phone" data-sms-phone type="tel" inputmode="tel" placeholder="11 位大陆手机号" autocomplete="tel" />
+          <button class="btn ghost" type="button" data-sms-send>获取验证码</button></div>
         </div>
-        <div class="field"><input data-sms-code type="text" inputmode="numeric" maxlength="8" placeholder="输入短信验证码" autocomplete="one-time-code" /></div>
-        <button class="btn primary" type="submit" data-sms-submit style="width:100%">手机号登录</button>
-        <p data-sms-msg role="alert" style="font-size:12px;margin:6px 0 0"></p>
+        <div class="field"><input data-sms-code type="text" inputmode="numeric" maxlength="8" aria-label="短信验证码" placeholder="输入短信验证码" autocomplete="one-time-code" /></div>
+        <button class="btn primary login-submit" type="submit" data-sms-submit>验证并继续</button>
+        <p class="login-feedback" data-sms-msg role="alert"></p>
       </form>`);
     } else if (smsPaused) {
       parts.push(`<p class="hint" style="margin:6px 0">短信验证码当前已暂停，请使用其他登录方式。</p>`);
     }
-    box.innerHTML = parts.join("") + `<div class="login-or">或用站主密码</div>`;
+    box.innerHTML = parts.join("");
     box.classList.add("show");
     if (xhs) {
       $("#login-xhs-btn", box).onclick = () =>

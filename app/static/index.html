@@ -36,59 +36,82 @@
     .day-cell.dragging { opacity: .45; }
     .login-gate {
       position: fixed; inset: 0; z-index: 200;
-      display: none; place-items: center;
+      display: none; overflow-y: auto; overscroll-behavior: contain;
+      padding: 24px 16px;
       background: radial-gradient(800px 400px at 50% 20%, rgba(214,243,74,.08), transparent), #0e0f0c;
     }
     .login-gate.show { display: grid; }
     .login-card {
-      width: min(400px, 92vw);
-      padding: 28px;
-      border-radius: 16px;
+      width: min(100%, 470px);
+      margin: auto;
+      padding: clamp(22px, 5vw, 32px);
+      border-radius: 20px;
       background: var(--bg-card);
       border: 1px solid var(--line);
       box-shadow: var(--shadow);
     }
-    .login-card h1 {
-      margin: 0 0 8px;
+    .login-wordmark {
+      margin: 0 0 14px;
       font-family: var(--font-display);
-      font-size: 36px;
+      font-size: clamp(36px, 7vw, 44px);
+      font-weight: 800;
+      line-height: 1;
       letter-spacing: .03em;
     }
+    .login-card h1 { margin: 0 0 6px; font-size: 24px; line-height: 1.25; }
+    #login-title:focus { outline: none; } /* 只用于程序移动焦点的标题，操作控件保留焦点提示。 */
+    .login-intro { color: var(--muted); font-size: 14px; line-height: 1.55; margin: 0 0 20px; }
     .hint { font-size: 12px; color: var(--faint); line-height: 1.5; margin-top: 12px; }
-    /* 第三方登录：服务端配了才渲染（`/api/auth/status` 的 providers），
-       没配时这块是空的、连分隔线都不出现。 */
     .login-providers { display: none; }
-    .login-providers.show { display: block; margin-bottom: 4px; }
+    .login-providers.show { display: block; }
     .login-provider {
-      display: block; width: 100%; text-align: center; text-decoration: none;
+      display: flex; align-items: center; justify-content: center;
+      width: 100%; text-align: center; text-decoration: none;
       margin-bottom: 10px;
     }
-    .login-or {
+    .login-sms { margin-top: 16px; }
+    .login-phone-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+    .login-phone-row .btn { white-space: nowrap; }
+    .login-card input { min-height: 44px; }
+    .login-submit { width: 100%; }
+    .login-feedback { color: #ffb090; font-size: 13px; margin: 8px 0 0; }
+    .login-feedback:empty { margin: 0; }
+    .login-providers.show + .owner-login { margin-top: 18px; border-top: 1px solid var(--line); }
+    .owner-login summary {
       display: flex; align-items: center; gap: 10px;
-      color: var(--faint); font-size: 12px; letter-spacing: .06em;
-      margin: 14px 0 16px;
+      min-height: 42px; cursor: pointer; color: var(--muted); font-size: 14px;
+      list-style: none;
     }
-    .login-or::before, .login-or::after {
-      content: ""; flex: 1; height: 1px; background: var(--line);
+    .owner-login summary::-webkit-details-marker { display: none; }
+    .owner-login summary::after {
+      content: ""; width: 7px; height: 7px;
+      border-right: 1.5px solid; border-bottom: 1.5px solid;
+      transform: translateY(-2px) rotate(45deg);
     }
+    .owner-login[open] summary::after { transform: translateY(2px) rotate(225deg); }
+    .owner-login form { margin-top: 4px; }
   </style>
 </head>
 <body>
   <div class="login-gate" id="login-gate">
-    <div class="login-card">
-      <h1>FORGEBOARD</h1>
-      <p style="color:var(--muted);font-size:14px;margin:0 0 18px">登录后查看和管理你的训练计划。</p>
+    <main class="login-card" aria-labelledby="login-title">
+      <p class="login-wordmark">FORGEBOARD</p>
+      <h1 id="login-title" tabindex="-1">登录或注册</h1>
+      <p class="login-intro">还没有 ForgeBoard 账号？验证成功后会自动创建。</p>
       <div class="login-providers" id="login-providers"></div>
-      <form id="password-login">
-        <div class="field">
-          <label for="login-password">密码</label>
-          <input type="password" id="login-password" name="password" autocomplete="current-password"
-                 aria-describedby="login-error" required />
-        </div>
-        <button class="btn primary" type="submit" id="login-btn" style="width:100%;margin-top:8px">登录</button>
-        <p id="login-error" role="alert" style="color:#ffb090;font-size:13px;margin:8px 0 0"></p>
-      </form>
-    </div>
+      <details class="owner-login" id="owner-login" hidden>
+        <summary>站主登录</summary>
+        <form id="password-login">
+          <div class="field">
+            <label for="login-password">站主密码</label>
+            <input type="password" id="login-password" name="password" autocomplete="current-password"
+                   aria-describedby="login-error" required />
+          </div>
+          <button class="btn primary login-submit" type="submit" id="login-btn">登录</button>
+          <p class="login-feedback" id="login-error" role="alert"></p>
+        </form>
+      </details>
+    </main>
   </div>
 
   <div class="app" id="app">

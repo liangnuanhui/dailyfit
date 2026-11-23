@@ -65,6 +65,7 @@ def _conn():
 
 PUBLIC_MODE_ENV = "FORGEBOARD_PUBLIC_MODE"
 REGISTRATION_MODE_ENV = "FORGEBOARD_REGISTRATION_MODE"
+OWNER_LOGIN_ENABLED_ENV = "FORGEBOARD_OWNER_LOGIN_ENABLED"
 
 
 def public_mode() -> bool:
@@ -95,14 +96,22 @@ def get_password() -> str:
     return os.environ.get("FORGEBOARD_PASSWORD", "").strip()
 
 
+def _owner_login_disabled() -> bool:
+    return os.environ.get(OWNER_LOGIN_ENABLED_ENV, "").strip() == "0"
+
+
+def owner_login_enabled() -> bool:
+    return password_configured() and not _owner_login_disabled()
+
+
 def auth_required() -> bool:
     """这个实例要不要登录才能用？
 
-    **开启公开运营模式、配了口令、或配了任何一种登录方式（OAuth / 短信），就要。**
+    显式关闭站主密码登录时仍要求登录，避免退回匿名访问站主数据。
     """
     from app import oauth
 
-    return public_mode() or password_configured() or oauth.any_provider_configured()
+    return public_mode() or _owner_login_disabled() or password_configured() or oauth.any_provider_configured()
 
 
 def owner_id() -> str:
@@ -146,6 +155,8 @@ def login(password: str) -> str | None:
     **别把这段注释写成「若 Google 配了」**：那正是 `auth_required()` 自己的 docstring
     警告过的坑，P3-C 加 GitHub 时这里就漏改了一次。
     """
+    if _owner_login_disabled():
+        return None
     expected = get_password()
     if not expected:
         if auth_required():
