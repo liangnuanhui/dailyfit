@@ -14,6 +14,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/library-import.css" />
   <style>
     .toast {
       position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
@@ -78,13 +79,15 @@
       <h1>FORGEBOARD</h1>
       <p style="color:var(--muted);font-size:14px;margin:0 0 18px">登录后查看和管理你的训练计划。</p>
       <div class="login-providers" id="login-providers"></div>
-      <div class="field">
-        <label for="login-password">密码</label>
-        <input type="password" id="login-password" autocomplete="current-password" placeholder="请输入密码" />
-      </div>
-      <button class="btn primary" type="button" id="login-btn" style="width:100%;margin-top:8px">登录</button>
-      <p class="hint">请输入你的登录密码。</p>
-      <p id="login-error" style="color:#ffb090;font-size:13px;display:none;margin-top:10px"></p>
+      <form id="password-login">
+        <div class="field">
+          <label for="login-password">密码</label>
+          <input type="password" id="login-password" name="password" autocomplete="current-password"
+                 aria-describedby="login-error" required />
+        </div>
+        <button class="btn primary" type="submit" id="login-btn" style="width:100%;margin-top:8px">登录</button>
+        <p id="login-error" role="alert" style="color:#ffb090;font-size:13px;margin:8px 0 0"></p>
+      </form>
     </div>
   </div>
 
@@ -131,7 +134,7 @@
 
   <div class="overlay" id="overlay"></div>
   <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" aria-hidden="true" tabindex="-1"></aside>
-  <div class="toast" id="toast"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script src="/static/app.js"></script>
 </body>

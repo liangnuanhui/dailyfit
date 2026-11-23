@@ -4,8 +4,9 @@
   const state = {
     data: null,
     view: "today",
+    logMonth: null,
+    logStatus: "all",
     drawerDate: null,
-    parseResult: null,
     calYear: null,
     calMonth: null, // 0-based
     /** When true, calendar month tracks server `today` (until user flips months) */
@@ -58,8 +59,7 @@
     rotationOpen: null,
     /** Review page duration unit: "min" (default) or "h". */
     reviewUnit: "min",
-    /** 刚「查看」过的那个链接（P7-A）：重渲染之后输入框里还留着它。 */
-    parseUrl: "",
+    enrichingDurations: false,
     reviewRangeStart: "",
     reviewRangeEnd: "",
   };
@@ -335,6 +335,8 @@
     // A session can expire while a day drawer is open. Release its inert background
     // before showing the login gate, or the password field becomes unreachable.
     if (show) {
+      resetLibraryDraft();
+      $("#view-library").replaceChildren();
       $("#confirm-gate")?.querySelector('[data-move="cancel"]')?.click();
       closeDrawer();
       $("#login-gate").inert = false;
@@ -430,9 +432,24 @@
       state.swapPick = null;
     }
     state.view = name;
-    $$("#nav button").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
+    $$("#nav button").forEach((b) => {
+      const current = b.dataset.view === name;
+      b.classList.toggle("active", current);
+      if (current) b.setAttribute("aria-current", "page");
+      else b.removeAttribute("aria-current");
+    });
     VIEWS.forEach((v) => $(`#view-${v}`).classList.toggle("active", v === name));
     renderView();
+    focusViewHeading();
+    window.scrollTo(0, 0);
+  }
+
+  function focusViewHeading() {
+    const heading = $(".view.active h1");
+    if (heading) {
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+    }
   }
 
   function schedule() {
@@ -621,7 +638,7 @@
 
   function weekSpan(w) {
     if (!w?.weekStart || !w?.weekEnd) return "";
-    return `${w.weekStart.slice(5).replace("-", "/")}–${w.weekEnd.slice(5).replace("-", "/")}`;
+    return span(w.weekStart, w.weekEnd);
   }
 
   function niceCeiling(value, ticks = 4) {
@@ -664,26 +681,27 @@
           <text x="${pad.l + iw + 8}" y="${y + 3}" text-anchor="start" class="axis-r">${rightLabel}</text>`;
       })
       .join("");
-    const ptsC = counts.map((v, i) => `${xAt(i).toFixed(1)},${yC(v).toFixed(1)}`).join(" ");
-    const ptsD = durs.map((v, i) => `${xAt(i).toFixed(1)},${yD(v).toFixed(1)}`).join(" ");
+    const trendPoints = (values, yAt) => values.flatMap((v, i) =>
+      weeks[i].ongoing ? [] : [`${xAt(i).toFixed(1)},${yAt(v).toFixed(1)}`]
+    ).join(" ");
     const dotsC = counts
-      .map((v, i) => `<circle cx="${xAt(i).toFixed(1)}" cy="${yC(v).toFixed(1)}" r="4" class="dot-c"><title>${weeks[i].label}：${v} 次</title></circle>`)
+      .map((v, i) => `<circle cx="${xAt(i).toFixed(1)}" cy="${yC(v).toFixed(1)}" r="4" class="dot-c${weeks[i].ongoing ? " ongoing" : ""}"><title>${escapeHtml(weeks[i].label)}：${v} 次</title></circle>`)
       .join("");
     const dotsD = durs
       .map((v, i) => {
         const label = fmtDuration(weeks[i].durationSec || 0, unit);
-        return `<circle cx="${xAt(i).toFixed(1)}" cy="${yD(v).toFixed(1)}" r="4" class="dot-d"><title>${weeks[i].label}：${label}</title></circle>`;
+        return `<circle cx="${xAt(i).toFixed(1)}" cy="${yD(v).toFixed(1)}" r="${weeks[i].ongoing ? 6 : 4}" class="dot-d${weeks[i].ongoing ? " ongoing" : ""}"><title>${escapeHtml(weeks[i].label)}：${label}</title></circle>`;
       })
       .join("");
     const xLabels = weeks
-      .map((w, i) => `<text x="${xAt(i).toFixed(1)}" y="${H - 8}" text-anchor="middle" class="axis-x">${escapeHtml(w.label)}</text>`)
+      .map((w, i) => `<text x="${xAt(i).toFixed(1)}" y="${H - 8}" text-anchor="middle" class="axis-x">${w.ongoing ? "本周·进行中" : escapeHtml(w.label)}</text>`)
       .join("");
-    return `<svg class="dual-line-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="近5周次数与时长">
+    return `<svg class="dual-line-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="近 5 周训练次数与时长，折线连接已结束的周，空心点表示本周累计">
       ${grid}
       <text x="${pad.l}" y="12" class="axis-l cap">次数</text>
       <text x="${pad.l + iw}" y="12" text-anchor="end" class="axis-r cap">${unit === "h" ? "小时" : "分钟"}</text>
-      <polyline class="line-d" fill="none" points="${ptsD}"/>
-      <polyline class="line-c" fill="none" points="${ptsC}"/>
+      <polyline class="line-d" fill="none" points="${trendPoints(durs, yD)}"/>
+      <polyline class="line-c" fill="none" points="${trendPoints(counts, yC)}"/>
       ${dotsD}${dotsC}${xLabels}
     </svg>`;
   }
@@ -980,9 +998,9 @@
     }
   }
 
-  function openDrawer(dateStr) {
+  function openDrawer(dateStr, trigger) {
     const firstOpen = !drawerBackgrounds;
-    if (firstOpen) drawerReturnFocus = document.activeElement;
+    if (firstOpen) drawerReturnFocus = trigger || document.activeElement;
     const previousDrawerFocus = !firstOpen && $("#drawer").contains(document.activeElement)
       ? document.activeElement
       : null;
@@ -1176,6 +1194,7 @@
       <section id="drawer-form" style="display:none"></section>
     `;
     d.classList.add("open");
+    d.inert = false;
     $("#overlay").classList.add("open");
     d.setAttribute("aria-hidden", "false");
     if (firstOpen) {
@@ -1209,11 +1228,14 @@
     drawerBackgrounds = null;
     const origin = drawerReturnFocus;
     drawerReturnFocus = null;
-    const day = origin?.dataset?.date || origin?.dataset?.open;
+    const day = origin?.dataset?.open;
     const target = origin?.isConnected ? origin
-      : day && $(`#cal-grid button[data-date="${day}"]`) ||
-        day && $(`[data-open="${day}"]`) || $("#nav button.active");
+      : origin?.dataset?.date && $(`#cal-grid button[data-date="${origin.dataset.date}"]`) ||
+        day && origin.matches(".tl-item") && $(`.view.active .tl-item[data-open="${day}"]`) ||
+        day && $(`.view.active [data-open="${day}"]`) ||
+        $(".view.active #log-month") || $("#nav button.active");
     target?.focus();
+    d.inert = true;
     d.setAttribute("aria-hidden", "true");
   }
 
@@ -1294,11 +1316,15 @@
     box.style.display = "block";
     box.innerHTML = `
       <h3>${mode === "override" ? "改主课视频" : "添加加练"}</h3>
-      <div class="field"><input id="link-url" type="url" placeholder="YouTube 链接（单集）" /></div>
-      <div class="field"><input id="link-title" type="text" placeholder="可选：标题（解析失败时用）" /></div>
-      <button class="btn primary" type="button" id="link-go">解析并应用</button>
+      <form id="link-form">
+        <div class="field"><label for="link-url">单集视频链接</label><input id="link-url" type="url" placeholder="YouTube 或哔哩哔哩链接" /></div>
+        <div class="field"><label for="link-title">标题（可选）</label><input id="link-title" type="text" placeholder="解析失败时使用" /></div>
+        <button class="btn primary" type="submit" id="link-go">解析并应用</button>
+      </form>
     `;
-    $("#link-go").onclick = async () => {
+    $("#link-url").focus();
+    $("#link-form").onsubmit = async (ev) => {
+      ev.preventDefault();
       const url = $("#link-url").value.trim();
       if (!url) return toast("请输入链接");
       if (mode === "extra" && extraAlreadyOnDay(dateStr, url)) {
@@ -1410,7 +1436,9 @@
 
   function render() {
     if (!state.data) return;
-    $("#banner-today").textContent = `今天 ${state.data.today}`;
+    const t = state.data.today;
+    const wd = t && t.length >= 10 ? "日一二三四五六"[new Date(t + "T00:00:00").getDay()] : "";
+    $("#banner-today").textContent = wd ? `今天 ${shortDateCn(t)}（周${wd}）` : `今天 ${t}`;
     renderView();
   }
 
@@ -1502,11 +1530,8 @@
 
   function renderToday() {
     const { today, todayRow, playlistProgress } = state.data;
-    const row =
-      todayRow ||
-      schedule().find((r) => !r.completed && r.kind === "workout") ||
-      schedule()[0];
-    const dateStr = row?.date || today;
+    const row = todayRow || schedule().find((r) => r.date === today);
+    const dateStr = today;
     const isRest = row?.kind === "rest";
     const extrasOnly = !!row?.extrasOnly;
     const mains = mainsOf(row);
@@ -1520,13 +1545,7 @@
       .filter((r) => r.date >= today)
       .slice(0, 4)
       .map(
-        (r) => `
-      <div class="tl-item" style="grid-template-columns:72px 12px 1fr;padding:8px 0">
-        <div class="tl-date">${escapeHtml(r.date.slice(5))}</div>
-        <div class="tl-rail"><div class="tl-dot ${
-          r.kind === "rest" && !r.extrasOnly ? "rest" : ""
-        }"></div></div>
-        <div class="tl-body" style="padding:10px 12px;cursor:pointer" data-open="${r.date}">
+        (r) => timelineRow(r, `
           <strong>${
             r.extrasOnly
               ? "加练日"
@@ -1534,7 +1553,7 @@
                 ? escapeHtml(r.restReason || "休息")
                 : escapeHtml(mainsHeadline(r))
           }</strong>
-          <p>${
+          <span class="tl-desc">${
             r.extrasOnly
               ? escapeHtml(extrasSummary(r))
               : r.kind === "rest"
@@ -1542,9 +1561,7 @@
                 : mainsOf(r).length > 1
                   ? `${mainsCountLabel(mainsOf(r).length)} · 合计 ${fmtMin(mainsDurationSec(r))}`
                   : escapeHtml(mainsKeywords(r).join(" · "))
-          }</p>
-        </div>
-      </div>`
+          }</span>`)
       )
       .join("");
 
@@ -1552,12 +1569,12 @@
       <div class="topbar">
         <div>
           <h1>今日训练</h1>
-          <p>主课来自你导入的片单；可休息、改视频、加练。计划页支持拖拽换天。</p>
+          <p>查看今天的课程、打卡和加练。</p>
         </div>
         <div class="top-actions">
           <button class="btn ghost" type="button" data-open="${dateStr}">当天详情</button>
           ${
-            !isRest
+            row && !isRest && mains.length
               ? `<button class="btn primary" type="button" data-quick-complete="${dateStr}">${
                   row?.completed ? "已完成 ✓" : "标记完成"
                 }</button>`
@@ -1585,7 +1602,9 @@
             </div>
             <div class="hero-date">${escapeHtml(row?.dateLabel || dateStr)}</div>
             ${
-              isRest
+              !row || (!isRest && !mains.length)
+                ? `<p class="review-empty">今天没有安排主课。</p>`
+                : isRest
                 ? `<p style="color:var(--muted)">${
                      extrasOnly
                        ? `${extrasOnlyNote(row)}，这天只做了加练，已计入次数与时长。`
@@ -1672,7 +1691,7 @@
             </div>
             <div class="card">
               <div class="card-head"><h3>接下来</h3></div>
-              <div class="timeline">${next}</div>
+              <div class="timeline">${next || emptyLine("暂无接下来的课程")}</div>
             </div>
           </div>
         </div>
@@ -1683,19 +1702,34 @@
       btn.onclick = async () => {
         if (state.busy) return;
         const r = dayMap()[btn.dataset.quickComplete];
-        await runBusy("保存中…", async () => {
-          await patchDay(btn.dataset.quickComplete, { completed: !r?.completed });
-          toast("已更新完成状态");
-        });
+        try {
+          await runBusy("保存中…", async () => {
+            await patchDay(btn.dataset.quickComplete, { completed: !r?.completed });
+            if (state.view === "today" && document.activeElement === document.body)
+              $("#view-today [data-quick-complete]")?.focus();
+            toast("已更新完成状态");
+          });
+        } catch (e) {
+          toast(e.message);
+        }
       };
     });
+  }
+
+  function timelineRow(row, content) {
+    const weekday = "日一二三四五六"[new Date(row.date + "T00:00:00").getDay()];
+    return `<button class="tl-item" type="button" data-open="${row.date}">
+      <time class="tl-date" datetime="${row.date}">${shortMd(row.date)}<small>周${weekday}</small></time>
+      <span class="tl-rail" aria-hidden="true"><i class="tl-dot ${row.kind === "rest" && !row.extrasOnly ? "rest" : ""}"></i></span>
+      <span class="tl-body">${content}</span>
+    </button>`;
   }
 
   function bindOpen(root) {
     $$("[data-open]", root).forEach((el) => {
       el.addEventListener("click", (e) => {
         if (el.dataset.dragging === "1") return;
-        openDrawer(el.dataset.open);
+        openDrawer(el.dataset.open, el);
       });
     });
   }
@@ -2190,13 +2224,7 @@
     const monthRows = schedule().filter((r) => r.date.startsWith(monthKey));
     const list = monthRows
       .map(
-        (r) => `
-      <div class="tl-item">
-        <div class="tl-date">${escapeHtml(r.date.slice(5))}</div>
-        <div class="tl-rail"><div class="tl-dot ${
-          r.kind === "rest" && !r.extrasOnly ? "rest" : ""
-        }"></div></div>
-        <div class="tl-body" style="cursor:pointer" data-open="${r.date}">
+        (r) => timelineRow(r, `
           <strong>${
             r.extrasOnly
               ? "加练日"
@@ -2204,7 +2232,7 @@
                 ? "休息 · " + escapeHtml(r.restReason || "")
                 : escapeHtml(mainsHeadline(r))
           }</strong>
-          <p>${
+          <span class="tl-desc">${
             r.extrasOnly
               ? `${extrasOnlyNote(r)} · ${escapeHtml(extrasSummary(r))}`
               : (r.kind === "rest"
@@ -2212,9 +2240,7 @@
                   : escapeHtml(mainsTitles(r)).slice(0, 80) +
                     (mainsDurationLabel(r) != null ? ` · ${mainsDurationLabel(r)}` : "")) +
                 ((r.extras || []).length ? ` · +加练×${r.extras.length}` : "")
-          }</p>
-        </div>
-      </div>`
+          }</span>`)
       )
       .join("");
 
@@ -2258,7 +2284,7 @@
       </div>
       ${arrangeCardHtml()}
       <div class="card">
-        <h2>排期列表 · ${year}-${String(month + 1).padStart(2, "0")}</h2>
+        <h2>排期列表 · ${year}年${month + 1}月</h2>
         <div class="timeline">${
           list ||
           `<p class="note" style="padding:12px 0">本月暂无排期（可左右翻月，或点「本月」回到今天）</p>`
@@ -2278,6 +2304,7 @@
       // Resume auto-follow only when back on the month that contains today
       state.calFollowToday = isCalOnTodayMonth();
       renderPlan();
+      $("#cal-prev").focus();
     };
     $("#cal-next").onclick = () => {
       state.calMonth += 1;
@@ -2287,10 +2314,12 @@
       }
       state.calFollowToday = isCalOnTodayMonth();
       renderPlan();
+      $("#cal-next").focus();
     };
     $("#cal-today").onclick = () => {
       syncCalToToday();
       renderPlan();
+      $("#cal-today").focus();
     };
     $("#swap-toggle").onclick = () => {
       if (state.swapMode) exitSwapMode("已退出交换");
@@ -2298,6 +2327,7 @@
     };
     $("#swap-cancel").onclick = () => {
       exitSwapMode("已退出交换");
+      $("#swap-toggle").focus();
     };
   }
 
@@ -2313,7 +2343,7 @@
         if (!ds || el.disabled) return;
 
         if (!state.swapMode) {
-          openDrawer(ds);
+          openDrawer(ds, el);
           return;
         }
         if (isSettledDate(ds)) {
@@ -2391,34 +2421,21 @@
     });
   }
 
-  function renderLog() {
-    const today = state.data.today;
-    // Only through today (no future rests / future plan noise). Newest first.
-    const rows = schedule()
-      .filter((r) => r.date <= today)
-      .slice()
-      .reverse();
-    const html = rows
-      .map((r) => {
-        const pills = r.extrasOnly
-          ? `<span class="pill sky">加练日</span>`
-          : r.kind === "rest"
-            ? `<span class="pill rest">休息</span>`
-            : r.completed
-              ? `<span class="pill ok">已完成</span>`
-              : `<span class="pill acid">计划中</span>`;
-        const extra =
-          (r.extras || []).length > 0 && !r.extrasOnly
-            ? `<span class="pill sky">+${r.extras.length} 加练</span>`
-            : "";
-        return `
-        <div class="tl-item">
-          <div class="tl-date">${escapeHtml(r.dateLabel || r.date)}</div>
-          <div class="tl-rail"><div class="tl-dot ${
-            r.kind === "rest" && !r.extrasOnly ? "rest" : ""
-          }"></div></div>
-          <div class="tl-body" style="cursor:pointer" data-open="${r.date}">
-            <div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap">${pills}${extra}</div>
+  const logStatuses = { all: "全部", done: "已完成", rest: "休息", unfinished: "未完成" };
+
+  function logStatus(row) {
+    if (row.extrasOnly) return "done";
+    if (row.kind === "rest") return "rest";
+    return row.completed ? "done" : "unfinished";
+  }
+
+  function logRow(r) {
+    const status = logStatus(r);
+    const tone = { done: "ok", rest: "rest", unfinished: "ember" }[status];
+    const extra = r.extrasOnly ? "加练日" : r.extras?.length ? `+${r.extras.length} 加练` : "";
+    return timelineRow(r, `
+            <span class="log-badges"><span class="pill ${tone}">${logStatuses[status]}</span>
+              ${extra ? `<span class="pill sky">${extra}</span>` : ""}</span>
             <strong>${
               r.extrasOnly
                 ? escapeHtml((r.extras || [])[0]?.title || "加练") +
@@ -2427,25 +2444,60 @@
                   ? escapeHtml(r.restReason || "休息")
                   : escapeHtml(mainsHeadline(r))
             }</strong>
-            <p>${
+            <span class="tl-desc">${
               r.extrasOnly
                 ? `${extrasOnlyNote(r)} · ${escapeHtml(extrasSummary(r))} 已计入`
                 : r.kind === "rest"
                   ? "这天不排课"
                   : escapeHtml(mainsTitles(r)) +
                     (mainsDurationSec(r) ? ` · ${fmtMin(mainsDurationSec(r))}` : "")
-            }</p>
-          </div>
-        </div>`;
-      })
-      .join("");
+            }</span>`);
+  }
 
-    $("#view-log").innerHTML = `
+  function renderLog() {
+    const root = $("#view-log");
+    const history = schedule().filter((r) => r.date <= state.data.today).reverse();
+    const months = [...new Set(history.map((r) => r.date.slice(0, 7)))];
+    if (!months.includes(state.logMonth)) state.logMonth = null;
+    const month = state.logMonth || months[0];
+    root.innerHTML = `
       <div class="topbar">
-        <div><h1>训练记录</h1><p>截至今天的完成 / 休息 / 计划流水（新→旧）。</p></div>
+        <div><h1>训练记录</h1><p>按月查看截至今天的训练和休息记录。</p></div>
       </div>
-      <div class="card"><div class="timeline">${html || "<p style='color:var(--muted)'>暂无记录</p>"}</div></div>`;
-    bindOpen($("#view-log"));
+      <div class="card">${months.length ? `
+        <div class="log-toolbar">
+          <label>月份 <select id="log-month">${months.map((key) =>
+            `<option value="${key}" ${key === month ? "selected" : ""}>${key.slice(0, 4)}年${Number(key.slice(5))}月</option>`
+          ).join("")}</select></label>
+          <div class="log-filters" role="group" aria-label="记录状态">${Object.entries(logStatuses).map(([key, label]) =>
+            `<button class="btn" type="button" data-log-status="${key}">${label}</button>`
+          ).join("")}</div>
+        </div>
+        <p class="log-count" role="status"></p><div class="timeline"></div>`
+        : emptyLine("暂无训练记录")}</div>`;
+    if (!months.length) return;
+    const select = $("#log-month", root);
+    const filters = $$("[data-log-status]", root);
+    const results = $(".timeline", root);
+    function updateResults() {
+      const rows = history.filter((r) => r.date.startsWith(select.value) &&
+        (state.logStatus === "all" || logStatus(r) === state.logStatus));
+      filters.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.logStatus === state.logStatus)));
+      $(".log-count", root).textContent = `${select.selectedOptions[0].textContent} · ${logStatuses[state.logStatus]} · ${rows.length} 天`;
+      results.innerHTML = rows.map(logRow).join("") || emptyLine("这个月没有符合条件的记录");
+      bindOpen(results);
+    }
+    select.onchange = () => {
+      state.logMonth = select.value;
+      updateResults();
+    };
+    filters.forEach((b) => {
+      b.onclick = () => {
+        state.logStatus = b.dataset.logStatus;
+        updateResults();
+      };
+    });
+    updateResults();
   }
 
   /**
@@ -2570,11 +2622,14 @@
   }
 
   function renderReview() {
-    const weeks = state.data.reviewWeeks || [];
+    const today = state.data.today;
+    const weeks = (state.data.reviewWeeks || []).map((w) => {
+      const ongoing = w.weekStart <= today && today <= w.weekEnd;
+      return { ...w, ongoing, label: ongoing ? "本周" : w.label };
+    });
     const months = state.data.reviewMonths || [];
     // 连续天数 / 片单合计 / 一遍的起止 / 断档段：服务端算好的，前端只排版（见上面那段注释）。
     const stats = state.data.reviewStats || {};
-    const today = state.data.today;
     if (!state.reviewRangeStart) state.reviewRangeStart = `${today.slice(0, 8)}01`;
     if (!state.reviewRangeEnd) state.reviewRangeEnd = today;
     const unit = state.reviewUnit === "h" ? "h" : "min";
@@ -2605,15 +2660,15 @@
     const last5 = weeks.slice(-5);
     const cols = weeks
       .map((w) => {
-        const hs = Math.max(8, Math.round(((w.sessions || 0) / maxS) * 100));
-        const hd = Math.max(8, Math.round(((w.durationSec || 0) / maxD) * 100));
+        const hs = ((w.sessions || 0) / maxS) * 100;
+        const hd = ((w.durationSec || 0) / maxD) * 100;
         const tip = `${w.label}：${w.sessions || 0} 次 · ${fmtDuration(w.durationSec || 0, unit)}`;
-        return `<div class="col" title="${tip}">
+        return `<div class="col${w.ongoing ? " ongoing" : ""}" title="${escapeHtml(tip)}">
           <div class="pair">
             <i class="bar-count" style="height:${hs}%"></i>
             <i class="bar-dur" style="height:${hd}%"></i>
           </div>
-          <span>${escapeHtml(w.label)}</span>
+          <span>${w.ongoing ? "进行中" : escapeHtml(w.label)}</span>
           <em>${fmtDuration(w.durationSec || 0, unit)}</em>
         </div>`;
       })
@@ -2623,7 +2678,7 @@
       .map((w) => {
         return `<div class="week5-row">
           <strong>${escapeHtml(w.label)}</strong>
-          <span class="muted">${escapeHtml(weekSpan(w))}</span>
+          <span class="muted">${w.ongoing ? `${span(w.weekStart, today)} · 进行中` : escapeHtml(weekSpan(w))}</span>
           <span>${w.sessions || 0} 次</span>
           <span class="num">${fmtDuration(w.durationSec || 0, unit)}</span>
         </div>`;
@@ -2631,7 +2686,7 @@
       .join("");
 
     const vids = Object.values(state.data.store.library?.videos || {});
-    const withDur = vids.filter((v) => v.durationSec != null).length;
+    const missingDuration = vids.filter((v) => v.durationSec == null);
     const rangeLabel =
       state.reviewRangeStart && state.reviewRangeEnd
         ? `${state.reviewRangeStart.replace(/-/g, "/")} – ${state.reviewRangeEnd.replace(/-/g, "/")}`
@@ -2641,28 +2696,28 @@
       <div class="topbar">
         <div>
           <h1>训练回顾</h1>
-          <p>完成课的主课 + 加练时长。片库覆盖 ${withDur}/${vids.length}</p>
+          <p>统计已完成的主课和加练时长。片库已知时长 ${vids.length - missingDuration.length}/${vids.length}</p>
         </div>
         <div class="top-actions">
           <div class="unit-toggle" role="group" aria-label="时长单位">
-            <button class="btn ${unit === "min" ? "primary" : ""}" type="button" data-unit="min">分钟/min</button>
-            <button class="btn ${unit === "h" ? "primary" : ""}" type="button" data-unit="h">小时/h</button>
+            <button class="btn ${unit === "min" ? "primary" : ""}" type="button" data-unit="min" aria-pressed="${unit === "min"}">分钟/min</button>
+            <button class="btn ${unit === "h" ? "primary" : ""}" type="button" data-unit="h" aria-pressed="${unit === "h"}">小时/h</button>
           </div>
-          <button class="btn" type="button" id="enrich-all">补全片库时长</button>
+          ${missingDuration.length ? `<button class="btn" type="button" id="enrich-all" ${state.enrichingDurations ? "disabled" : ""}>${state.enrichingDurations ? "正在补全…" : `补全片库时长（${missingDuration.length}）`}</button>` : ""}
         </div>
       </div>
       <div class="card dur-board">
         <div class="card-head"><h2>训练时长</h2></div>
         <div class="grid-3">
           <div class="stat">
-            <div class="label">本周</div>
+            <div class="label">本周累计</div>
             <div class="value" style="font-size:28px;color:var(--sky)">${fmtDuration(thisWeek.durationSec || 0, unit)}</div>
-            <div class="sub">${thisWeek.weekStart ? `${thisWeek.weekStart.slice(5)} – ${thisWeek.weekEnd.slice(5)}` : ""}</div>
+            <div class="sub">${thisWeek.weekStart ? span(thisWeek.weekStart, today) : ""}</div>
           </div>
           <div class="stat">
-            <div class="label">本月</div>
+            <div class="label">本月累计</div>
             <div class="value" style="font-size:28px;color:var(--sky)">${fmtDuration(thisMonth.durationSec || 0, unit)}</div>
-            <div class="sub">${escapeHtml(thisMonth.label || "")}</div>
+            <div class="sub">${thisMonth.start ? span(thisMonth.start, today) : ""}</div>
           </div>
           <div class="stat">
             <div class="label">所选时段</div>
@@ -2754,6 +2809,7 @@
       btn.onclick = () => {
         state.reviewUnit = btn.dataset.unit === "h" ? "h" : "min";
         renderReview();
+        $(`#view-review [data-unit="${state.reviewUnit}"]`).focus();
       };
     });
     const rangeStart = $("#range-start");
@@ -2762,30 +2818,47 @@
       rangeStart.onchange = () => {
         state.reviewRangeStart = rangeStart.value;
         renderReview();
+        $("#range-start").focus();
       };
     }
     if (rangeEnd) {
       rangeEnd.onchange = () => {
         state.reviewRangeEnd = rangeEnd.value;
         renderReview();
+        $("#range-end").focus();
       };
     }
-    $("#enrich-all").onclick = async () => {
+    $("#enrich-all")?.addEventListener("click", async () => {
+      if (state.enrichingDurations) return;
+      state.enrichingDurations = true;
+      const trigger = $("#enrich-all");
+      trigger.disabled = true;
+      trigger.textContent = "正在补全…";
       try {
         // 「yt-dlp」是实现细节，而且今天多数时候根本不走它（配了
         // `YOUTUBE_API_KEY` 就走官方接口）。界面上说的是用户看得见的那件事。
         toast("正在补全时长，请稍候…");
         state.data = await api("/api/library/enrich-durations", {
           method: "POST",
-          body: "{}",
+          body: JSON.stringify({ videoIds: missingDuration.map((v) => v.id) }),
         });
         const s = state.data.enrichStats || {};
         toast(`时长补全完成：${s.withDuration || 0}/${s.requested || 0}`);
-        render();
       } catch (e) {
         toast(e.message);
+      } finally {
+        state.enrichingDurations = false;
+        if (state.view === "review" && !$("#login-gate").classList.contains("show")) {
+          const active = document.activeElement;
+          renderReview();
+          if (!active.isConnected || active === document.body) {
+            const control = active.id ? document.getElementById(active.id)
+              : active.dataset.unit && $(`[data-unit="${active.dataset.unit}"]`);
+            (control || $("#enrich-all") || $(`[data-unit="${state.reviewUnit}"]`)).focus();
+          }
+        }
       }
-    };
+    });
   }
 
   /**
@@ -2809,7 +2882,7 @@
       .map((c) => {
         const day = c.dayLabel != null ? `Day ${c.dayLabel}` : "—";
         const title = c.titleMissing
-          ? `<i style="color:var(--ember)">这节课在 YouTube 上取不到标题，多半已经删除或设为私享</i>`
+          ? `<i style="color:var(--ember)">这节课暂时取不到标题</i>`
           : escapeHtml(c.title);
         return `
         <label class="course-pick${c.excluded ? " off" : ""}${
@@ -2893,7 +2966,7 @@
     (plan.removed || []).forEach((r) =>
       rows.push(`<li class="gone">移除 ${escapeHtml(
         (r.title || r.id).slice(0, 60)
-      )}<br/><span style="color:var(--faint)">YouTube 上已经没有这一节了</span></li>`)
+      )}<br/><span style="color:var(--faint)">来源片单里已没有这一节</span></li>`)
     );
     (plan.added || []).forEach((r) =>
       rows.push(`<li>新增 ${escapeHtml((r.title || r.id).slice(0, 60))}</li>`)
@@ -2907,7 +2980,7 @@
       else rows.push(`<li>改时长 ${escapeHtml(r.id)}：${fmtMin(r.durationTo)}</li>`);
     });
     if (plan.titleChanged)
-      rows.push(`<li>片单在 YouTube 上改名成「${escapeHtml(plan.title)}」</li>`);
+      rows.push(`<li>来源片单已改名为「${escapeHtml(plan.title)}」</li>`);
 
     return `
       <div class="sync-plan${plan.bulkRemoval ? " danger" : ""}">
@@ -2915,13 +2988,12 @@
         ${
           rows.length
             ? `<ul>${rows.join("")}</ul>`
-            : `<p class="note">和 YouTube 上一模一样，没什么要改的。</p>`
+            : `<p class="note">已与来源片单一致。</p>`
         }
         ${
           plan.bulkRemoval
             ? `<p class="note sync-bad">一次要移除 ${plan.removed.length} 节，
-                 超过了平时的上限（${plan.bulkRemovalLimit} 节）。多半是 YouTube
-                 那边出了岔子，确认过再继续。</p>`
+                 超过了平时的上限（${plan.bulkRemovalLimit} 节）。请核对来源片单后再继续。</p>`
             : ""
         }
         <p class="note">练过的记录一节都不会丢；移除只是把它从这个片单里去掉，
@@ -2945,11 +3017,12 @@
       (state.data.playlistProgress || []).map((c) => [c.id, c])
     );
     const list = Object.values(playlists());
-    if (!list.length) return "<p style='color:var(--muted)'>暂无</p>";
+    if (!list.length) return '<p class="review-empty">还没有片单。在上方粘贴 YouTube 或 B 站链接添加你的第一套课程。</p>';
     return list
       .map((p) => {
         const card = cards[p.id];
         const on = !!p.following;
+        const canSync = !isCustomPlaylist(p);
         const total = card ? card.totalCourses : new Set(p.videoIds || []).size;
         const picked = card ? card.total : total;
         const missing = card
@@ -2971,9 +3044,7 @@
             <button class="linkish" type="button" data-rename-open="${escapeHtml(p.id)}">${
               renaming ? "收起" : "改名"
             }</button>
-            <button class="linkish" type="button" data-sync="${escapeHtml(
-              p.id
-            )}">同步</button>
+            ${canSync ? `<button class="linkish" type="button" data-sync="${escapeHtml(p.id)}">同步</button>` : ""}
             <label class="follow-switch${on ? " on" : ""}">
               <input type="checkbox" data-follow="${escapeHtml(p.id)}" ${on ? "checked" : ""} />
               <span>跟练</span>
@@ -2985,7 +3056,7 @@
           <span>共 ${total} 节 · 要练 ${picked} 节</span>
         </div>
         ${card ? lastSyncLine(card) : ""}
-        ${syncPlanHtml(p.id)}
+        ${canSync ? syncPlanHtml(p.id) : ""}
         ${
           renaming
             ? `<div class="rename-row">
@@ -3264,6 +3335,14 @@
       };
     });
 
+    $$("[data-rename]", root).forEach((input) => {
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          $(`[data-rename-save="${CSS.escape(input.dataset.rename)}"]`, root)?.click();
+        }
+      });
+    });
     $$("[data-rename-save]", root).forEach((btn) => {
       btn.onclick = async () => {
         const pid = btn.dataset.renameSave;
@@ -3286,150 +3365,422 @@
     });
   }
 
-  /**
-   * 片库 / 导入页。
-   *
-   * ## P7-A：导入前那张挑选清单整个删了（用户裁定 2026-09-22）
-   *
-   * 以前这一页是 `grid-2`：左边「解析预览」常驻半页宽，粘链接之前里面只有一行灰字
-   * 「解析后在此勾选并导入（默认批量补全 duration）」；粘了链接之后变成一张逐条勾选
-   * 的清单。用户原话：
-   *
-   * > 解析预览 / 解析后在此勾选并导入（默认批量补全 duration）——这是什么意思啊？
-   * > 我作为开发者都看不懂，用户更看不懂了，这里是预览什么啊？而且，目前预览一直
-   * > 保留大片的空白（占位），有必要吗？
-   *
-   * 三个毛病，全都真：
-   *
-   * 1. **措辞是开发者自言自语。**「解析」是代码里的 `parse`，「duration」是字段名，
-   *    中文界面里留着英文。
-   * 2. **那两句话今天是假的。**「默认用 yt-dlp 批量补全全部 duration（较慢但完整）」
-   *    和「playlist 可能需数分钟」写的是 P2b-0.3 之前的世界；线上早就走官方 Data
-   *    API 了，实测解析一个 24 节的片单 **0.7 秒**。
-   * 3. **常驻空占位。** 没粘链接时那半页宽什么都不装。
-   *
-   * 裁定是**整个删掉挑选清单**：P6-B 之后片库里每个片单已经能逐节勾选了，导入前再来
-   * 一张挑选清单，等于同一件事两个地方能做、两套界面要记。现在「查看」之后只给一行
-   * 确认（读到几节、叫什么）+ 一个「放进片库」；不想练的节放进片库之后在片单卡里
-   * 取消勾选——那张清单会在导入后**自动展开**。
-   *
-   * **代价，写在这里**：原来有一条启发式会自动不勾介绍片
-   * （`!v.dayLabel && /challenge|intro/i.test(title)`），删掉之后**介绍片会被导进来
-   * 并且默认勾上**。归宿是用户在片库里自己取消勾选（P6-B spec §5 点名的三种用途之一
-   * 就是「介绍视频」）。线上 HIIT 那一节 `yt:ptjqXKyhOwY` 正是这么来的、也已经被用户
-   * 手动取消勾选了。
-   */
-  function renderLibrary() {
-    const parsed = state.parseResult;
-    // 没查过就**根本不渲染**这一块 —— 不留占位（用户原话：「一直保留大片的空白」）。
-    const found = parsed?.videos?.length
-      ? `
-      <div class="found">
-        <p>读到 ${parsed.videos.length} 节：<b>${escapeHtml(
-          (parsed.title || "").slice(0, 70)
-        )}</b></p>
-        <div class="top-actions" style="margin-top:10px;gap:10px">
-          <button class="btn primary" type="button" data-import>放进片库</button>
-          <button class="btn ghost" type="button" id="parse-clear">换一个链接</button>
-        </div>
-        <p class="note" style="margin-top:10px">放进片库之后，在下面取消不想练的节；
-          想让它排进日历，打开「跟练」。</p>
-      </div>`
-      : "";
+  function newLibraryDraft() {
+    return {
+      url: "", parsed: null, lookup: null, saving: false, error: "", savedId: "",
+      manual: false, links: "", rows: [], scope: "", selected: new Set(),
+      destinationId: "", title: "",
+    };
+  }
 
-    $("#view-library").innerHTML = `
-      <div class="topbar">
-        <div>
-          <h1>片库</h1>
-          <p>粘一个 YouTube 片单链接，把它放进片库；打开「跟练」才会排进日历。</p>
-        </div>
-      </div>
-      <div class="card" style="margin-bottom:16px">
-        <h2 style="margin-bottom:12px">添加片单</h2>
-        <div class="import-box">
-          <input id="parse-url" type="url"
-                 value="${escapeHtml(state.parseUrl || "")}"
-                 placeholder="YouTube 片单 / 单集链接，或 B 站视频 / 合集 / 收藏夹" />
-          <button class="btn primary" type="button" id="parse-btn">查看</button>
-        </div>
-        ${found}
-      </div>
-      <div class="card">
-        <h2>片单</h2>
-        ${libraryPlaylistsHtml()}
-      </div>`;
+  let libraryDraft = newLibraryDraft();
 
-    $("#parse-btn").onclick = async () => {
-      const url = $("#parse-url").value.trim();
-      if (!url) return toast("先粘一个链接");
-      const btn = $("#parse-btn");
-      btn.disabled = true;
-      btn.textContent = "查看中…";
+  function resetLibraryDraft() {
+    libraryDraft.lookup?.abort();
+    libraryDraft = newLibraryDraft();
+  }
+
+  function isCustomPlaylist(playlist) {
+    return playlist.id.startsWith("custom:") || playlist.id.startsWith("local:");
+  }
+
+  function previewList(draft) {
+    return draft.parsed?.type === "playlist" ? draft.parsed : draft.parsed?.collection;
+  }
+
+  function listKind(list) {
+    const kind = list?.playlistId?.split(":")[1];
+    return { pages: "分 P", season: "合集", series: "系列", fav: "收藏夹" }[kind] || "片单";
+  }
+
+  function destinationHtml(draft) {
+    const options = Object.values(playlists()).filter(isCustomPlaylist).map((p) =>
+      `<option value="${escapeHtml(p.id)}" ${p.id === draft.destinationId ? "selected" : ""}>${escapeHtml(p.displayName || p.title || p.id)}</option>`
+    );
+    return `<div class="li-destination">
+      <label>保存到<select id="li-destination"><option value="">新建片单</option>${options.join("")}</select></label>
+      <label ${draft.destinationId ? "hidden" : ""}>新片单名称
+        <input id="li-title" value="${escapeHtml(draft.title)}" ${draft.destinationId ? "disabled" : "required"} />
+      </label>
+    </div>`;
+  }
+
+  function manualRowsHtml(draft) {
+    return `<ol class="li-manual-rows">${draft.rows.map((row, i) => `
+      <li data-row="${i}">
+        <div class="li-row-head"><b>第 ${i + 1} 节</b><span>${escapeHtml(row.native)}</span></div>
+        <div class="li-fields">
+          <label>视频标题<input data-field="title" value="${escapeHtml(row.title)}" required /></label>
+          <label>时长（秒，可选）<input data-field="durationSec" type="number" min="1" step="1"
+            inputmode="numeric" value="${escapeHtml(row.durationSec)}" /></label>
+        </div>
+        <div class="li-actions" aria-label="第 ${i + 1} 节操作">
+          <button class="btn ghost" type="button" data-edit="up" ${i === 0 ? "disabled" : ""}>上移</button>
+          <button class="btn ghost" type="button" data-edit="down" ${i === draft.rows.length - 1 ? "disabled" : ""}>下移</button>
+          <button class="linkish" type="button" data-edit="remove">移除</button>
+        </div>
+      </li>`).join("")}</ol>`;
+  }
+
+  function collectionHtml(draft, list) {
+    return `<h3>${escapeHtml(list.title)}</h3>
+      <label class="li-check li-all"><input type="checkbox" id="li-all" />全选（共 ${list.videos.length} 节）</label>
+      <div class="li-choices">${list.videos.map((v, i) => `
+        <label class="li-check"><input type="checkbox" data-choice="${escapeHtml(v.id)}"
+          ${draft.selected.has(v.id) ? "checked" : ""} />
+          <span class="li-index">${i + 1}</span><span class="li-title-text">${escapeHtml(v.title || v.id)}</span>${v.durationSec != null ? `<span class="li-dur">${fmtMin(v.durationSec)}</span>` : ""}
+        </label>`).join("")}</div>
+      <label>保存方式<select id="li-scope">
+        <option value="full" ${draft.scope === "full" ? "selected" : ""}>导入整个${listKind(list)}（保留来源）</option>
+        <option value="subset" ${draft.scope === "subset" ? "selected" : ""}>将所选视频加入自建片单</option>
+      </select></label>
+      ${draft.parsed.type === "video" ? '<button type="button" class="linkish" id="li-single">返回当前单集</button>' : ""}`;
+  }
+
+  function previewHtml(draft) {
+    const parsed = draft.parsed;
+    if (draft.manual) return draft.rows.length ? manualRowsHtml(draft) : "";
+    if (!parsed) return "";
+    if (draft.scope === "youtube") {
+      return `<p>读到 ${parsed.videos.length} 节 · <b>${escapeHtml(parsed.title)}</b></p>`;
+    }
+    const list = previewList(draft);
+    if (draft.scope !== "single") return collectionHtml(draft, list);
+    const v = parsed.videos[0];
+    const part = v.id.match(/\?p=(\d+)$/);
+    return `<h3>${part ? `P${part[1]} · ` : ""}${escapeHtml(v.title || parsed.title || v.id)}</h3>
+      ${list?.videos?.length
+        ? `<p class="note">所属${listKind(list)} · ${escapeHtml(list.title)}</p>
+           <button class="btn ghost" type="button" id="li-collection">查看整套 ${list.videos.length} 节</button>`
+        : '<p class="note">想导入整套？请粘贴合集或系列页链接。</p>'}`;
+  }
+
+  function saveLabel(draft) {
+    if (draft.saving) return "保存中…";
+    if (draft.manual) return `保存这 ${draft.rows.length} 节`;
+    if (draft.scope === "single") return "只导入这一集";
+    if (draft.scope === "full") return `导入整套 ${draft.selected.size} 节`;
+    if (draft.scope === "subset") return `保存所选 ${draft.selected.size} 节`;
+    return "放进片库";
+  }
+
+  function updateSaveControls(root, draft) {
+    const save = $("#li-save", root);
+    if (!save) return;
+    const all = $("#li-all", root);
+    if (all) {
+      const total = previewList(draft).videos.length;
+      all.checked = draft.selected.size === total;
+      all.indeterminate = draft.selected.size > 0 && draft.selected.size < total;
+      $("#li-scope", root).value = draft.scope;
+    }
+    const destination = $(".li-destination", root);
+    if (destination) {
+      destination.hidden = draft.scope === "full" && !draft.manual;
+      $("#li-title", root).disabled = destination.hidden || !!draft.destinationId;
+      $("#li-title", root).required = !$("#li-title", root).disabled;
+      $("#li-title", root).closest("label").hidden = !!draft.destinationId;
+    }
+    save.textContent = saveLabel(draft);
+    save.disabled = draft.saving || (draft.manual ? !!draft.links.trim() :
+      draft.scope === "subset" && !draft.selected.size);
+  }
+
+  function renderImport(focusSelector) {
+    const root = $("#library-import");
+    if (!root) return;
+    const d = libraryDraft;
+    const preview = previewHtml(d);
+    const saved = playlists()[d.savedId];
+    root.innerHTML = `<fieldset ${d.saving ? "disabled" : ""}>
+      <div class="li-head"><h2>${d.manual ? "手动添加视频" : "添加片单"}</h2>
+        <button class="linkish" type="button" id="li-mode">${d.manual ? "返回链接预览" : "手动添加 B 站视频"}</button>
+      </div>
+      ${d.manual ? `<form id="li-add">
+        <label>每行一个 B 站 BV 视频直达链接
+          <textarea id="li-links" rows="3" placeholder="https://www.bilibili.com/video/BV…">${escapeHtml(d.links)}</textarea>
+        </label>
+        <p class="note">短链和 av 号请先在 B 站打开，再复制 BV 链接。可保留分 P。</p>
+        <button class="btn ghost" type="submit">加入待保存清单</button>
+      </form>` : `<form class="import-box" id="li-lookup">
+        <input id="parse-url" type="text" aria-label="视频链接或分享文案" autocomplete="off"
+          value="${escapeHtml(d.url)}" placeholder="YouTube 链接，或 B 站视频、片单、分享文案" />
+        <button class="btn primary" id="parse-btn" ${d.lookup ? "disabled" : ""}>${d.lookup ? "查看中…" : "查看"}</button>
+      </form>`}
+      <div class="li-error" role="alert" ${d.error ? "" : "hidden"}><span>${escapeHtml(d.error)}</span>${!d.manual && d.error ? '<button class="btn ghost" type="button" id="li-error-manual">改用手动添加</button>' : ""}</div>
+      ${preview ? `<form class="li-preview" id="li-preview">${preview}
+        ${d.manual || d.scope !== "youtube" ? destinationHtml(d) : ""}
+        <div class="li-actions">
+          <button class="btn primary" type="submit" id="li-save">${saveLabel(d)}</button>
+          ${d.manual ? "" : '<button class="btn ghost" type="button" id="parse-clear">换一个链接</button>'}
+        </div></form>` : ""}
+      ${saved ? `<div class="li-saved" role="status">已保存到「${escapeHtml(saved.displayName || saved.title || saved.id)}」
+        <button type="button" class="linkish" id="li-follow">${saved.following ? "查看跟练片单" : "去开启跟练"}</button></div>` : ""}
+    </fieldset>`;
+    updateSaveControls(root, d);
+
+    const toggleManual = () => {
+      cancelLookup(d);
+      d.manual = !d.manual;
+      d.error = "";
+      if (d.manual && !d.rows.length && !d.links && manualVideo(d.url)) d.links = d.url;
+      if (d.manual && !d.title) d.title = "我的 B 站片单";
+      renderImport(d.manual ? "#li-links" : "#parse-url");
+    };
+    $("#li-mode", root).onclick = toggleManual;
+    const errManual = $("#li-error-manual", root);
+    if (errManual) errManual.onclick = toggleManual;
+    if (d.manual) bindManual(root, d);
+    else bindLookup(root, d);
+    if (preview) bindPreview(root, d);
+    if (saved) $("#li-follow", root).onclick = () => {
+      const follow = $(`[data-follow="${CSS.escape(saved.id)}"]`);
+      follow?.closest(".track")?.scrollIntoView({ block: "center" });
+      follow?.focus({ preventScroll: true });
+    };
+    if (focusSelector) $(focusSelector, root)?.focus();
+  }
+
+  function cancelLookup(d) {
+    d.lookup?.abort();
+    d.lookup = null;
+  }
+
+  function bindLookup(root, d) {
+    const input = $("#parse-url", root);
+    input.oninput = () => {
+      cancelLookup(d);
+      d.url = input.value;
+      d.parsed = null;
+      d.scope = "";
+      d.error = "";
+      d.savedId = "";
+      $("#li-preview", root)?.remove();
+      $(".li-saved", root)?.remove();
+      $(".li-error", root).hidden = true;
+      $("#parse-btn", root).disabled = false;
+      $("#parse-btn", root).textContent = "查看";
+    };
+    $("#li-lookup", root).onsubmit = async (e) => {
+      e.preventDefault();
+      const url = d.url.trim();
+      if (!url) return input.focus();
+      if (d.saving || d.lookup) return;
+      const request = new AbortController();
+      d.lookup = request;
+      d.parsed = null;
+      d.error = "";
+      d.savedId = "";
+      renderImport();
       try {
-        state.parseResult = await api("/api/parse", {
-          method: "POST",
-          body: JSON.stringify({ url, enrichDurations: true }),
+        const parsed = await api("/api/parse", {
+          method: "POST", signal: request.signal, body: JSON.stringify({ url, intent: "library" }),
         });
-        // 每次写入都会整页重渲染，输入框里那个链接不记着就没了 —— 而它正是「我刚
-        // 看的是哪个链接」这句话的答案（同 `state.openPicks` 的理由）。
-        state.parseUrl = url;
-        renderLibrary();
-      } catch (e) {
-        btn.disabled = false;
-        btn.textContent = "查看";
-        toast("打不开这个链接：" + e.message);
+        if (d.lookup !== request) return;
+        if (!parsed.videos?.length) throw new Error("这个链接里没有可导入的视频");
+        const bili = parsed.videos.some(v => splitId(v.id)[0] === "bili") || !!parsed.previewToken;
+        if (bili && !parsed.previewToken) throw new Error("自动预览暂不可用");
+        d.parsed = parsed;
+        d.scope = !bili ? "youtube" : parsed.type === "playlist" ? "full" : "single";
+        d.selected = new Set(previewList(d)?.videos.map(v => v.id));
+        d.destinationId = "";
+        d.title = parsed.title || "我的 B 站片单";
+      } catch (err) {
+        if (d.lookup !== request) return;
+        const msg = String(err.message || "解析失败").replace(/[。.]+$/, "");
+        d.error = msg.includes("手动添加") ? `${msg}。` : `${msg}。请检查链接，B 站视频也可手动添加。`;
+      } finally {
+        if (d.lookup === request) {
+          d.lookup = null;
+          renderImport();
+        }
       }
     };
+  }
 
-    if ($("#parse-clear"))
-      $("#parse-clear").onclick = () => {
-        state.parseResult = null;
-        state.parseUrl = "";
-        renderLibrary();
-      };
+  // Manual entry is entirely local until Save. Keep the page selector in the
+  // canonical URL so two parts of one video remain separately addressable.
+  function manualVideo(value) {
+    let u;
+    try { u = new URL(value.trim()); } catch { return null; }
+    if (!["https:", "http:"].includes(u.protocol) || u.username || u.password || u.port ||
+        !["www.bilibili.com", "m.bilibili.com", "bilibili.com"].includes(u.hostname)) return null;
+    const match = /^\/video\/(BV[A-Za-z0-9]{10})\/?$/.exec(u.pathname);
+    const pages = u.searchParams.getAll("p");
+    if (!match || pages.length > 1 || (pages.length && !/^[1-9]\d*$/.test(pages[0]))) return null;
+    const page = Number(pages[0] || 1);
+    if (!Number.isSafeInteger(page)) return null;
+    const native = match[1] + (page > 1 ? `?p=${page}` : "");
+    return { native, url: PROVIDERS.bili.watchUrl(native), title: native, durationSec: "" };
+  }
 
-    $$("[data-import]", $("#view-library")).forEach((btn) => {
-      btn.onclick = async () => {
-        if (!state.parseResult) return;
-        // 解析到的**全部**视频都发过去。挑哪几节练是片库里那张勾选清单的事。
-        const videos = state.parseResult.videos || [];
-        if (!videos.length) return toast("这个链接里一节课都没有");
-        const isPlaylist = state.parseResult.type === "playlist";
-        const pid = state.parseResult.playlistId;
-        btn.disabled = true;
-        btn.textContent = "放进去…";
-        try {
-          state.data = await api("/api/library/import", {
-            method: "POST",
-            body: JSON.stringify({
-              enrichDurations: true,
-              videos,
-              playlist: isPlaylist
-                ? {
-                    id: pid,
-                    title: state.parseResult.title,
-                    url: state.parseResult.url,
-                  }
-                : null,
-            }),
-          });
-          const st = state.data.importStats || {};
-          state.parseResult = null;
-          state.parseUrl = "";
-          // 导入完把这个片单的勾选清单**自动展开**：挑哪几节练现在只有这一个地方，
-          // 用户放进片库之后要做的下一件事就在里面。
-          if (isPlaylist && pid && !state.openPicks.includes(pid))
-            state.openPicks = [...state.openPicks, pid];
-          toast(`放进片库 ${st.count || videos.length} 节。不想练的在下面取消勾选`);
-          render();
-        } catch (e) {
-          btn.disabled = false;
-          btn.textContent = "放进片库";
-          toast(e.message);
+  function bindManual(root, d) {
+    $("#li-links", root).oninput = (e) => {
+      d.links = e.target.value;
+      updateSaveControls(root, d);
+    };
+    $("#li-add", root).onsubmit = (e) => {
+      e.preventDefault();
+      const rows = [];
+      const known = new Set(d.rows.map(row => row.native));
+      const lines = d.links.split(/\r?\n/);
+      for (let i = 0; i < lines.length; i++) {
+        if (!lines[i].trim()) continue;
+        const row = manualVideo(lines[i]);
+        if (!row || known.has(row.native)) {
+          d.error = `第 ${i + 1} 行` + (row ? "与清单中的视频重复。" : "需要 BV 视频直达链接及有效的分 P 编号。");
+          return renderImport("#li-links");
         }
+        known.add(row.native);
+        rows.push(row);
+      }
+      if (!rows.length) return $("#li-links", root).focus();
+      d.rows.push(...rows);
+      d.error = d.links = "";
+      renderImport(`[data-row="${d.rows.length - rows.length}"] [data-field="title"]`);
+    };
+    $$("[data-field]", root).forEach(input => {
+      input.oninput = () => { d.rows[input.closest("[data-row]").dataset.row][input.dataset.field] = input.value; };
+    });
+    $$("[data-edit]", root).forEach(btn => {
+      btn.onclick = () => {
+        const i = Number(btn.closest("[data-row]").dataset.row);
+        const action = btn.dataset.edit;
+        const [row] = d.rows.splice(i, 1);
+        const target = action === "down" ? i + 1 : action === "up" ? i - 1 : Math.min(i, d.rows.length - 1);
+        if (action !== "remove") d.rows.splice(target, 0, row);
+        renderImport(d.rows.length ? `[data-row="${target}"] [data-field="title"]` : "#li-links");
       };
     });
+  }
 
+  function bindPreview(root, d) {
+    const list = previewList(d);
+    const setScope = scope => {
+      d.scope = scope;
+      if (scope === "full") d.selected = new Set(list.videos.map(v => v.id));
+      renderImport(scope === "single" ? "#li-collection" : "#li-all");
+    };
+    const collection = $("#li-collection", root);
+    if (collection) collection.onclick = () => setScope("full");
+    const single = $("#li-single", root);
+    if (single) single.onclick = () => setScope("single");
+    const scope = $("#li-scope", root);
+    if (scope) scope.onchange = () => setScope(scope.value);
+    const all = $("#li-all", root);
+    if (all) all.onchange = () => {
+      d.selected = new Set(all.checked ? list.videos.map(v => v.id) : []);
+      if (!all.checked) d.scope = "subset";
+      $$("[data-choice]", root).forEach(box => { box.checked = all.checked; });
+      updateSaveControls(root, d);
+    };
+    $$("[data-choice]", root).forEach(box => {
+      box.onchange = () => {
+        if (box.checked) d.selected.add(box.dataset.choice);
+        else {
+          d.selected.delete(box.dataset.choice);
+          d.scope = "subset";
+        }
+        updateSaveControls(root, d);
+      };
+    });
+    const dest = $("#li-destination", root);
+    if (dest) {
+      dest.onchange = () => {
+        d.destinationId = dest.value;
+        updateSaveControls(root, d);
+      };
+      $("#li-title", root).oninput = e => { d.title = e.target.value; };
+    }
+    const clear = $("#parse-clear", root);
+    if (clear) clear.onclick = () => {
+      $("#parse-url", root).value = "";
+      $("#parse-url", root).oninput();
+      $("#parse-url", root).focus();
+    };
+    $("#li-preview", root).onsubmit = e => {
+      e.preventDefault();
+      if (!$("#li-save", root).disabled) saveLibraryImport(d);
+    };
+  }
+
+  async function saveLibraryImport(d) {
+    if (d !== libraryDraft || d.saving) return;
+    const scope = d.manual ? "manual" : d.scope;
+    const isLocal = ["manual", "single", "subset"].includes(scope);
+    const parsed = d.parsed;
+    const list = previewList(d);
+    let pid = isLocal ? d.destinationId : list?.playlistId;
+    let path = "/api/library/bili-import";
+    let body = { scope };
+    if (scope === "youtube") {
+      path = "/api/library/import";
+      body = { enrichDurations: true, videos: parsed.videos, playlist: list ?
+        { id: list.playlistId, title: list.title, url: list.url } : null };
+    } else {
+      if (isLocal) {
+        if (d.destinationId) body.destinationId = d.destinationId;
+        else if (d.title.trim()) body.title = d.title.trim();
+        else {
+          d.error = "请填写新片单名称。";
+          return renderImport("#li-title");
+        }
+      }
+      if (scope === "manual") {
+        body.videos = d.rows.map(row => {
+          const secStr = String(row.durationSec ?? "").trim();
+          const secNum = secStr !== "" ? Math.floor(Number(secStr)) : null;
+          return {
+            url: row.url, title: row.title.trim() || row.native,
+            ...(secNum !== null && Number.isFinite(secNum) && secNum >= 0 ? { durationSec: secNum } : {}),
+          };
+        });
+      } else {
+        body.previewToken = parsed.previewToken;
+        if (scope === "subset") body.videoIds = list.videos.filter(v => d.selected.has(v.id)).map(v => v.id);
+      }
+    }
+
+    const before = state.data;
+    const oldIds = new Set(Object.keys(playlists()));
+    d.saving = true;
+    d.error = "";
+    renderImport();
+    try {
+      const result = await api(path, { method: "POST", body: JSON.stringify(body) });
+      if (d !== libraryDraft) return;
+      // Another library action may have completed while the save was in flight.
+      // In that case read the committed state instead of replaying an old snapshot.
+      if (before === state.data) state.data = result;
+      else await refresh();
+      if (d !== libraryDraft) return;
+      pid = pid || result.importStats?.playlistId || Object.keys(result.store.library.playlists).find(id => !oldIds.has(id) && isCustomPlaylist({ id }));
+      resetLibraryDraft();
+      if (pid) {
+        libraryDraft.savedId = pid;
+        if (!state.openPicks.includes(pid)) state.openPicks = [...state.openPicks, pid];
+      }
+      toast(pid ? `已保存到「${playlistName(pid)}」` : "已放进片库");
+      render();
+    } catch (err) {
+      if (d !== libraryDraft) return;
+      d.saving = false;
+      d.error = err.message;
+      renderImport();
+    }
+  }
+
+  function renderLibrary() {
+    $("#view-library").innerHTML = `
+      <div class="topbar"><div>
+        <h1>片库</h1>
+        <p>收藏 YouTube 和 B 站的课程。打开片单的「跟练」，就会排进日历。</p>
+      </div></div>
+      <div class="stack">
+        <div class="card" id="library-import"></div>
+        <div class="card"><h2>片单</h2>${libraryPlaylistsHtml()}</div>
+      </div>`;
+    renderImport();
     bindLibraryPlaylists($("#view-library"));
   }
 
@@ -3470,11 +3821,17 @@
         </div>
       </div>`;
 
-    $("#logout-btn")?.addEventListener("click", async () => {
-      await api("/api/auth/logout", { method: "POST", body: "{}" });
-      state.data = null;
-      showLogin(true);
-      toast("已退出");
+    $("#logout-btn")?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        await api("/api/auth/logout", { method: "POST", body: "{}" });
+        // A fresh document also clears edits and previews from this session.
+        window.location.reload();
+      } catch (error) {
+        button.disabled = false;
+        toast(error.message || "退出失败，请重试");
+      }
     });
     $("#dl-store")?.addEventListener("click", async () => {
       try {
@@ -3495,31 +3852,39 @@
   }
 
   // boot
+  $("#drawer").inert = true;
+  $("#nav .active").setAttribute("aria-current", "page");
+  $$("#nav .ico").forEach((el) => el.setAttribute("aria-hidden", "true"));
   $("#nav").addEventListener("click", (e) => {
     const btn = e.target.closest("button[data-view]");
     if (btn) showView(btn.dataset.view);
   });
   $("#overlay").addEventListener("click", closeDrawer);
   document.addEventListener("keydown", onDrawerKeydown);
-  $("#login-btn").addEventListener("click", async () => {
-    const password = $("#login-password").value;
+  $("#password-login").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = $("#login-btn");
+    if (button.disabled) return;
+    const input = $("#login-password");
+    button.disabled = true;
+    button.textContent = "正在登录…";
+    $("#login-error").textContent = "";
     try {
       const r = await api("/api/auth/login", {
         method: "POST",
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({ password: input.value }),
       });
       state.auth = r;
-      $("#login-error").style.display = "none";
+      input.value = "";
       showLogin(false);
       await refresh();
-      toast("登录成功");
     } catch (e) {
-      $("#login-error").style.display = "block";
       $("#login-error").textContent = e.message || "登录失败";
+      input.focus();
+    } finally {
+      button.disabled = false;
+      button.textContent = "登录";
     }
-  });
-  $("#login-password").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") $("#login-btn").click();
   });
 
   // Tab left open overnight / across midnight: pull new `today` when visible again
