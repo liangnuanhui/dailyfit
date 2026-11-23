@@ -138,6 +138,10 @@ def fetch_and_fill_extra(store: dict[str, Any], extra: dict[str, Any] | None) ->
         url = watch_url(extra_video_id(extra))
     if not url:
         return ensure_extra_duration(extra)
+    # Bili previews are account-gated. Existing records still hydrate offline.
+    from app.providers import bilibili
+    if bilibili.matches(url):
+        return ensure_extra_duration(extra)
     oe = quick_lookup(url)
     if oe:
         extra = apply_fetched_video(store, extra, oe)

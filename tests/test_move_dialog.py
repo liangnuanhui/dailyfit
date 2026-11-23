@@ -99,10 +99,12 @@ const overlay = {classList: cls(['open'])};
 const gate = {classList: cls([]), inert: true};
 const app = {style: {visibility: 'visible'}, inert: true};
 const elements = {'#drawer': drawer, '#overlay': overlay, '#login-gate': gate,
-  '#app': app, '#login-password': password, '#confirm-gate': null};
+  '#app': app, '#login-password': password, '#confirm-gate': null,
+  '#view-library': {replaceChildren() {this.cleared = true}}};
 const document = {activeElement: focus};
 const $ = (selector) => elements[selector] || null;
 const context = {document, $, drawerReturnFocus: focus,
+  resetLibraryDraft() {this.draftCleared = true},
   drawerBackgrounds: [{el: gate, wasInert: false}, {el: app, wasInert: false}],
   state: {drawerDate: '2026-11-11'}};
 vm.runInNewContext(closeDrawer + '\n' + showLogin + '\nshowLogin(true)', context);
@@ -110,6 +112,7 @@ assert.equal(drawer.classList.contains('open'), false);
 assert.equal(overlay.classList.contains('open'), false);
 assert.equal(gate.inert, false);
 assert.equal(gate.classList.contains('show'), true);
+assert.equal(elements['#view-library'].cleared, true);
 assert.equal(app.inert, false);
 assert.equal(document.activeElement, password);
 """

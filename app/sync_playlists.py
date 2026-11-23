@@ -43,15 +43,60 @@
 
 from __future__ import annotations
 
+import os
+import re
 from datetime import datetime, timezone
 from typing import Any
 
 from app.keywords import extract_day_label
-from app.providers import playlist_url, split_id, watch_url
+from app.providers import ParseError, bilibili, playlist_url, split_id, watch_url
 
 
 class SyncError(Exception):
     """这次同步没法安全地做。**一个字节都没写**，调用方负责记账和报错。"""
+
+
+def bili_auto_enabled(user_id: str, owner_id: str) -> bool:
+    if os.environ.get("FORGEBOARD_BILI_AUTO_IMPORT", "").strip() != "1":
+        return False
+    pilots = os.environ.get("FORGEBOARD_BILI_PILOT_USER_IDS", "").split(",")
+    return bool(user_id) and (user_id == owner_id or user_id in {s.strip() for s in pilots})
+
+
+def checked_bili_source(parsed: dict[str, Any], expected_pid: str | None = None) -> dict:
+    """The provider verifies upstream totals and ownership before returning a playlist.
+
+    Verify its identity and members again at the storage boundary. A cached video,
+    even one carrying a playlistId, cannot stand in for a complete source.
+    """
+    pid = str(parsed.get("playlistId") or "").removeprefix("bili:")
+    if (parsed.get("type") != "playlist"
+            or not re.fullmatch(r"(?:(?:season|series|fav):[1-9][0-9]*|pages:BV[A-Za-z0-9]{10})", pid)
+            or (expected_pid is not None and expected_pid != f"bili:{pid}")):
+        raise ParseError("B 站返回的片单来源不匹配，请重新预览")
+    source_id = f"bili:{pid}"
+    videos = parsed.get("videos") or []
+    if (not videos or parsed.get("complete") is False
+            or parsed.get("total", len(videos)) != len(videos)):
+        raise ParseError("没有读到完整的 B 站片单，请重试或手动添加")
+    ids = set()
+    for video in videos:
+        vid = video.get("id") or ""
+        if (not re.fullmatch(r"bili:BV[A-Za-z0-9]{10}(?:\?p=[1-9][0-9]*)?", vid)
+                or vid in ids or video.get("playlistId") not in (None, pid, source_id)):
+            raise ParseError("B 站片单含重复视频或来源不匹配，请重新预览")
+        ids.add(vid)
+    return {**parsed, "playlistId": source_id,
+            "videos": [{**video, "playlistId": source_id} for video in videos]}
+
+
+def fetch_bili_source(pid: str, url: str) -> dict:
+    """Read a fresh, complete source for sync, bypassing the per-user preview cache."""
+    if not bilibili.matches(url):
+        raise ParseError("B 站片单的来源链接无效")
+    parsed = bilibili.preview_url(url)
+    source = parsed if parsed.get("type") == "playlist" else parsed.get("collection")
+    return checked_bili_source(source or {}, expected_pid=pid)
 
 
 def bulk_removal_limit(count: int) -> int:

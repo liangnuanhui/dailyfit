@@ -10,7 +10,8 @@ P6：导入只放进片库，不再建轨道（P6 spec §6.4）。「混在一�
 
 from __future__ import annotations
 
-from tests.boot import Boot, seed_empty
+from app.api import library
+from tests.boot import Boot, patched, seed_empty
 
 
 def _payload(provider: str, playlist_id: str, native_ids: list[str], durations: list[int]):
@@ -35,14 +36,36 @@ def _payload(provider: str, playlist_id: str, native_ids: list[str], durations: 
     }
 
 
+def _bili_preview(app, playlist_id: str, native_ids: list[str], durations: list[int]):
+    data = _payload("bili", playlist_id, native_ids, durations)
+    url = f"https://space.bilibili.com/1/lists/{playlist_id.split(':')[1]}?type=season"
+    collection = {
+        "type": "playlist", "playlistId": data["playlist"]["id"],
+        "title": data["playlist"]["title"], "url": url, "videos": data["videos"],
+    }
+    parsed = {
+        "type": "video", "videos": collection["videos"][:1],
+        "collection": collection,
+    }
+    with patched(library, "bili_auto_enabled", lambda *args: True):
+        with patched(library.bilibili, "preview_url", lambda input_url: parsed):
+            status, body = app.post("/api/parse", {"url": url, "intent": "library"})
+        assert status == 200, body
+        assert not app.store()["library"]["videos"]
+        return body["previewToken"]
+
+
+def _import_bili(app, playlist_id: str, native_ids: list[str], durations: list[int]):
+    token = _bili_preview(app, playlist_id, native_ids, durations)
+    with patched(library, "bili_auto_enabled", lambda *args: True):
+        return app.post("/api/library/bili-import", {"scope": "full", "previewToken": token})
+
+
 def test_bilibili_playlist_imports_into_the_library():
     with Boot(seed=seed_empty) as app:
-        status, body = app.post(
-            "/api/library/import",
-            _payload("bili", "season:1783342", ["BV1MB4y1r7fu", "BV1xK4y1R7fZ"], [183, 149]),
-        )
+        status, body = _import_bili(app, "season:1783342", ["BV1MB4y1r7fu", "BV1xK4y1R7fZ"], [183, 149])
         assert status == 200, body
-        assert body["importStats"] == {"count": 2, "withDuration": 2}
+        assert body["importStats"]["count"] == body["importStats"]["withDuration"] == 2
 
         store = app.store()
         assert sorted(store["library"]["videos"]) == ["bili:BV1MB4y1r7fu", "bili:BV1xK4y1R7fZ"]
@@ -58,7 +81,8 @@ def test_bilibili_playlist_imports_into_the_library():
 def test_both_sources_coexist_in_the_library():
     """The point of namespacing: no key can collide."""
     with Boot(seed=seed_empty) as app:
-        app.post("/api/library/import", _payload("bili", "season:1", ["BV1MB4y1r7fu"], [183]))
+        status, response = _import_bili(app, "season:1", ["BV1MB4y1r7fu"], [183])
+        assert status == 200, response
         app.post("/api/library/import", _payload("yt", "PLxxx", ["dQw4w9WgXcQ"], [212]))
 
         store = app.store()
@@ -69,7 +93,8 @@ def test_both_sources_coexist_in_the_library():
 def test_schedule_renders_courses_from_both_sources():
     """A bilibili course must render with its real title, not a bare id."""
     with Boot(seed=seed_empty) as app:
-        app.post("/api/library/import", _payload("bili", "season:1", ["BV1MB4y1r7fu"], [183]))
+        status, response = _import_bili(app, "season:1", ["BV1MB4y1r7fu"], [183])
+        assert status == 200, response
         app.post("/api/library/import", _payload("yt", "PLxxx", ["dQw4w9WgXcQ"], [212]))
         for pid in ("bili%3Aseason%3A1", "yt%3APLxxx"):
             status, body = app.request("PATCH", f"/api/playlists/{pid}", {"following": True})

@@ -112,6 +112,7 @@ SPEC_TABLE: dict[tuple[str, str], str] = {
     #  * spec 第 13 行的「鉴权」列写的是「否」，和代码对不上，按代码走 —— 见下面
     #    test_parse_still_needs_a_login_even_though_it_needs_no_lock。锁形态照 spec。
     ("POST", "/api/library/import"): SELF,              # 14 是  自管锁 api/library
+    ("POST", "/api/library/bili-import"): SELF,          # B 站导入在写入阶段自行加锁
     ("POST", "/api/library/enrich-durations"): SELF,    # 15 是  自管锁 api/library
     # P7-A 唯一的新路由。**自管锁**：它要上网（`parse_url`），和 import / enrich 同
     # 一个两段式。标成全程锁 = 一次同步冻住整站，而且测试全绿、页面正常。
@@ -228,7 +229,7 @@ def test_full_lock_routes_actually_wrap_the_handler():
 def test_every_route_in_the_spec_table_is_registered():
     """spec §5 那张表（原 22 行 → P3-0 删 5 条后 17 行 → P3-B/P3-C 各 +2 后 21 行
     → P4-C +5 后 26 行 → P4-D +1 后 27 行 → P5-A +1 后 28 行 → P6-A -6 +1 后 23 行
-    → P7-A +1 后 24 行 → P9-B +1 后 25 行，其中 24 行在 `SPEC_TABLE` 里、`/static` 单独查）：
+    → P7-A +1 → P9-B +1 → B 站导入 +1 后 26 行，其中 25 行在 `SPEC_TABLE` 里、`/static` 单独查）：
     **多一条少一条都要红**。
 
     §6 点名的迁移风险就是「路由是一条条手抄的，容易漏掉某个 `if path ==` 分支」。
@@ -239,13 +240,7 @@ def test_every_route_in_the_spec_table_is_registered():
     mounts = [r for r in asgi_app.routes if isinstance(r, Mount) and r.path == "/static"]
     assert len(mounts) == 1, [getattr(r, "path", None) for r in asgi_app.routes]
 
-    # 25 = SPEC_TABLE 的 24 行 + `/static` 这个 Mount，也就是上面那笔账的今天值
-    # （17 = P3-0 之后剩下的那张表；+2 = P3-B 的两条 Google 登录路由；
-    #  +2 = P3-C 的两条 GitHub 登录路由；+5 = P4-C 的五条编排路由；
-    #  +1 = P4-D 的队列编辑器；+1 = P5-A 的补回错过的课；
-    #  -6 +1 = P6-A 删掉轨道那五条和补回，加上片单那一条；
-    #  +1 = P7-A 的 `POST /api/library/sync`；+1 = P9-B 的 `POST /api/days/insert`）。
-    assert len(SPEC_TABLE) + len(mounts) == 25
+    assert len(SPEC_TABLE) + len(mounts) == 26
 
 
 def test_routers_are_registered_before_the_bare_path_fallback():
