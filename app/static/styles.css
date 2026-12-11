@@ -1155,7 +1155,6 @@
         padding: 8px 12px;
         gap: 6px;
       }
-      #deploy-marker { display: none; }
       .topbar h1 { font-size: 30px; }
       .topbar p { font-size: 13px; }
       .cal-grid { gap: 4px; }

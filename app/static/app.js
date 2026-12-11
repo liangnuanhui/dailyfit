@@ -546,26 +546,7 @@
     }
   }
 
-  /** Badge: branch@shortSha from build-info.json (written at CD / docker build) */
-  async function loadBuildBadge() {
-    const el = $("#deploy-marker");
-    if (!el) return;
-    try {
-      const res = await fetch("/static/build-info.json", { cache: "no-store" });
-      if (!res.ok) return;
-      const info = await res.json();
-      const ref = String(info.ref || "local").replace(/^refs\/heads\//, "");
-      const sha = String(info.sha || "dev").slice(0, 7);
-      el.textContent = `${ref}@${sha}`;
-      const tip = [ref, sha, info.builtAt, info.runId].filter(Boolean).join(" · ");
-      el.title = `部署版本 ${tip}`;
-    } catch {
-      /* keep HTML fallback */
-    }
-  }
-
   async function checkAuthAndLoad() {
-    loadBuildBadge();
     try {
       state.auth = await api("/api/auth/status");
       renderLoginProviders(state.auth);
