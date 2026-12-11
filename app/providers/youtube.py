@@ -50,7 +50,7 @@ _HOSTS = ("youtube.com", "youtu.be", "youtube-nocookie.com")
 
 _API_BASE = "https://www.googleapis.com/youtube/v3/"
 _API_TIMEOUT = 15
-_API_HEADERS = {"User-Agent": "ForgeBoard/1.0 (+https://workout.251125.xyz)"}
+_API_HEADERS = {"User-Agent": "ForgeBoard/1.0 (+https://dailyfit.cc)"}
 _PAGE_SIZE = 50  # playlistItems maxResults ceiling
 _ID_CHUNK = 50  # videos.list takes at most 50 ids per request
 _MAX_PAGES = 40  # 2000 videos is already absurd; stop rather than loop forever

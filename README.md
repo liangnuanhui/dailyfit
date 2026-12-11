@@ -3,7 +3,8 @@
 综合 **训练记录 / 计划 / 回顾** 的本地 Web App。数据存 SQLite `data/forgeboard.db`
 （`data/store.json` 降级为每次写后刷新的 JSON 镜像）。
 
-线上：<https://workout.251125.xyz/>（VPS + Docker + Caddy；推 `main` 自动 CD）。
+线上：<https://dailyfit.cc/>（VPS + Docker + Caddy；推 `main` 自动 CD）。
+旧域名 <https://workout.251125.xyz/> 保留，301 永久跳转到 `dailyfit.cc`。
 
 ## 依赖
 
@@ -245,7 +246,7 @@ python3 -m tests.run swap      # 只跑名字里带 swap 的
 cp .env.example .env && nano .env
 # 3. 启动
 docker compose up -d --build
-# 4. Caddy 反代 127.0.0.1:8765 → https://workout.251125.xyz
+# 4. Caddy 反代 127.0.0.1:8765 → https://dailyfit.cc
 ```
 
 **持续部署**：推送到 GitHub `main` 后，Actions（`.github/workflows/deploy.yml`）先跑测试，再 rsync 到 VPS，然后 `docker compose build` + `up -d`。**VPS 不需要 git clone**。

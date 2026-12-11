@@ -37,7 +37,7 @@ PROVIDER_NAME = "哔哩哔哩"
 
 _TIMEOUT = 15
 _HEADERS = {
-    "User-Agent": "ForgeBoard/1.0 (+https://workout.251125.xyz)",
+    "User-Agent": "ForgeBoard/1.0 (+https://dailyfit.cc)",
     "Referer": "https://www.bilibili.com",
 }
 
