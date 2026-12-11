@@ -7,7 +7,18 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#0e0f0c" />
-  <title>ForgeBoard · 训练综合看板</title>
+  <title>DailyFit · 健身跟练计划与训练记录</title>
+  <meta name="description" content="用 DailyFit 整理 B 站和 YouTube 健身跟练视频，安排训练计划、记录打卡并回顾训练进度。" />
+  <link rel="canonical" href="https://dailyfit.cc/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="DailyFit" />
+  <meta property="og:locale" content="zh_CN" />
+  <meta property="og:title" content="DailyFit · 健身跟练计划与训练记录" />
+  <meta property="og:description" content="整理 B 站和 YouTube 跟练视频，安排训练计划并记录每次完成的训练。" />
+  <meta property="og:url" content="https://dailyfit.cc/" />
+  <meta property="og:image" content="https://dailyfit.cc/static/dailyfit-share.png" />
+  <meta property="og:image:alt" content="DailyFit · Plan, train, repeat." />
+  <meta name="twitter:card" content="summary_large_image" />
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/static/favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -95,9 +106,9 @@
 <body>
   <div class="login-gate" id="login-gate">
     <main class="login-card" aria-labelledby="login-title">
-      <p class="login-wordmark">FORGEBOARD</p>
+      <p class="login-wordmark">DailyFit</p>
       <h1 id="login-title" tabindex="-1">登录或注册</h1>
-      <p class="login-intro">还没有 ForgeBoard 账号？验证成功后会自动创建。</p>
+      <p class="login-intro">验证成功后将自动创建账号。<a href="/about.html">了解 DailyFit</a></p>
       <div class="login-providers" id="login-providers"></div>
       <details class="owner-login" id="owner-login" hidden>
         <summary>站主登录</summary>
@@ -119,7 +130,7 @@
       <div class="brand">
         <div class="brand-mark">FB</div>
         <div class="brand-text">
-          <strong>FORGEBOARD</strong>
+          <strong>DailyFit</strong>
           <span>Training OS</span>
         </div>
       </div>
@@ -140,7 +151,7 @@
 
     <main class="main">
       <div class="proto-banner">
-        <span><b>ForgeBoard</b> · 你的训练计划与记录
+        <span><b>DailyFit</b> · 你的训练计划与记录
           <span id="deploy-marker" title="部署版本：分支@短提交" style="margin-left:8px;padding:2px 8px;border-radius:999px;background:rgba(214,243,74,.15);color:var(--acid);font-size:11px;font-weight:600;font-variant-numeric:tabular-nums">local@dev</span>
         </span>
         <span id="banner-today">—</span>
