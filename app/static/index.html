@@ -7,6 +7,8 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#0e0f0c" />
+  <script src="/static/theme.js"></script>
+  <link rel="stylesheet" href="/static/theme.css" />
   <title>DailyFit · 健身跟练计划与训练记录</title>
   <meta name="description" content="用 DailyFit 整理 B 站和 YouTube 健身跟练视频，安排训练计划、记录打卡并回顾训练进度。" />
   <link rel="canonical" href="https://dailyfit.cc/" />
@@ -29,27 +31,26 @@
   <style>
     .toast {
       position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
-      background: #1c1f16; border: 1px solid rgba(214,243,74,.4); color: #e8ecd2;
+      background: var(--bg-card); border: 1px solid rgb(var(--accent-rgb) / 40%); color: var(--text);
       padding: 10px 16px; border-radius: 999px; font-size: 13px; z-index: 100;
-      box-shadow: 0 10px 40px rgba(0,0,0,.4); display: none;
+      box-shadow: var(--shadow); display: none;
     }
     .toast.show { display: block; animation: fade .2s ease; }
     .loading { opacity: .55; pointer-events: none; }
     .field { margin-bottom: 10px; }
     .field label { display: block; font-size: 12px; color: var(--faint); margin-bottom: 6px; letter-spacing: .06em; text-transform: uppercase; }
     .field input, .field textarea {
-      width: 100%; border-radius: 10px; border: 1px solid rgba(232,236,210,.18);
-      background: #0e0f0c; color: #e8ecd2; padding: 10px 12px; font: 13px "IBM Plex Sans", sans-serif;
+      width: 100%; border-radius: 10px; border: 1px solid var(--line-strong);
+      background: var(--bg); color: var(--text); padding: 10px 12px; font: 13px var(--font-body);
     }
     code { font-size: 12px; }
-    .day-cell.drag-over { border-color: var(--acid) !important; box-shadow: inset 0 0 0 1px rgba(214,243,74,.5); }
     .day-cell[draggable="true"] { cursor: grab; }
     .day-cell.dragging { opacity: .45; }
     .login-gate {
       position: fixed; inset: 0; z-index: 200;
       display: none; overflow-y: auto; overscroll-behavior: contain;
       padding: 24px 16px;
-      background: radial-gradient(800px 400px at 50% 20%, rgba(214,243,74,.08), transparent), #0e0f0c;
+      background: radial-gradient(800px 400px at 50% 20%, rgb(var(--accent-rgb) / 8%), transparent), var(--bg);
     }
     .login-gate.show { display: grid; }
     .login-card {
@@ -61,8 +62,9 @@
       border: 1px solid var(--line);
       box-shadow: var(--shadow);
     }
+    .login-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
     .login-wordmark {
-      margin: 0 0 14px;
+      margin: 0;
       font-family: var(--font-display);
       font-size: clamp(36px, 7vw, 44px);
       font-weight: 800;
@@ -72,6 +74,7 @@
     .login-card h1 { margin: 0 0 6px; font-size: 24px; line-height: 1.25; }
     #login-title:focus { outline: none; } /* 只用于程序移动焦点的标题，操作控件保留焦点提示。 */
     .login-intro { color: var(--muted); font-size: 14px; line-height: 1.55; margin: 0 0 20px; }
+    .login-intro a { color: var(--acid); }
     .hint { font-size: 12px; color: var(--faint); line-height: 1.5; margin-top: 12px; }
     .login-providers { display: none; }
     .login-providers.show { display: block; }
@@ -85,7 +88,7 @@
     .login-phone-row .btn { white-space: nowrap; }
     .login-card input { min-height: 44px; }
     .login-submit { width: 100%; }
-    .login-feedback { color: #ffb090; font-size: 13px; margin: 8px 0 0; }
+    .login-feedback { color: var(--ember-text); font-size: 13px; margin: 8px 0 0; }
     .login-feedback:empty { margin: 0; }
     .login-providers.show + .owner-login { margin-top: 18px; border-top: 1px solid var(--line); }
     .owner-login summary {
@@ -106,7 +109,14 @@
 <body>
   <div class="login-gate" id="login-gate">
     <main class="login-card" aria-labelledby="login-title">
-      <p class="login-wordmark">DailyFit</p>
+      <div class="login-header">
+        <p class="login-wordmark">DailyFit</p>
+        <div class="theme-switch" role="group" aria-label="主题">
+          <button type="button" data-theme-choice="auto" aria-label="跟随系统" aria-pressed="true">自动</button>
+          <button type="button" data-theme-choice="light" aria-pressed="false">浅色</button>
+          <button type="button" data-theme-choice="dark" aria-pressed="false">深色</button>
+        </div>
+      </div>
       <h1 id="login-title" tabindex="-1">登录或注册</h1>
       <p class="login-intro">验证成功后将自动创建账号。<a href="/about.html">了解 DailyFit</a></p>
       <div class="login-providers" id="login-providers"></div>
@@ -127,21 +137,28 @@
 
   <div class="app" id="app">
     <aside class="sidebar">
-      <div class="brand">
-        <div class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
-            <g fill="currentColor">
-              <rect x="5" y="9.5" width="5" height="13" rx="1.6" />
-              <rect x="9.2" y="12" width="2.4" height="8" rx="0.9" />
-              <rect x="11" y="14.25" width="10" height="3.5" rx="1.2" />
-              <rect x="20.4" y="12" width="2.4" height="8" rx="0.9" />
-              <rect x="22" y="9.5" width="5" height="13" rx="1.6" />
-            </g>
-          </svg>
+      <div class="sidebar-top">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
+              <g fill="currentColor">
+                <rect x="5" y="9.5" width="5" height="13" rx="1.6" />
+                <rect x="9.2" y="12" width="2.4" height="8" rx="0.9" />
+                <rect x="11" y="14.25" width="10" height="3.5" rx="1.2" />
+                <rect x="20.4" y="12" width="2.4" height="8" rx="0.9" />
+                <rect x="22" y="9.5" width="5" height="13" rx="1.6" />
+              </g>
+            </svg>
+          </div>
+          <div class="brand-text">
+            <strong>DailyFit</strong>
+            <span>Training OS</span>
+          </div>
         </div>
-        <div class="brand-text">
-          <strong>DailyFit</strong>
-          <span>Training OS</span>
+        <div class="theme-switch" role="group" aria-label="主题">
+          <button type="button" data-theme-choice="auto" aria-label="跟随系统" aria-pressed="true">自动</button>
+          <button type="button" data-theme-choice="light" aria-pressed="false">浅色</button>
+          <button type="button" data-theme-choice="dark" aria-pressed="false">深色</button>
         </div>
       </div>
       <nav class="nav" id="nav">

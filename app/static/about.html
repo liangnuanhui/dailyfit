@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0e0f0c">
+  <script src="/static/theme.js"></script>
+  <link rel="stylesheet" href="/static/theme.css">
   <title>关于 DailyFit · 居家健身跟练计划与打卡工具</title>
   <meta name="description" content="DailyFit 是一个健身跟练计划与训练记录工具。把 B 站、YouTube 健身视频整理成片库，按日安排训练，打卡后回顾进度。">
   <link rel="canonical" href="https://dailyfit.cc/about.html">
@@ -57,11 +59,13 @@
   }
   </script>
   <style>
-    html { color-scheme: dark; background: #0e0f0c; color: #e8ecd2; }
+    html { color: var(--text); }
+    *, *::before, *::after { box-sizing: border-box; }
     body { margin: auto; max-width: 48rem; padding: 2rem clamp(1.25rem, 5vw, 3rem) 4rem; font: 1rem/1.75 system-ui, sans-serif; }
-    a { color: #d6f34a; text-underline-offset: .22em; }
-    header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #3c4432; padding-bottom: 1rem; }
-    header a:first-child { font-size: 1.5rem; font-weight: 800; text-decoration: none; }
+    a { color: var(--acid); text-underline-offset: .22em; }
+    header, .about-actions { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .75rem; }
+    header { border-bottom: 1px solid var(--line-strong); padding-bottom: 1rem; }
+    header > a { font-size: 1.5rem; font-weight: 800; text-decoration: none; }
     h1 { font-size: clamp(2rem, 6vw, 3.25rem); line-height: 1.18; margin: 2.5rem 0 1rem; }
     h2 { margin-top: 2rem; }
     h3 { font-size: 1rem; margin-bottom: 0; }
@@ -70,7 +74,17 @@
   </style>
 </head>
 <body>
-  <header><a href="/">DailyFit</a><a href="/">登录或注册</a></header>
+  <header>
+    <a href="/">DailyFit</a>
+    <div class="about-actions">
+      <div class="theme-switch" role="group" aria-label="主题">
+        <button type="button" data-theme-choice="auto" aria-label="跟随系统" aria-pressed="true">自动</button>
+        <button type="button" data-theme-choice="light" aria-pressed="false">浅色</button>
+        <button type="button" data-theme-choice="dark" aria-pressed="false">深色</button>
+      </div>
+      <a href="/">登录或注册</a>
+    </div>
+  </header>
   <main>
     <h1>把健身跟练视频排进自己的课表</h1>
     <p>DailyFit 是一个健身跟练计划与训练记录工具，适合已经收藏了健身视频、想自己安排居家训练的人。把常练的视频集中整理，提前安排每天练什么，练完再打卡。</p>

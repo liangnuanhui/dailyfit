@@ -1,0 +1,116 @@
+:root {
+  color-scheme: dark;
+  --bg: #0e0f0c;
+  --bg-elev: #171912;
+  --bg-card: #1c1f16;
+  --bg-soft: #24281c;
+  --sidebar-bg: linear-gradient(180deg, #12140f, var(--bg));
+  --sidebar-mobile-bg: rgb(14 15 12 / 96%);
+  --drawer-bg: #141610;
+  --session-bg: rgb(0 0 0 / 28%);
+  --line: rgb(232 236 210 / 10%);
+  --line-strong: rgb(232 236 210 / 18%);
+  --text: #e8ecd2;
+  --muted: #9aa38a;
+  --faint: #899279;
+  --accent-rgb: 214 243 74;
+  --ember-rgb: 255 122 69;
+  --sky-rgb: 126 200 255;
+  --ok-rgb: 110 231 168;
+  --rest-rgb: 139 147 167;
+  --acid: rgb(var(--accent-rgb));
+  --acid-dim: rgb(var(--accent-rgb) / 14%);
+  --ember: rgb(var(--ember-rgb));
+  --ember-dim: rgb(var(--ember-rgb) / 15%);
+  --ember-text: #ffb090;
+  --error-text: #ffd0bc;
+  --sky: rgb(var(--sky-rgb));
+  --ok: rgb(var(--ok-rgb));
+  --rest: rgb(var(--rest-rgb));
+  --rest-text: #c4cad8;
+  --cta-text: #14160d;
+  --brand-bg: linear-gradient(145deg, var(--acid), #9bc41e);
+  --shadow: 0 18px 50px rgb(0 0 0 / 45%);
+  --grain-opacity: .04;
+  --hero-bg: linear-gradient(135deg, rgb(var(--accent-rgb) / 12%), transparent 45%),
+    linear-gradient(320deg, rgb(var(--ember-rgb) / 10%), transparent 40%), var(--bg-card);
+  --hero-mark: rgb(232 236 210 / 3.5%);
+  --banner-bg: linear-gradient(90deg, rgb(var(--accent-rgb) / 16%), rgb(var(--ember-rgb) / 12%));
+  --progress-bg: rgb(255 255 255 / 6%);
+  --progress-accent-end: #a8d623;
+  --progress-ember-end: #ffb070;
+  --progress-sky-end: #4aa3e0;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4f7f2;
+  --bg-elev: #f9fbf8;
+  --bg-card: #fff;
+  --bg-soft: #edf3ec;
+  --sidebar-bg: #edf3e9;
+  --sidebar-mobile-bg: rgb(237 243 233 / 94%);
+  --drawer-bg: var(--bg-card);
+  --session-bg: var(--bg-elev);
+  --line: #dce6db;
+  --line-strong: #b9ccbc;
+  --text: #18261e;
+  --muted: #465c4c;
+  --faint: #556c5b;
+  --accent-rgb: 31 112 66;
+  --ember-rgb: 166 70 32;
+  --sky-rgb: 36 100 140;
+  --ok-rgb: 21 112 61;
+  --rest-rgb: 82 100 121;
+  --acid-dim: #e1f1e4;
+  --ember-dim: #fdf1e9;
+  --ember-text: var(--ember);
+  --error-text: var(--ember);
+  --rest-text: var(--rest);
+  --cta-text: #fff;
+  --brand-bg: linear-gradient(145deg, #c7ed54, #63c354);
+  --shadow: 0 12px 32px rgb(24 57 33 / 7%);
+  --grain-opacity: 0;
+  --hero-bg: linear-gradient(135deg, #e7f6e9, transparent 76%), var(--bg-card);
+  --hero-mark: rgb(var(--accent-rgb) / 7%);
+  --banner-bg: var(--sidebar-bg);
+  --progress-bg: var(--bg-soft);
+  --progress-accent-end: var(--acid);
+  --progress-ember-end: var(--ember);
+  --progress-sky-end: var(--sky);
+}
+
+html { background: var(--bg); }
+
+.theme-switch {
+  display: flex;
+  width: max-content;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--bg-soft);
+}
+
+.theme-switch button {
+  appearance: none;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  padding: 0 7px;
+  min-width: 38px;
+  min-height: 32px;
+  cursor: pointer;
+  font: 600 12px/1.2 system-ui, sans-serif;
+  white-space: nowrap;
+}
+
+.theme-switch button:hover { color: var(--text); }
+.theme-switch button[aria-pressed="true"] { background: var(--acid); color: var(--cta-text); }
+.theme-switch button:focus-visible { outline: 2px solid var(--acid); outline-offset: 1px; }
+
+@media (pointer: coarse) {
+  .theme-switch button { min-width: 44px; min-height: 44px; }
+}

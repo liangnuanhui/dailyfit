@@ -422,7 +422,7 @@
       };
       _xhsPollTimer = setTimeout(poll, Math.max(2000, (data.intervalSec || 3) * 1000));
     } catch (err) {
-      panel.innerHTML = `<p role="alert" style="color:#ffb090;font-size:13px;margin:6px 0">${escapeHtml(err.message)}</p>`;
+      panel.innerHTML = `<p role="alert" style="color:var(--ember-text);font-size:13px;margin:6px 0">${escapeHtml(err.message)}</p>`;
     }
   }
 
@@ -466,7 +466,7 @@
         }, 1000);
       } catch (err) {
         sendBtn.disabled = false;
-        msgEl.style.color = "#ffb090";
+        msgEl.style.color = "var(--ember-text)";
         msgEl.textContent = err.message || "发送失败";
       }
     };
@@ -476,7 +476,7 @@
       const phone = phoneInput.value.trim();
       const code = codeInput.value.trim();
       if (!challengeId) {
-        msgEl.style.color = "#ffb090";
+        msgEl.style.color = "var(--ember-text)";
         msgEl.textContent = "请先获取短信验证码";
         return;
       }
@@ -491,7 +491,7 @@
         clearInterval(timer);
         await onSuccess(res);
       } catch (err) {
-        msgEl.style.color = "#ffb090";
+        msgEl.style.color = "var(--ember-text)";
         msgEl.textContent = err.message || "验证失败";
       } finally {
         submitBtn.disabled = false;
@@ -2436,7 +2436,7 @@
           <div class="cal-dow">四</div><div class="cal-dow">五</div><div class="cal-dow">六</div><div class="cal-dow">日</div>
           ${calHtml}
         </div>
-        <p class="cal-legend">点日期看详情 · 拖到另一天：交换或插入 · 酸绿主课 · 蓝点加练 · 虚线休息</p>
+        <p class="cal-legend">点日期看详情 · 拖到另一天：交换或插入 · 绿点主课 · 蓝点加练 · 虚线休息</p>
       </div>
       ${arrangeCardHtml()}
       <div class="card">
