@@ -98,6 +98,11 @@
       place-items: center;
       letter-spacing: 0.02em;
     }
+    .brand-mark svg {
+      width: 22px;
+      height: 22px;
+      display: block;
+    }
     .brand-text strong {
       display: block;
       font-family: var(--font-display);
