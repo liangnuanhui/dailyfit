@@ -53,7 +53,8 @@ from pathlib import Path
 #   1 = P2a 的单用户 schema（五张表主键是裸 key）
 #   2 = P3-A 的多用户 schema（复合主键 + users 表）
 #   3 = P3-B 的登录 schema（users.email + identities + sessions）
-SCHEMA_VERSION = 3
+#   4 = 用户名、密码、改名次数与验证来源
+SCHEMA_VERSION = 4
 
 # 用户表。**`email` 不写在这里**，由 `migrate_schema_v3` 的 `ALTER TABLE` 补上——
 # 一个列只能有一个出处，两处写就会有一天对不上。新库照样走一遍那段迁移（列不在
@@ -111,6 +112,7 @@ def connect(path: Path) -> sqlite3.Connection:
     conn.executescript(_USERS_SCHEMA)
     migrate_schema(conn)                  # 旧库：单用户 → 多用户（一个事务，幂等）
     migrate_schema_v3(conn)               # P3-B：email / identities / sessions
+    migrate_schema_v4(conn)
     conn.executescript(_SCHEMA)           # 新库：直接建成多用户形状
     (version,) = conn.execute("PRAGMA user_version").fetchone()
     if version < SCHEMA_VERSION:
@@ -267,7 +269,7 @@ def migrate_schema(conn: sqlite3.Connection) -> str | None:
             if "user_id" in cols:
                 continue                    # 已经是新形状
             _move_table(conn, table, key_col, value_col, uid)
-        conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+        conn.execute("PRAGMA user_version=2")
         conn.execute("COMMIT")
         return uid
     except BaseException:
@@ -381,7 +383,8 @@ def migrate_schema_v3(conn: sqlite3.Connection) -> bool:
             f"ON users(email) WHERE email IS NOT NULL")
         conn.execute(_IDENTITIES_SCHEMA)
         conn.execute(_SESSIONS_SCHEMA)
-        conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+        if conn.execute("PRAGMA user_version").fetchone()[0] < 3:
+            conn.execute("PRAGMA user_version=3")
         conn.execute("COMMIT")
         return True
     except BaseException:
@@ -391,8 +394,42 @@ def migrate_schema_v3(conn: sqlite3.Connection) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# 邮箱：认亲键
+# 账号名与登录凭据
 # ---------------------------------------------------------------------------
+
+
+def migrate_schema_v4(conn: sqlite3.Connection) -> None:
+    """旧 display_name 可能是邮箱或重名。在用户首次登录时分配唯一昵称。"""
+    tables = {
+        "account_names": """user_id TEXT PRIMARY KEY, name_key TEXT UNIQUE NOT NULL,
+            password_hash TEXT, month TEXT NOT NULL, changes INTEGER NOT NULL DEFAULT 0""",
+        "pending_signups": """token_hash TEXT PRIMARY KEY, provider TEXT NOT NULL,
+            subject TEXT NOT NULL, email TEXT, verified INTEGER NOT NULL, expires REAL NOT NULL""",
+        "unlinked_providers": """user_id TEXT NOT NULL, provider TEXT NOT NULL,
+            PRIMARY KEY(user_id, provider)""",
+        "auth_attempts": "bucket TEXT NOT NULL, ts REAL NOT NULL",
+    }
+    columns = {
+        "sessions": {"method": "TEXT", "verified_at": "REAL"},
+        "account_names": {"auto_name": "INTEGER NOT NULL DEFAULT 0",
+                          "avatar_style": "INTEGER NOT NULL DEFAULT 0", "avatar": "BLOB"},
+    }
+    if (all(fields.keys() <= _table_columns(conn, t) for t, fields in columns.items())
+            and all(_table_exists(conn, k) for k in tables)
+            and _index_exists(conn, "auth_attempts_bucket")):
+        return
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        for table, fields in tables.items():
+            conn.execute(f"CREATE TABLE IF NOT EXISTS {table} ({fields})")
+        conn.execute("CREATE INDEX IF NOT EXISTS auth_attempts_bucket ON auth_attempts(bucket, ts)")
+        for table, fields in columns.items():
+            present = _table_columns(conn, table)
+            for col, kind in fields.items():
+                if col not in present:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
+        if conn.execute("PRAGMA user_version").fetchone()[0] < 4:
+            conn.execute("PRAGMA user_version=4")
 
 
 def normalize_email(value: str | None) -> str | None:

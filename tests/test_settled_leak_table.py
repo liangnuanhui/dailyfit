@@ -252,6 +252,13 @@ LEAK_TABLE: dict[tuple[str, str], list[Probe]] = {
         Probe("未配置短信核验", "POST", "/api/auth/sms/verify",
               {"challengeId": "example", "phone": "13900000001", "code": "000000"}, status=404,
               patch=(sms_auth, "sms_configured", lambda: False))],
+    **{("POST", "/api/auth/" + route): [
+        Probe("账号功能关闭", "POST", "/api/auth/" + route, {}, status=404)
+    ] for route in (
+        "password/check-username", "password/register", "password/login", "signup/confirm",
+        "signup/cancel", "username", "unlink", "password/bind", "password/change",
+        "password/reset", "avatar", "avatar/reset",
+    )},
     ("POST", "/api/auth/login"): [
         Probe("登录", "POST", "/api/auth/login", {"password": "x"}, status=None)],
     ("POST", "/api/auth/logout"): [Probe("登出", "POST", "/api/auth/logout", {}, status=None)],

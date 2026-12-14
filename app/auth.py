@@ -3,14 +3,11 @@
 会话记的是**用户**，不是「登录过」这个布尔：一个 token 认到一个 `user_id`。
 
 ===========================================================================
-# P3-B：两条登录路径，一套会话
+# 多种登录方式，共用会话
 
-1. **口令**：环境变量 `FORGEBOARD_PASSWORD`，登录成功 = 认成 owner。
-   **这条必须保留**——它是今天唯一的入口，也是大量测试的前提。
-2. **Google**（`app/oauth.py`）：按**已验证邮箱**认亲，落到对应账号。
-
-两条路径**共用**下面这套会话：都走 `create_session()`，发出去的 cookie 形状
-一模一样，`session_user()` 分不出（也不需要分出）token 是哪条路径发的。
+站主口令只认 owner。用户名密码、短信及各第三方身份登录后由 issue_session
+在同一个事务内记录 user_id、验证渠道和时间。后两项用于校验敏感操作，
+训练数据始终仅按 user_id 隔离。
 
 ## 会话落库了，不再是进程内 dict
 
@@ -104,6 +101,10 @@ def owner_login_enabled() -> bool:
     return password_configured() and not _owner_login_disabled()
 
 
+def password_login_enabled() -> bool:
+    return os.environ.get("FORGEBOARD_PASSWORD_LOGIN_ENABLED", "1" if public_mode() else "0").strip() == "1"
+
+
 def auth_required() -> bool:
     """这个实例要不要登录才能用？
 
@@ -111,7 +112,7 @@ def auth_required() -> bool:
     """
     from app import oauth
 
-    return public_mode() or _owner_login_disabled() or password_configured() or oauth.any_provider_configured()
+    return password_login_enabled() or public_mode() or _owner_login_disabled() or password_configured() or oauth.any_provider_configured()
 
 
 def owner_id() -> str:
@@ -126,21 +127,25 @@ def owner_id() -> str:
 # ---------------------------------------------------------------------------
 
 
-def create_session(user_id: str) -> str:
-    """发一个新会话，返回**明文 token**（只此一次，库里只留哈希）。
-
-    两条登录路径都走这里。顺手清一次过期行——**不起后台线程**，登录本来就不频繁。
-    """
+def issue_session(conn, user_id: str, method: str) -> str:
+    """在登录事务内签发，避免与解绑、改密交错。滑动续期不延长敏感操作时限。"""
     token = secrets.token_urlsafe(32)
+    digest = _token_hash(token)
+    now = time.time()
+    db.purge_sessions(conn, now)
+    db.create_session(conn, digest, user_id, now + SESSION_TTL_SEC)
+    conn.execute("UPDATE sessions SET method=?, verified_at=? WHERE token_hash=?",
+                 (method, now, digest))
+    return token
+
+
+def create_session(user_id: str, method: str = "owner") -> str:
     conn = _conn()
     try:
         with conn:
-            db.purge_sessions(conn, time.time())
-            db.create_session(conn, _token_hash(token), user_id,
-                              time.time() + SESSION_TTL_SEC)
+            return issue_session(conn, user_id, method)
     finally:
         conn.close()
-    return token
 
 
 def login(password: str) -> str | None:

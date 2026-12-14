@@ -124,7 +124,7 @@ def main() -> None:
     load_store(owner_user_id())
 
     reload = reload_enabled()
-    auth_note = "密码已启用" if auth.password_configured() else "密码未设置（开放模式）"
+    auth_note = "需要登录" if auth.auth_required() else "本地免登录模式"
     print(f"ForgeBoard running at http://{HOST}:{PORT}")
     print(f"  auth: {auth_note}")
     print(f"  reload: {'热更新 ON（uvicorn watchfiles）' if reload else '热更新 OFF'}")

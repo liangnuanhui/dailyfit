@@ -37,6 +37,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app import avatars
 from app.api.deps import unlocked
 from app.days_ops import DuplicateExtra
 from app.models import UnknownUserError
@@ -78,6 +79,13 @@ class NoStoreAPI:
         if scope["type"] != "http" or not scope.get("path", "").startswith("/api/"):
             await self.app(scope, receive, send)
             return
+
+        # 原始图片请求在 FastAPI 缓冲请求体前校验长度，拒绝未知大小的分块上传。
+        if scope["path"].rstrip("/") == "/api/auth/avatar" and scope["method"] == "POST":
+            size = dict(scope["headers"]).get(b"content-length", b"")
+            if not size.isdigit() or len(size) > 8 or int(size) > avatars.MAX_BYTES:
+                await json_error(413, {"error": "头像文件不能超过 5 MB"})(scope, receive, send)
+                return
 
         async def send_wrapper(message: Message) -> None:
             if message["type"] == "http.response.start":
@@ -232,9 +240,10 @@ async def _unhandled(request: Request, exc: Exception) -> Response:
 # 一个叫 `api/state` 的文件，而不是进 router。spec §5 第 4 行、§15。
 
 from app.api import auth as auth_routes  # noqa: E402
-from app.api import days, library, plan, state  # noqa: E402
+from app.api import accounts, days, library, plan, state  # noqa: E402
 
 app.include_router(auth_routes.router)
+app.include_router(accounts.router)
 app.include_router(state.router)
 app.include_router(days.router)
 app.include_router(library.router)

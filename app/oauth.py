@@ -479,6 +479,15 @@ def identity_from_token(token: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+def match_email(conn, email, verified):
+    uid = db.user_by_email(conn, email) if verified else None
+    if not uid:
+        return None
+    blocked = conn.execute("SELECT provider FROM unlinked_providers WHERE user_id=?", (uid,)).fetchall()
+    # 主动解绑后只接受明确绑定，不再按旧邮箱自动增加入口。
+    return None if blocked else uid
+
+
 def resolve_identity(conn: sqlite3.Connection, sub: str, email: str | None,
                      email_verified: bool, name: str | None = None,
                      provider: str = PROVIDER,
@@ -503,9 +512,7 @@ def resolve_identity(conn: sqlite3.Connection, sub: str, email: str | None,
         db.link_identity(conn, provider, sub, existing, key)
         return existing
 
-    user_id: str | None = None
-    if email_verified and key is not None:
-        user_id = db.user_by_email(conn, key)
+    user_id = match_email(conn, key, email_verified)
 
     if user_id is None:
         can_create = (auth.registration_mode() == "open") if allow_create is None else allow_create

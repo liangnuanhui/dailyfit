@@ -323,7 +323,9 @@
     });
     const data = await res.json().catch(() => ({}));
     if (res.status === 401 && data.authRequired) {
-      state.auth = { authRequired: true, authenticated: false };
+      state.auth = { ...state.auth, authRequired: true, authenticated: false, identities: [], username: null };
+      renderLoginProviders(state.auth);
+      renderCredentials(state.auth);
       showLogin(true);
       throw new Error(data.error || "未登录");
     }
@@ -357,6 +359,7 @@
    * href 用普通链接（整页跳转），OAuth 授权跳转不能走 fetch。
    */
   const IDENTITY_LABELS = {
+    password: "密码",
     google: "Google",
     github: "GitHub",
     wechat: "微信",
@@ -499,6 +502,330 @@
     };
   }
 
+  const authPost = (path, body = {}) => api("/api/auth/" + path, {
+    method: "POST", body: JSON.stringify(body),
+  });
+
+  function nameField(name = "", check = true, optional = false) {
+    return `<div class="field">
+      <label for="account-name">用户名</label>
+      <input id="account-name" name="username" ${optional ? "" : "required"} autocomplete="username" autocapitalize="none"
+        spellcheck="false" value="${escapeHtml(name)}" placeholder="${optional ? "留空可获得随机运动昵称" : check ? "也是你在 DailyFit 的昵称" : "输入用户名"}">
+      ${check ? `<p class="auth-note">汉字或字母开头，支持数字和下划线。含中文 2～24 位，其他 4～24 位。</p>
+        <p data-check class="login-feedback" aria-live="polite"></p>` : ""}
+    </div>`;
+  }
+
+  function secretField(key, label, current = false) {
+    return `<div class="field">
+      <label for="secret-${key}">${label}</label>
+      <div class="secret-row">
+        <input id="secret-${key}" type="password" name="${key}" required
+          autocomplete="${current ? "current-password" : "new-password"}" placeholder="${current ? "输入" + label : key === "confirm" ? "再次输入密码" : "8～128 位，不能全是数字或空白"}">
+        <button type="button" aria-label="显示${label}" data-reveal="${label}">显示</button>
+      </div>
+    </div>`;
+  }
+
+  function newSecrets(label = "新密码") {
+    return secretField("password", label) + secretField("confirm", "确认密码");
+  }
+
+  function accountForm(fields, button) {
+    return `<form class="account-form">${fields}
+      <button class="btn primary login-submit" type="submit">${button}</button>
+      <p role="alert" class="login-feedback" data-error></p>
+    </form>`;
+  }
+
+  function wireForm(root, submit) {
+    const form = $(".account-form", root);
+    const input = form.elements.username;
+    const hint = $("[data-check]", form);
+    if (hint) {
+      input.oninput = () => { hint.textContent = ""; };
+      input.onblur = async () => {
+        const username = input.value.trim();
+        if (!username) return;
+        try {
+          const data = await authPost("password/check-username", {username});
+          if (username !== input.value.trim()) return;
+          hint.classList.toggle("available", data.available);
+          hint.textContent = data.available ? "用户名可用" : "用户名已被使用，请换一个";
+        } catch (err) {
+          if (username !== input.value.trim()) return;
+          hint.classList.remove("available");
+          hint.textContent = err.message;
+        }
+      };
+    }
+    $$("[data-reveal]", form).forEach(button => {
+      button.onclick = () => {
+        const pw = button.previousElementSibling;
+        const reveal = pw.type === "password";
+        pw.type = reveal ? "text" : "password";
+        button.textContent = reveal ? "隐藏" : "显示";
+        button.setAttribute("aria-label", button.textContent + button.dataset.reveal);
+      };
+    });
+    form.onsubmit = async event => {
+      event.preventDefault();
+      const button = $("[type=submit]", form);
+      if (button.disabled) return;
+      const feedback = $("[data-error]", form);
+      feedback.textContent = "";
+      const data = Object.fromEntries(new FormData(form));
+      if ("confirm" in data) {
+        if (data.password !== data.confirm) {
+          feedback.textContent = "两次输入的密码不一致";
+          return;
+        }
+        delete data.confirm;
+      }
+      button.disabled = true;
+      try {
+        await submit(data);
+      } catch (e) {
+        feedback.textContent = e.message;
+      } finally {
+        button.disabled = false;
+      }
+    };
+  }
+
+  function renderProfileIcon(info) {
+    const icon = $('#nav [data-view="account"] .ico');
+    icon.innerHTML = info.username && info.authenticated ? avatarImage(info) : "◉";
+  }
+
+  function renderCredentials(info, register = false) {
+    renderProfileIcon(info);
+    const root = $("#credential-panel");
+    const pending = info.pendingProvider;
+    const open = info.registrationMode === "open";
+    const other = !!(info.providers?.length || info.smsEnabled || info.smsPaused || info.xhsEnabled);
+    $("#login-title").textContent = pending ? "创建新账号" : open ? "登录或注册" : "登录";
+    $("#login-title").classList.toggle("visually-hidden-auth", !!info.passwordEnabled && open && !pending);
+    $(".login-intro").hidden = info.passwordEnabled || !open;
+    $("#login-providers").hidden = !!pending;
+    $("#owner-login").hidden = !!pending || !info.ownerLoginEnabled;
+    root.replaceChildren();
+    if (!info.passwordEnabled || info.authenticated) return;
+    if (pending) {
+      root.innerHTML = `<p class="auth-note">这个${escapeHtml(IDENTITY_LABELS[pending])}身份还没有关联账号。已有账号？请返回登录，再从「账号」页绑定，以保留原来的训练记录。</p>
+        ${open ? accountForm(nameField("", true, true), "创建账号并登录") : '<p>当前暂未开放注册</p>'}
+        <button type="button" class="btn ghost login-submit" id="cancel-signup">返回登录已有账号</button>`;
+      if (open) wireForm(root, async data => {
+        await authPost("signup/confirm", data);
+        location.replace("/");
+      });
+      $("#cancel-signup").onclick = async () => {
+        try { await authPost("signup/cancel"); location.replace("/"); }
+        catch (err) { $("#cancel-signup").textContent = err.message; }
+      };
+      return;
+    }
+    root.innerHTML = `${open ? `<div class="auth-switch" role="group" aria-label="账号入口">
+        <button type="button" aria-pressed="${!register}">登录</button>
+        <button type="button" aria-pressed="${register}">注册</button>
+      </div>` : ""}
+      ${accountForm(nameField("", register) + (register ? newSecrets("密码") : secretField("password","密码",true)),
+                     register ? "注册并登录" : "登录")}
+      <div class="auth-links"><a href="/about.html">了解 DailyFit</a>
+        ${register ? "" : '<button class="linkish" type="button" id="forgot-password">忘记密码？</button>'}
+      </div>
+      <p class="auth-note" id="recover-help" hidden>请用已绑定的手机号或第三方账号登录，再到「账号」页重置密码。仅设置了密码的账号暂时无法自助找回。</p>
+      ${other ? '<div class="auth-divider">其他方式</div>' : ""}`;
+    $$(".auth-switch button", root).forEach((b, i) => b.onclick = () => {
+      if (register !== !!i) {
+        stopXhsPoll();
+        renderLoginProviders(info);
+        renderCredentials(info, !!i);
+        $(".account-form input", root).focus();
+      }
+    });
+    $("#forgot-password")?.addEventListener("click", () => {
+      const p = $("#recover-help");
+      p.hidden = !p.hidden;
+    });
+    wireForm(root, async data => {
+      await authPost(register ? "password/register" : "password/login", data);
+      if (register) {
+        await checkAuthAndLoad();
+        toast("注册成功！建议在「账号」页绑定备用登录方式，方便找回密码。", 6500);
+      } else location.replace("/");
+    });
+  }
+
+  function avatarImage(info) {
+    if (info.avatar) return `<img class="profile-avatar" src="data:image/jpeg;base64,${info.avatar}" alt="个人头像">`;
+    // 每种配色搭配不同的运动轨迹。杠铃沿用侧栏的矢量标志。
+    const designs = [
+      ["#d6f34a", "#1b2513", -23, '<path d="M6 14h4m-3-3h5M20 23h5m-3-3h4"/>'],
+      ["#13231c", "#83f4c2", 0, '<path d="M8 9Q16 1 24 9M8 23q8 8 16 0"/>'],
+      ["#ffd3b9", "#892d23", 21, '<path d="M16 4v3m5-2-1 3m-9-3 1 3M10 24l2-1m-3 4 4-2"/>'],
+      ["#cce3ff", "#203c8c", -34, '<ellipse cx="16" cy="16" rx="13" ry="8" transform="rotate(29 16 16)"/>'],
+      ["#3a225c", "#f2d8ff", 0, '<path d="M16 3v6m-3-3h6M10 6v2m12-2v2M13 25h6M15 28h2"/>'],
+      ["#ffca49", "#392913", -15, '<path d="M5 12l3-4 1 2 4-5m6 22 4-5 1 2 3-4"/>'],
+    ];
+    const [bg, ink, angle, marks] = designs[info.avatarStyle] || designs[0];
+    return `<svg class="profile-avatar" viewBox="0 0 32 32" role="img" aria-label="默认杠铃头像" style="color:${ink}">
+      <circle cx="16" cy="16" r="16" fill="${bg}"/>
+      <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" opacity=".7">${marks}</g>
+      <use href="#dailyfit-bar" transform="rotate(${angle} 16 16)"/>
+    </svg>`;
+  }
+
+  function wireAvatar(root, refreshAccount) {
+    const file = $("#avatar-file", root);
+    const preview = $("#avatar-preview", root);
+    const save = $("#avatar-save", root);
+    const cancel = $("#avatar-cancel", root);
+    const reset = $("#avatar-reset", root);
+    const pick = $("#avatar-pick", root);
+    const error = $("#avatar-error", root);
+    function clear() {
+      file.value = "";
+      preview.replaceChildren();
+      preview.hidden = true;
+      $("#avatar-current", root).hidden = false;
+      save.hidden = cancel.hidden = true;
+      if (reset) reset.hidden = false;
+      error.textContent = "";
+    }
+    pick.onclick = () => file.click();
+    cancel.onclick = clear;
+    file.onchange = () => {
+      const picture = file.files[0];
+      if (!picture) return;
+      error.textContent = "";
+      if (picture.size > 5 * 1024 * 1024 || !["image/png","image/jpeg","image/webp"].includes(picture.type)) {
+        clear();
+        error.textContent = "请选择不超过 5 MB 的 JPG、PNG 或 WebP 图片";
+        return;
+      }
+      const img = new Image();
+      img.alt = "新头像预览";
+      img.className = "profile-avatar";
+      const url = URL.createObjectURL(picture);
+      img.onload = img.onerror = () => {
+        URL.revokeObjectURL(url);
+        if (file.files[0] !== picture) return;
+        if (!img.naturalWidth) {
+          clear();
+          error.textContent = "无法读取这张图片，请换一张";
+          return;
+        }
+        preview.replaceChildren(img);
+        $("#avatar-current", root).hidden = true;
+        preview.hidden = save.hidden = cancel.hidden = false;
+        if (reset) reset.hidden = true;
+      };
+      img.src = url;
+    };
+    async function update(picture) {
+      const buttons = $$("button", $(".avatar-tools", root));
+      buttons.forEach(b => b.disabled = true);
+      try {
+        if (picture) await api("/api/auth/avatar", {
+          method:"POST", body:picture, headers:{"Content-Type":"application/octet-stream"},
+        });
+        else await authPost("avatar/reset");
+        await refreshAccount(picture ? "头像已更新" : "已恢复默认头像");
+      } catch (e) {
+        error.textContent = e.message;
+      } finally {
+        buttons.forEach(b => b.disabled = false);
+      }
+    }
+    save.onclick = () => { if (file.files[0]) update(file.files[0]); };
+    if (reset) reset.onclick = () => update(null);
+  }
+
+
+  function profilePanel(info) {
+    if (!info.passwordEnabled) return "";
+    const name = info.username;
+    return `<div class="card account-profile">
+      <div class="profile-row profile-header">
+        <div class="profile-person">
+          <div id="avatar-current">${avatarImage(info)}</div>
+          <div id="avatar-preview" hidden></div>
+          <div class="profile-info">
+            <strong class="profile-name">${escapeHtml(name)}</strong>
+            <div class="avatar-tools">
+              <input hidden type="file" id="avatar-file" accept="image/jpeg,image/png,image/webp">
+              <button class="linkish" id="avatar-pick">更换头像</button>
+              <button class="linkish" id="avatar-save" hidden>保存头像</button>
+              <button class="linkish" id="avatar-cancel" hidden>取消</button>
+              ${info.avatar ? '<button class="linkish" id="avatar-reset">恢复默认</button>' : ""}
+            </div>
+            <small>JPG、PNG 或 WebP，最大 5 MB</small>
+          </div>
+        </div>
+        <button class="btn ghost" data-edit="username">修改用户名</button>
+      </div>
+      <p role="alert" id="avatar-error" class="login-feedback"></p>
+      <p class="auth-note">用户名也是昵称。${info.autoName ? "这是随机昵称，首次改名不占每月 3 次额度。" : `本月还可修改 ${info.changesLeft} 次，每月 1 日重置。`}</p>
+      <div class="profile-row">
+        <div><h2>密码登录</h2><span class="auth-note">${info.hasPassword ? "已设置" : "未设置"}</span></div>
+        <div class="top-actions">
+          ${info.hasPassword ? `<button class="btn ghost" data-edit="change">修改密码</button>
+            ${info.canReset ? '<button class="btn ghost" data-edit="reset">重置密码</button>' : ""}
+            <button class="linkish" data-unlink="password">解绑密码</button>`
+          : '<button class="btn ghost" data-edit="bind">设置密码</button>'}
+        </div>
+      </div>
+      ${info.hasPassword && !info.identities.length ? '<p class="auth-note">建议绑定备用登录方式，忘记密码时可用它找回账号。</p>' : ""}
+      ${!info.recentLogin ? '<p class="auth-note">为保护账号，请重新登录后在 10 分钟内修改账号或绑定信息。</p>' : ""}
+      <div id="profile-edit" hidden></div>
+    </div>`;
+  }
+
+  function wireProfile(root, info) {
+    const panel = $("#profile-edit", root);
+    if (!panel) return;
+    const refreshAccount = async message => {
+      state.auth = await api("/api/auth/status");
+      renderAccount();
+      toast(message);
+    };
+    wireAvatar(root, refreshAccount);
+    function edit(fields, action, submit) {
+      panel.hidden = false;
+      panel.innerHTML = accountForm(fields, action) + '<button class="linkish" type="button" data-close>取消</button>';
+      $("[data-close]", panel).onclick = () => { panel.hidden = true; panel.replaceChildren(); };
+      wireForm(panel, submit);
+      $("input,button", panel).focus();
+      panel.scrollIntoView({block:"nearest"});
+    }
+    $$("[data-edit]", root).forEach(b => b.onclick = () => {
+      const op = b.dataset.edit;
+      const rename = op === "username";
+      const fields = rename ? nameField(info.username || "")
+        : (op === "change" ? secretField("currentPassword", "当前密码", true) : "") + newSecrets();
+      const note = rename && info.hasPassword ? "保存后请用新用户名登录，原名将可供其他人注册。"
+        : op === "reset" ? "你已通过其他登录方式验证身份，可以直接设置新密码。" : "";
+      edit(fields + (note ? `<p class="auth-note">${note}</p>` : ""), "确认保存", async data => {
+        if (op === "bind") data.username = info.username;
+        await authPost(rename ? "username" : "password/" + op, data);
+        await refreshAccount(rename ? "用户名已保存" : "密码已保存，其他设备已退出登录");
+      });
+    });
+    $$("[data-unlink]", root).forEach(b => b.onclick = () => {
+      const provider = b.dataset.unlink;
+      const label = IDENTITY_LABELS[provider];
+      edit(`<p>确认解绑${escapeHtml(label)}？</p>
+        <p class="auth-note">训练数据和用户名会保留。其他设备将退出登录，当前设备若使用此方式登录也会退出。</p>`,
+        "确认解绑", async () => {
+          const res = await authPost("unlink", {provider, bindingId:b.dataset.binding});
+          if (res.signedOut) location.replace("/");
+          else await refreshAccount("已解绑" + label);
+        });
+    });
+  }
+
+
   function renderLoginProviders(authInfo) {
     $("#owner-login").hidden = !authInfo?.ownerLoginEnabled;
     const box = $("#login-providers");
@@ -550,13 +877,15 @@
     try {
       state.auth = await api("/api/auth/status");
       renderLoginProviders(state.auth);
+      renderCredentials(state.auth);
       if (state.auth.authRequired && !state.auth.authenticated) {
         showLogin(true);
         return;
       }
       showLogin(false);
-      if (window.location.hash === "#account") {
-        state.view = "account";
+      if (["#account", "#bind-conflict"].includes(window.location.hash)) {
+        if (window.location.hash === "#bind-conflict") toast("该登录方式已绑定其他账号，无法重复绑定", 6000);
+        showView("account");
         history.replaceState(null, "", window.location.pathname);
       }
       await refresh();
@@ -3964,6 +4293,7 @@
   }
 
   function renderAccount() {
+    renderProfileIcon(state.auth);
     const authInfo = { ...state.auth, ...(state.data?.auth || {}) };
     const identities = Array.isArray(state.auth?.identities) ? state.auth.identities : [];
     const boundProviders = new Set(identities.map((i) => i.provider));
@@ -3976,7 +4306,8 @@
           .map(
             (item) => `<div class="fact-row">
               <strong class="fact-name">${escapeHtml(IDENTITY_LABELS[item.provider] || item.provider)}</strong>
-              <span class="fact-meta" style="grid-column:auto">${escapeHtml(item.label || "已绑定")}</span>
+              <span class="fact-meta account-identity">${escapeHtml(item.label || "已绑定")}
+              ${authInfo.passwordEnabled ? `<button type="button" class="linkish" data-unlink="${escapeHtml(item.provider)}" data-binding="${escapeHtml(item.bindingId)}">解绑</button>` : ""}</span>
             </div>`,
           )
           .join("")
@@ -3993,33 +4324,17 @@
       <div class="topbar">
         <div>
           <h1>账号</h1>
-          <p>账号状态、登录方式绑定与训练数据备份。</p>
+          <p>个人资料、登录方式与训练数据备份。</p>
         </div>
+        ${authInfo.authRequired && authInfo.authenticated
+          ? '<button class="btn danger" type="button" id="logout-btn">退出登录</button>'
+          : '<span class="pill acid">无需登录</span>'}
       </div>
       <div class="stack">
-        <div class="card">
-          <h2>账号</h2>
-          <p style="color:var(--muted);font-size:13px;line-height:1.5">
-            状态：${
-              authInfo.authRequired
-                ? authInfo.authenticated
-                  ? '<span class="pill ok">已登录</span>'
-                  : '<span class="pill ember">未登录</span>'
-                : '<span class="pill acid">无需登录</span>'
-            }
-          </p>
-          <div class="top-actions" style="margin-top:14px">
-            ${
-              authInfo.authRequired && authInfo.authenticated
-                ? `<button class="btn danger" type="button" id="logout-btn">退出登录</button>`
-                : ""
-            }
-          </div>
-        </div>
         ${
           authInfo.authRequired && authInfo.authenticated
-            ? `<div class="card">
-                <h2>已绑定的登录方式</h2>
+            ? `${profilePanel(authInfo)}<div class="card">
+                <h2>其他登录方式</h2>
                 ${identitiesHtml}
                 ${bindButtons ? `<div class="top-actions" style="margin-top:12px">${bindButtons}</div>` : ""}
                 <div id="bind-xhs-panel" hidden></div>
@@ -4049,6 +4364,19 @@
       </div>`;
 
     const accRoot = $("#view-account");
+    wireProfile(accRoot, authInfo);
+    if (authInfo.passwordEnabled) {
+      for (const link of $$('a[href*="?bind=1"]', accRoot)) {
+        link.onclick = async event => {
+          event.preventDefault();
+          try {
+            const latest = await api("/api/auth/status");
+            if (latest.recentLogin) location.assign(link.href);
+            else toast("请重新登录后在 10 分钟内绑定", 5000);
+          } catch (err) { toast(err.message); }
+        };
+      }
+    }
     if (canBindXhs) {
       $("#bind-xhs-btn", accRoot).onclick = () =>
         startXhsQrFlow($("#bind-xhs-panel", accRoot), "bind", async () => {

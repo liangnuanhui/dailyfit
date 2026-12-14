@@ -322,3 +322,28 @@ class DayPatch(BaseModel):
     completed: bool | None = None
     overrideVideo: VideoIn | None = None
     addExtra: ExtraIn | None = None
+
+
+class AccountInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class UsernameIn(AccountInput):
+    username: str = Field(max_length=128)
+
+
+class CredentialsIn(UsernameIn):
+    password: str = Field(max_length=128, repr=False)
+
+
+class PasswordIn(AccountInput):
+    password: str = Field(max_length=128, repr=False)
+
+
+class ChangePasswordIn(PasswordIn):
+    currentPassword: str = Field(max_length=128, repr=False)
+
+
+class UnlinkIn(AccountInput):
+    bindingId: str | None = Field(default=None, max_length=64)
+    provider: Literal["password", "google", "github", "phone", "wechat", "xiaohongshu"]

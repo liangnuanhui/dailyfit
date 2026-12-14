@@ -914,7 +914,7 @@ def test_v3_migration_adds_the_structures_without_touching_a_single_row():
             assert db._table_exists(conn, "identities")
             assert db._table_exists(conn, "sessions")
             assert db._index_exists(conn, db.EMAIL_INDEX)
-            assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
             # store 的 dict 版本号和镜像指纹是库级元数据，不许被迁移弄丢
             assert conn.execute(
                 "SELECT value FROM meta WHERE key='version'").fetchone()[0] == "9"

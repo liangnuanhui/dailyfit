@@ -1,0 +1,74 @@
+.visually-hidden-auth {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+}
+.auth-switch {
+  display: flex; background: var(--bg); border-radius: 12px; padding: 4px; margin: 18px 0;
+}
+.auth-switch button, .secret-row button {
+  border: 0; background: transparent; cursor: pointer; color: var(--muted); font: inherit;
+}
+.auth-switch button { flex: 1; min-height: 42px; border-radius: 9px; font-size: 15px; font-weight: 600; }
+.auth-switch [aria-pressed=true] { background: var(--acid-dim); color: var(--acid); }
+.secret-row { position: relative; }
+.secret-row button { position: absolute; right: 0; top: 0; bottom: 0; padding: 0 14px; font-size: 13px; }
+.account-form .field .secret-row input { padding-right: 60px; }
+.account-form .field input { min-height: 44px; font-size: 16px; }
+.account-form .field { margin-bottom: 16px; }
+.account-form .field label { font-size: 13px; color: var(--muted); }
+.account-form .login-feedback.available { color: var(--ok); }
+.auth-note, .auth-links, .auth-links a, .auth-links button {
+  font-size: 13px; color: var(--muted); line-height: 1.55;
+}
+.auth-note { margin: 7px 0 14px; }
+.auth-links, .profile-row {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+}
+.auth-links { margin-top: 13px; }
+.auth-links a, .auth-links button { text-decoration: none; }
+.auth-links :hover, .secret-row button:hover { color: var(--acid); }
+.auth-divider { display: flex; align-items: center; margin: 18px 0; gap: 14px; font-size: 12px; color: var(--faint); }
+.auth-divider::before, .auth-divider::after { content: ""; height: 1px; flex: 1; background: var(--line); }
+#credential-panel + .login-providers.show { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(145px,100%),1fr)); gap: 10px; }
+#login-providers > :is(div,form,p) { grid-column: 1 / -1; }
+#login-providers .login-provider { margin: 0; padding-inline: 6px; }
+#login-providers .login-sms { margin-top: 4px; }
+#cancel-signup { margin-top: 10px; }
+#profile-edit {
+  border-top: 1px solid var(--line); padding-top: 18px; margin-top: 18px;
+}
+.profile-row h2 { margin: 0 0 7px; }
+.profile-name { font-size: 20px; overflow-wrap: anywhere; }
+.profile-row > div { min-width: 0; }
+#profile-edit { max-width: 460px; }
+#profile-edit [data-close] { display: block; margin: 14px auto 0; min-height: 32px; }
+#view-account .account-identity { grid-column: auto; overflow-wrap: anywhere; min-width: 0; }
+#view-account .account-identity button { margin-left: 12px; min-height: 34px; }
+#view-account .fact-row:has(.account-identity) { grid-template-columns: minmax(72px,1fr) minmax(0,auto); }
+.profile-person { display: flex; align-items: center; gap: 18px; max-width: 100%; }
+.profile-avatar { display: block; width: 88px; height: 88px; border-radius: 50%; object-fit: cover; }
+.profile-info { min-width: 0; }
+.profile-info small { color: var(--faint); font-size: 12px; }
+.avatar-tools { display: flex; flex-wrap: wrap; column-gap: 14px; }
+.avatar-tools .linkish { color: var(--acid); text-decoration: none; min-height: 32px; font-size: 14px; }
+#avatar-cancel, #avatar-reset { color: var(--muted); }
+#avatar-current[hidden], #avatar-preview[hidden] { display: none; }
+.account-profile .profile-header + p + p { margin: 16px 0 0; }
+.account-profile .profile-header ~ .profile-row { border-top: 1px solid var(--line); padding-top: 18px; margin-top: 18px; }
+@media(max-width: 540px) {
+  .profile-person { gap: 12px; }
+  .profile-avatar { width: 72px; height: 72px; }
+  .profile-row .top-actions { align-items: center; }
+  .profile-row .btn { padding-inline: 12px; }
+}
+#login-providers .login-provider:first-child:not(:has(+ .login-provider)) { grid-column: 1 / -1; }
+#view-account a.btn { display: inline-flex; align-items: center; text-decoration: none; }
+#nav [data-view="account"] .profile-avatar { width: 22px; height: 22px; }
+@media (max-width: 600px) {
+  #nav { gap: 3px; }
+  #nav button { flex: 1 1 0; justify-content: center; padding: 8px 0; gap: 4px; }
+  #nav button .ico { display: none; }
+  #view-account .topbar { flex-direction: row; align-items: center; justify-content: space-between; }
+  #view-account .topbar p { display: none; }
+  #view-account .topbar h1 { margin-bottom: 0; }
+  #view-account .topbar .btn { flex: none; }
+}

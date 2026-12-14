@@ -7,18 +7,22 @@
 
 from __future__ import annotations
 
+import base64
 import os
 import secrets
+import time
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 
-from app import auth, db, models, oauth, oauth_github, oauth_wechat, oauth_xiaohongshu, sms_auth
+from app import accounts, auth, db, models, oauth, oauth_github, oauth_wechat, oauth_xiaohongshu, sms_auth
 from app.api.deps import token_from, unlocked
 from app.api.schemas import LoginIn, SmsSendIn, SmsVerifyIn, XhsStartIn
 
 router = APIRouter(tags=["auth"])
 
+PENDING_COOKIE = "fb_signup"
 _XHS_NONCE_COOKIE = "fb_xhs_nonce"
 
 
@@ -50,10 +54,17 @@ def _bind_context(token: str | None) -> tuple[str, str]:
     user_id = auth.session_user(token) if token else None
     if not user_id or not token:
         raise HTTPException(401, {"error": "请先登录后再绑定新的登录方式", "authRequired": True})
-    return user_id, auth._token_hash(token)
+    digest = auth._token_hash(token)
+    if auth.password_login_enabled():
+        conn = db.connect(models.DB_PATH)
+        try:
+            accounts.require_recent(conn, user_id, digest)
+        finally:
+            conn.close()
+    return user_id, digest
 
 
-def _masked_identities(user_id: str) -> list[dict[str, str | None]]:
+def _masked_identities(user_id: str, token: str | None) -> list[dict[str, str | None]]:
     conn = db.connect(models.DB_PATH)
     try:
         rows = db.user_identities(conn, user_id)
@@ -66,6 +77,8 @@ def _masked_identities(user_id: str) -> list[dict[str, str | None]]:
         if provider == sms_auth.PROVIDER and row["providerUserId"]:
             label = sms_auth.mask_phone(row["providerUserId"])
         out.append({
+            **({"bindingId": accounts.binding_id(auth._token_hash(token), row)}
+               if token and auth.password_login_enabled() else {}),
             "provider": provider,
             "label": label or "",
             "createdAt": row["createdAt"],
@@ -75,14 +88,42 @@ def _masked_identities(user_id: str) -> list[dict[str, str | None]]:
 
 @router.get("/api/auth/status")
 @unlocked
-def auth_status(token: str | None = Depends(token_from)):
+def auth_status(request: Request, token: str | None = Depends(token_from)):
     base = auth.auth_status(token)
     identities: list[dict[str, str | None]] = []
-    if base["authenticated"]:
-        uid = auth.session_user(token)
-        if uid:
-            identities = _masked_identities(uid)
+    uid = auth.session_user(token) if base["authenticated"] else None
+    if uid:
+        identities = _masked_identities(uid, token)
+    extra = {}
+    if auth.password_login_enabled():
+        extra["passwordEnabled"] = True
+        conn = db.connect(models.DB_PATH)
+        try:
+            if uid and token:
+                row = accounts.profile(conn, uid)
+                if row is None:
+                    with conn:
+                        conn.execute("BEGIN IMMEDIATE")
+                        accounts.ensure_name(conn, uid)
+                        row = accounts.profile(conn, uid)
+                style, avatar = conn.execute(
+                    "SELECT avatar_style, avatar FROM account_names WHERE user_id=?", (uid,)).fetchone()
+                extra.update(avatarStyle=style, autoName=bool(row[4]),
+                             avatar=base64.b64encode(avatar).decode("ascii") if avatar else None)
+                method = accounts.session_method(conn, uid, auth._token_hash(token))
+                extra.update(username=row[0], hasPassword=bool(row[1]),
+                             changesLeft=accounts.remaining(row), recentLogin=bool(method),
+                             canReset=method in accounts.enabled_external())
+            elif request.cookies.get(PENDING_COOKIE):
+                pending = conn.execute("SELECT provider FROM pending_signups "
+                                       "WHERE token_hash=? AND expires>?",
+                                       (auth._token_hash(request.cookies[PENDING_COOKIE]), time.time())).fetchone()
+                if pending:
+                    extra["pendingProvider"] = pending[0]
+        finally:
+            conn.close()
     return {
+        **extra,
         **base,
         "providers": oauth.enabled_providers(),
         "ownerLoginEnabled": auth.owner_login_enabled(),
@@ -126,48 +167,59 @@ def _not_found() -> HTTPException:
     return HTTPException(404, {"error": "not found"})
 
 
+def _start_redirect(url: str) -> Response:
+    response = RedirectResponse(url, status_code=302)
+    if auth.password_login_enabled():
+        state = parse_qs(urlsplit(url).query)["state"][0]
+        response.set_cookie("fb_oauth", state, httponly=True, samesite="lax", max_age=600)
+    return response
+
+
+def _check_browser(request, state):
+    if auth.password_login_enabled() and (not state or request.cookies.get("fb_oauth") != state):
+        raise oauth.OAuthError("请在发起登录的浏览器中重新验证")
+
+
+def _external_response(session, pending, *, redirect=False):
+    if pending:
+        response = (RedirectResponse("/#signup", status_code=302) if redirect
+                    else JSONResponse({"ok": True, "state": "authorized", "pending": True}))
+        response.set_cookie(PENDING_COOKIE, pending, httponly=True, samesite="lax", max_age=600)
+        return response
+    headers = {"Set-Cookie": _set_cookie_header(session)}
+    if redirect:
+        return RedirectResponse("/", status_code=302, headers=headers)
+    return JSONResponse({"ok": True, "state": "authorized", **auth.auth_status(session)}, headers=headers)
+
+
 def _finish_oauth(
-    provider: str,
-    ident: dict,
-    *,
-    bind_user_id: str | None = None,
-    expected_session_hash: str | None = None,
-    current_token: str | None = None,
+    provider: str, ident: dict, *, bind_user_id=None, expected_session_hash=None,
+    current_token=None, redirect=True,
 ) -> Response:
-    """登录认亲或已登录绑定 → 302 回 `/`（登录时发新会话 cookie）。"""
     conn = db.connect(models.DB_PATH)
     try:
         if bind_user_id is not None:
-            current_uid = auth.session_user(current_token) if current_token else None
-            if (
-                not current_token
-                or current_uid != bind_user_id
-                or auth._token_hash(current_token) != expected_session_hash
-            ):
+            uid, digest = _bind_context(current_token)
+            if uid != bind_user_id or digest != expected_session_hash:
                 raise oauth.OAuthError("绑定会话已失效，请重新在账号页发起绑定")
-            conn.execute("BEGIN IMMEDIATE")
             try:
-                db.bind_identity(conn, provider, ident["sub"], bind_user_id, ident.get("email"))
-                conn.execute("COMMIT")
-            except BaseException:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
+                with conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    accounts.bind(conn, uid, digest, provider, ident["sub"], ident.get("email"))
+            except db.IdentityConflictError:
+                if redirect and auth.password_login_enabled():
+                    return RedirectResponse("/#bind-conflict", status_code=302)
                 raise
-            return RedirectResponse("/#account", status_code=302)
-
+            if redirect:
+                return RedirectResponse("/#account", status_code=302)
+            return JSONResponse({"state": "authorized", "bound": True})
         with conn:
-            user_id = oauth.resolve_identity(
-                conn, ident["sub"], ident["email"],
-                ident["email_verified"], ident.get("name"), provider=provider,
-            )
+            conn.execute("BEGIN IMMEDIATE")
+            result = accounts.external_login(conn, provider, ident["sub"], ident.get("email"),
+                                             ident.get("email_verified", False), ident.get("name"))
     finally:
         conn.close()
-
-    session_token = auth.create_session(user_id)
-    return RedirectResponse(
-        "/", status_code=302,
-        headers={"Set-Cookie": _set_cookie_header(session_token)},
-    )
+    return _external_response(*result, redirect=redirect)
 
 
 # ---------------------------------------------------------------------------
@@ -181,14 +233,13 @@ def oauth_google_start(bind: int = 0, token: str | None = Depends(token_from)) -
     if not oauth.google_configured():
         raise _not_found()
     bind_uid, shash = _bind_context(token) if bind else (None, None)
-    return RedirectResponse(
-        oauth.authorize_url(bind_user_id=bind_uid, session_hash=shash), status_code=302
-    )
+    return _start_redirect(oauth.authorize_url(bind_user_id=bind_uid, session_hash=shash))
 
 
 @router.get("/api/auth/callback/google")
 @unlocked
 def oauth_google_callback(
+    request: Request,
     code: str | None = None,
     state: str | None = None,
     error: str | None = None,
@@ -197,6 +248,7 @@ def oauth_google_callback(
     if not oauth.google_configured():
         raise _not_found()
 
+    _check_browser(request, state)
     detail = oauth.take_state_detail(state, provider=oauth.PROVIDER)
     if detail is None:
         raise oauth.OAuthError("登录状态已失效，请重新点一次登录")
@@ -225,14 +277,13 @@ def oauth_github_start(bind: int = 0, token: str | None = Depends(token_from)) -
     if not oauth_github.github_configured():
         raise _not_found()
     bind_uid, shash = _bind_context(token) if bind else (None, None)
-    return RedirectResponse(
-        oauth_github.authorize_url(bind_user_id=bind_uid, session_hash=shash), status_code=302
-    )
+    return _start_redirect(oauth_github.authorize_url(bind_user_id=bind_uid, session_hash=shash))
 
 
 @router.get("/api/auth/callback/github")
 @unlocked
 def oauth_github_callback(
+    request: Request,
     code: str | None = None,
     state: str | None = None,
     error: str | None = None,
@@ -241,6 +292,7 @@ def oauth_github_callback(
     if not oauth_github.github_configured():
         raise _not_found()
 
+    _check_browser(request, state)
     detail = oauth.take_state_detail(state, provider=oauth_github.PROVIDER)
     if detail is None:
         raise oauth.OAuthError("登录状态已失效，请重新点一次登录")
@@ -269,14 +321,13 @@ def oauth_wechat_start(bind: int = 0, token: str | None = Depends(token_from)) -
     if not oauth_wechat.wechat_configured():
         raise _not_found()
     bind_uid, shash = _bind_context(token) if bind else (None, None)
-    return RedirectResponse(
-        oauth_wechat.authorize_url(bind_user_id=bind_uid, session_hash=shash), status_code=302
-    )
+    return _start_redirect(oauth_wechat.authorize_url(bind_user_id=bind_uid, session_hash=shash))
 
 
 @router.get("/api/auth/callback/wechat")
 @unlocked
 def oauth_wechat_callback(
+    request: Request,
     code: str | None = None,
     state: str | None = None,
     current_token: str | None = Depends(token_from),
@@ -284,6 +335,7 @@ def oauth_wechat_callback(
     if not oauth_wechat.wechat_configured():
         raise _not_found()
 
+    _check_browser(request, state)
     detail = oauth.take_state_detail(state, provider=oauth_wechat.PROVIDER)
     if detail is None:
         raise oauth.OAuthError("登录状态已失效，请重新扫码")
@@ -344,37 +396,10 @@ def oauth_xhs_poll(
     if result["state"] != "authorized":
         return JSONResponse(result)
 
-    ident = result["identity"]
-    purpose = result["purpose"]
-    bind_uid = result["bindUserId"]
-    conn = db.connect(models.DB_PATH)
-    try:
-        if purpose == "bind":
-            current_uid = auth.session_user(token) if token else None
-            if not current_uid or current_uid != bind_uid:
-                raise oauth.OAuthError("绑定会话已失效，请重新发起扫码")
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                db.bind_identity(conn, oauth_xiaohongshu.PROVIDER, ident["sub"], bind_uid, None)
-                conn.execute("COMMIT")
-            except BaseException:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
-                raise
-            return JSONResponse({"state": "authorized", "bound": True})
-
-        with conn:
-            user_id = oauth.resolve_identity(
-                conn, ident["sub"], None, False, ident.get("name"),
-                provider=oauth_xiaohongshu.PROVIDER,
-            )
-    finally:
-        conn.close()
-
-    session_token = auth.create_session(user_id)
-    return JSONResponse(
-        {"state": "authorized", "ok": True, **auth.auth_status(session_token)},
-        headers={"Set-Cookie": _set_cookie_header(session_token)},
+    return _finish_oauth(
+        oauth_xiaohongshu.PROVIDER, result["identity"], redirect=False,
+        bind_user_id=result["bindUserId"] if result["purpose"] == "bind" else None,
+        expected_session_hash=shash, current_token=token,
     )
 
 
@@ -421,7 +446,7 @@ def sms_verify(
     bind_uid, shash = _bind_context(token) if body.purpose == "bind" else (None, None)
     conn = db.connect(models.DB_PATH)
     try:
-        user_id = sms_auth.verify_code(
+        result = sms_auth.verify_code(
             conn,
             body.challengeId,
             body.phone,
@@ -437,8 +462,4 @@ def sms_verify(
 
     if body.purpose == "bind":
         return JSONResponse({"ok": True, "bound": True})
-    session_token = auth.create_session(user_id)
-    return JSONResponse(
-        {"ok": True, **auth.auth_status(session_token)},
-        headers={"Set-Cookie": _set_cookie_header(session_token)},
-    )
+    return _external_response(*result)

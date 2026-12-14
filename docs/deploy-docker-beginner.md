@@ -7,12 +7,9 @@
 
 ## 先搞懂两件事
 
-### 1. 密码是什么？谁设置？
+### 1. 怎么创建账号？
 
-- **是你自己设置的一串文字**（不是系统自动生成账号）。
-- 写在服务器上的 `.env` 文件里。
-- 以后打开 `https://workout.25125.xyz`，页面会要你输入这串密码。
-- **只有你知道**；别人不知道就进不了、改不了计划。
+当前 Compose 默认开启用户名密码注册，站主口令入口关闭。个人密码由用户在网页设置。已有账号请沿用原登录方式，在「账号」页面添加用户名密码，以保留训练记录。
 
 ### 2. Docker 是干什么的？
 
@@ -89,35 +86,24 @@ sudo mkdir -p /opt/forgeboard
 
 ---
 
-## 第 3 步：自己设置密码（重要）
+## 第 3 步：配置账号注册
+
+首次部署且没有 `.env` 时，复制示例配置。已有部署保留原文件。
 
 ```bash
 cd /opt/forgeboard
-cp .env.example .env
+test -f .env || cp .env.example .env
 nano .env
 ```
 
-你会看到类似：
+检查以下配置。如果仅供个人使用，在完成首次注册并验证可以重新登录后，把 `open` 改为 `closed` 并执行 `docker compose up -d`。
 
-```
-FORGEBOARD_PASSWORD=请改成你的强密码
-```
-
-**改成只有你知道的强密码**，例如：
-
-```
-FORGEBOARD_PASSWORD=WoYaoJianShen2026!xK9
+```dotenv
+FORGEBOARD_PASSWORD_LOGIN_ENABLED=1
+FORGEBOARD_REGISTRATION_MODE=open
 ```
 
-保存：`Ctrl+O` 回车，退出：`Ctrl+X`。
-
-权限收紧一点：
-
-```bash
-chmod 600 .env
-```
-
-> 密码就是你自己设的这一串。没有「注册账号」，只有这一个密码。
+按 Ctrl+O、回车保存，再按 Ctrl+X 退出，执行 `chmod 600 .env`。普通用户的密码由用户在网页设置。Compose 默认关闭 `FORGEBOARD_PASSWORD` 对应的站主入口。
 
 ---
 
@@ -141,7 +127,7 @@ docker compose logs --tail=30
 
 ```
 ForgeBoard running at http://0.0.0.0:8765
-  auth: 密码已启用
+  auth: 需要登录
 ```
 
 本机测一下（在 VPS 上）：
@@ -186,7 +172,7 @@ sudo caddy reload --config /etc/caddy/Caddyfile
 ## 第 6 步：浏览器打开
 
 1. 打开：`https://workout.25125.xyz`
-2. 输入你在 `.env` 里设的密码
+2. 新用户在网页注册，已有用户通过原登录方式进入账号
 3. 能看到计划、能打卡，就成功了
 
 手机也可以直接打开同一个网址。
@@ -200,7 +186,7 @@ sudo caddy reload --config /etc/caddy/Caddyfile
 | 看日志 | `docker compose logs -f` |
 | 重启 | `docker compose restart` |
 | 停掉 | `docker compose down` |
-| 改密码 | 改 `.env` 里那一行 → `docker compose up -d` |
+| 改密码 | 登录后打开「账号」→「修改密码」 |
 | 更新代码 | 上传新代码后 → `docker compose up -d --build` |
 
 **训练数据**在 `data/forgeboard.db`（SQLite，事实源），一般**不要删**这个文件/目录。
@@ -229,24 +215,13 @@ curl -s http://127.0.0.1:8765/api/auth/status
 sudo systemctl status caddy
 ```
 
-### 没有登录框 / 说开放模式
+### 看不到注册入口
 
-`.env` 里密码没生效：
+检查 `.env` 的 `FORGEBOARD_PASSWORD_LOGIN_ENABLED` 和 `FORGEBOARD_REGISTRATION_MODE`。调整后运行 `docker compose up -d`。
 
-```bash
-cat /opt/forgeboard/.env
-docker compose up -d
-docker compose logs --tail=20
-# 应显示：auth: 密码已启用
-```
+### 忘记密码
 
-### 密码不对
-
-就是 `.env` 里那一串；改完要：
-
-```bash
-docker compose up -d
-```
+用已绑定的第三方身份或手机号验证登录，然后进入「账号」重置密码。更多详情见 [账号管理说明](../README.md#用户名头像和登录方式)。
 
 ### Cloudflare 代理
 

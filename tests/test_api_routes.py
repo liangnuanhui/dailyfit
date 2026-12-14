@@ -100,6 +100,18 @@ SPEC_TABLE: dict[tuple[str, str], str] = {
     ("GET", "/api/auth/oauth/xiaohongshu/poll"): FREE,
     ("POST", "/api/auth/sms/send"): FREE,
     ("POST", "/api/auth/sms/verify"): FREE,
+    ("POST", "/api/auth/password/check-username"): FREE,
+    ("POST", "/api/auth/password/register"): FREE,
+    ("POST", "/api/auth/password/login"): FREE,
+    ("POST", "/api/auth/signup/confirm"): FREE,
+    ("POST", "/api/auth/signup/cancel"): FREE,
+    ("POST", "/api/auth/username"): FREE,
+    ("POST", "/api/auth/unlink"): FREE,
+    ("POST", "/api/auth/avatar"): FREE,
+    ("POST", "/api/auth/avatar/reset"): FREE,
+    ("POST", "/api/auth/password/bind"): FREE,
+    ("POST", "/api/auth/password/change"): FREE,
+    ("POST", "/api/auth/password/reset"): FREE,
     ("GET", "/api/state"): FULL,                        # 6  是  全程锁 api/state
     ("GET", "/api/schedule"): FULL,                     # 7  是  全程锁 api/state
     ("GET", "/api/review/weeks"): FULL,                 # 8  是  全程锁 api/state

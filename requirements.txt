@@ -3,18 +3,19 @@
 # 解析环境：python:3.14-slim-bookworm
 #   digest sha256:9ab8d9c8514b44f90cf0029dd42fdd7e9e211e639c8b995304cc04568dee900f
 #   （镜像内 PYTHON_VERSION=3.14.7，与本机 / CI / 生产三边一致）
-# 解析日期：2026-09-08
+# 原始解析日期：2026-09-08
+# 2026-12-14 账号功能增补 Argon2 与 Pillow，验证过 Python 3.14 Linux x86_64 的二进制依赖解析。
 #
 # 重新生成（必须在同一个基础镜像里跑，不许在本机 .venv 里 pip freeze——
 # venv 里 freeze 出来的是「开发时装了什么」，不是「生产镜像里解析出什么」）：
 #
 #   docker run --rm python:3.14-slim-bookworm sh -c \
-#     "pip install --quiet fastapi 'uvicorn[standard]' && pip freeze"
+#     "pip install --quiet fastapi 'uvicorn[standard]' argon2-cffi Pillow && pip freeze"
 #
 # 本机没有 docker，有 Apple `container` CLI，同一条命令换个前缀即可：
 #
 #   container run --rm python:3.14-slim-bookworm sh -c \
-#     "pip install --quiet fastapi 'uvicorn[standard]' && pip freeze"
+#     "pip install --quiet fastapi 'uvicorn[standard]' argon2-cffi Pillow && pip freeze"
 #
 # 2026-09-08 在两个独立环境各解析一次（本机 Apple container、VPS 的 docker，
 # 后者就是构建生产镜像的那台机器），两边拉到的基础镜像 digest 相同，
@@ -26,11 +27,18 @@
 # 没有任何一次测试跑在那个组合上。要升级就整份重新解析、跑一遍测试、单独提交，
 # 这样 git 里能看见「底座变了」，而不是某天早上悄悄变了。
 #
-# 直接依赖只有两个（其余 17 个都是它们拖进来的）：
+# 直接依赖：
+#   Pillow              —— 头像校验与缩放
+#   argon2-cffi         —— 用户密码哈希
 #   fastapi              —— HTTP 层
 #   uvicorn[standard]    —— ASGI 服务器；[standard] 带来 uvloop / httptools /
 #                           watchfiles / websockets / python-dotenv / PyYAML
 
+argon2-cffi==25.1.0
+argon2-cffi-bindings==25.1.0
+cffi==2.0.0
+pycparser==3.0
+pillow==13.0.0
 annotated-doc==0.0.5
 annotated-types==0.8.0
 anyio==4.15.1

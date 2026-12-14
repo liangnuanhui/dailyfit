@@ -27,7 +27,7 @@ from typing import Any
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
-from app import auth, db
+from app import accounts, auth, db
 
 PROVIDER = "phone"
 _BJ_TZ = timezone(timedelta(hours=8))
@@ -355,8 +355,8 @@ def verify_code(
     user_id: str | None = None,
     session_hash: str | None = None,
     now: float | None = None,
-) -> str:
-    """核验短信验证码并一次性消费挑战，返回落地的 `user_id`。"""
+) -> tuple[str | None, str | None]:
+    """一次性消费挑战并绑定或签发会话、待确认凭证。"""
     if purpose not in ("login", "bind"):
         raise SmsAuthError("不支持的短信用途")
     clean_code = (code or "").strip()
@@ -428,16 +428,12 @@ def verify_code(
 
         if purpose == "bind":
             assert user_id is not None
-            db.bind_identity(conn, PROVIDER, phone, user_id, None)
-            target_uid = user_id
+            accounts.bind(conn, user_id, session_hash, PROVIDER, phone)
+            result = (None, None)
         else:
-            from app import oauth
-
-            target_uid = oauth.resolve_identity(
-                conn, phone, None, False, mask_phone(phone), provider=PROVIDER
-            )
+            result = accounts.external_login(conn, PROVIDER, phone, name=mask_phone(phone))
         conn.execute("COMMIT")
-        return target_uid
+        return result
     except BaseException:
         if conn.in_transaction:
             conn.execute("ROLLBACK")
