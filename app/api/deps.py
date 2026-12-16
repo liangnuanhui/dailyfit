@@ -83,6 +83,15 @@ def token_from(request: Request) -> str | None:
     return request.cookies.get(auth.COOKIE_NAME)
 
 
+def bearer_token_from(request: Request) -> str | None:
+    scheme, _, token = request.headers.get("authorization", "").strip().partition(" ")
+    if scheme.lower() != "bearer":
+        return None
+    token = token.strip()
+    prefix, _, value = token.partition(" ")
+    return value.strip() if prefix.lower() == "bearer" else token
+
+
 def require_auth(request: Request) -> str:
     """挂在需要登录的 router 上：`APIRouter(dependencies=[Depends(require_auth)])`。
 
@@ -101,9 +110,8 @@ def require_auth(request: Request) -> str:
     user_id = auth.session_user(token_from(request))
     if user_id is not None:
         return user_id
-    auth_header = request.headers.get("authorization") or ""
-    if auth_header.lower().startswith("bearer ") and not request.url.path.startswith("/api/integrations/"):
-        raw = auth_header[7:].strip()
+    raw = bearer_token_from(request)
+    if raw and not request.url.path.startswith("/api/integrations/"):
         with contextlib.closing(db.connect(Path(models.DB_PATH))) as conn:
             resolved = webhooks.resolve_api_token(conn, raw)
         if resolved is not None:

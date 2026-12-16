@@ -48,11 +48,20 @@ def test_read_token_cannot_write_and_read_write_token_can_manage_plan():
         read_headers = {"Authorization": f"Bearer {read_token['token']}"}
         assert srv.request("GET", "/api/agent/today", headers=read_headers)[0] == 200
         assert srv.request("GET", "/api/state", headers=read_headers)[0] == 200
+        duplicate_prefix = {"Authorization": f"Bearer bEaReR {read_token['token']}"}
+        assert srv.request("GET", "/api/agent/today", headers=duplicate_prefix)[0] == 200
+        assert srv.request("GET", "/api/state", headers=duplicate_prefix)[0] == 200
 
         status, body = srv.request(
             "PATCH", "/api/settings", {"scheduleMode": "sequential"}, headers=read_headers
         )
         assert status == 403, (status, body)
+        assert srv.request(
+            "PATCH", "/api/settings", {"scheduleMode": "sequential"}, headers=duplicate_prefix
+        )[0] == 403
+        invalid = {"Authorization": "Bearer Bearer df_invalid_token"}
+        assert srv.request("GET", "/api/agent/today", headers=invalid)[0] == 401
+        assert srv.request("GET", "/api/state", headers=invalid)[0] == 401
 
         rw_headers = {"Authorization": f"Bearer {rw_token['token']}"}
         status, body = srv.request(

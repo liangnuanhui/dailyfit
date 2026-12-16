@@ -13,7 +13,7 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app import db, models
-from app.api.deps import require_auth, store_guard, unlocked
+from app.api.deps import bearer_token_from, require_auth, store_guard, unlocked
 from app.coach import generate_weekly_review
 from app.exercises import recommend_for_muscles
 from app.metrics import list_body_metrics, normalize_modules
@@ -54,10 +54,9 @@ class PreviewRestIn(BaseModel):
 
 
 def _require_bearer_token(request: Request) -> dict[str, Any]:
-    auth_header = request.headers.get("authorization") or ""
-    if not auth_header.lower().startswith("bearer "):
+    raw = bearer_token_from(request)
+    if not raw:
         raise HTTPException(status_code=401, detail="缺少 Bearer Token")
-    raw = auth_header[7:].strip()
     with contextlib.closing(db.connect(Path(models.DB_PATH))) as conn:
         resolved = resolve_api_token(conn, raw)
     if resolved is None:
