@@ -108,7 +108,19 @@
     }
     .owner-login[open] summary::after { transform: translateY(2px) rotate(225deg); }
     .owner-login form { margin-top: 4px; }
-    .demo-entry { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); text-align: center; }
+    .demo-entry { margin-bottom: 16px; }
+    .demo-entry .btn {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      min-height: 48px; padding-inline: 14px; border-radius: 12px;
+      background: var(--acid-dim); color: var(--acid);
+    }
+    .demo-divider {
+      display: flex; align-items: center; gap: 10px;
+      margin: 14px 0 0; color: var(--muted); font-size: 12px;
+    }
+    .demo-divider::before, .demo-divider::after {
+      content: ""; flex: 1; height: 1px; background: var(--line);
+    }
     .demo-banner {
       display: none; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
       margin-bottom: 14px; padding: 10px 14px; border-radius: 12px;
@@ -146,6 +158,12 @@
       </div>
       <h1 id="login-title" tabindex="-1">登录或注册</h1>
       <p class="login-intro">验证成功后将自动创建账号。<a href="/about.html">了解 DailyFit</a></p>
+      <div class="demo-entry">
+        <button class="btn ghost login-submit" type="button" id="enter-demo-btn">
+          先逛逛，免登录体验 <span aria-hidden="true">→</span>
+        </button>
+        <p class="demo-divider">或登录保存记录</p>
+      </div>
       <div id="credential-panel"></div>
       <div class="login-providers" id="login-providers"></div>
       <details class="owner-login" id="owner-login" hidden>
@@ -160,9 +178,6 @@
           <p class="login-feedback" id="login-error" role="alert"></p>
         </form>
       </details>
-      <div class="demo-entry">
-        <button class="btn ghost login-submit" type="button" id="enter-demo-btn">先体验演示数据（免登录）</button>
-      </div>
     </main>
   </div>
 
@@ -213,8 +228,8 @@
         <span id="banner-today">—</span>
       </div>
       <div class="demo-banner" id="demo-banner" role="status">
-        <span>当前为 <b>演示模式</b>（只读体验数据），不会保存到服务器。</span>
-        <button class="btn primary" type="button" id="exit-demo-btn">登录保存自己的记录</button>
+        <span>正在体验示例计划，登录后可保存自己的记录。</span>
+        <button class="btn primary" type="button" id="exit-demo-btn">登录或注册</button>
       </div>
 
       <section class="view active" id="view-today"></section>
