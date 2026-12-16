@@ -132,6 +132,7 @@ def test_webhook_hmac_signing_and_envelope():
 def test_webhook_and_api_token_crud_and_schema_v6():
     assert "workout.completed" in ALLOWED_WEBHOOK_EVENTS
     assert "read" in ALLOWED_TOKEN_SCOPES
+    assert "read_write" in ALLOWED_TOKEN_SCOPES
 
     with tempfile.TemporaryDirectory() as tmp:
         db_path = Path(tmp) / "test_v6.sqlite3"

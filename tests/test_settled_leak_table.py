@@ -271,6 +271,8 @@ LEAK_TABLE: dict[tuple[str, str], list[Probe]] = {
         Probe("今日训练", "GET", "/api/agent/today", headers=_agent_headers)],
     ("GET", "/api/agent/summary"): [
         Probe("训练摘要", "GET", "/api/agent/summary", headers=_agent_headers)],
+    ("GET", "/api/agent/skill.md"): [
+        Probe("Agent 接入说明", "GET", "/api/agent/skill.md")],
     ("POST", "/api/agent/preview/rest"): [
         Probe("预览休息日", "POST", "/api/agent/preview/rest", {"date": FUTURE},
               headers=_agent_headers)],

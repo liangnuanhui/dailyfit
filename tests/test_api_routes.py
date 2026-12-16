@@ -155,6 +155,7 @@ SPEC_TABLE: dict[tuple[str, str], str] = {
     ("DELETE", "/api/integrations/tokens/{token_id}"): FULL,
     ("GET", "/api/agent/today"): FREE,
     ("GET", "/api/agent/summary"): FREE,
+    ("GET", "/api/agent/skill.md"): FREE,
     ("POST", "/api/agent/preview/rest"): FREE,
 }
 

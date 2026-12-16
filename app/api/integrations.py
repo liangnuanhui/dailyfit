@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app import db, models
@@ -157,6 +158,59 @@ def remove_token(
         if not revoked:
             raise HTTPException(status_code=404, detail="API Token 不存在或已吊销")
         return {"revoked": True, "tokens": list_api_tokens(conn, user_id)}
+
+
+@router.get("/api/agent/skill.md")
+@unlocked
+def agent_skill_doc(request: Request) -> PlainTextResponse:
+    """公开的 Agent Skill 接入说明文档（不含任何个人数据）。"""
+    base = str(request.base_url).rstrip("/")
+    doc = f"""# DailyFit Agent Skill
+
+你是用户的 DailyFit 居家跟练助手。用户已向你提供专属授权口令（Bearer Token），你可以用它帮用户查看训练计划、导入片单、调整排课或打卡。
+
+## 鉴权方式
+
+所有需要身份验证的请求都在 HTTP Header 中携带：
+
+```
+Authorization: Bearer <用户的专属口令>
+```
+
+服务地址：`{base}`
+
+## 常用读取接口
+
+- `GET {base}/api/agent/today` — 获取今日排课、目标肌群、热身与拉伸建议
+- `GET {base}/api/agent/summary` — 获取近期训练统计、肌群分布和周报点评
+- `GET {base}/api/state` — 获取完整课表、片库、跟练设置与复盘数据（含片单 ID、视频 ID、设置与每日安排）
+- `GET {base}/api/library/starters` — 查看精选入门片单目录（公开）
+- `POST {base}/api/agent/preview/rest` — 试算某天休息对未来 7 天排课的影响（`{{"date": "YYYY-MM-DD"}}`，不落盘）
+
+## 写入接口（需具备读写权限的口令）
+
+### 1. 导入片单
+- 精选入门片单：`POST {base}/api/library/starters/{{starter_id}}/import`（自动导入并开启跟练）
+- YouTube / 常规视频链接：先调用 `POST {base}/api/parse`，Body `{{"url": "<视频或片单链接>", "intent": "library"}}` 获取 `videos` 与 `playlist`，再调用 `POST {base}/api/library/import`，Body `{{"videos": videos, "playlist": playlist}}` 保存到片库。新片单默认不跟练，需要跟练时再调用 `PATCH {base}/api/playlists/{{pid}}`，Body `{{"following": true}}`。
+- B 站合集/视频：同样先调用 `POST {base}/api/parse` 且 `intent` 为 `"library"` 获取预览与 `previewToken`，再调用 `POST {base}/api/library/bili-import`（如整份导入：`{{"scope": "full", "previewToken": "<预览返回的 previewToken>"}}`；单集：`{{"scope": "single", "previewToken": "<previewToken>"}}`）。
+
+### 2. 调整排课与设置
+- 调整片单的跟练开关、取消勾选、短名或手动顺序：`PATCH {base}/api/playlists/{{pid}}`，可传 `following`、`excluded`、`displayName`、`order`
+- 调整片单轮转顺序或排课模式：`PATCH {base}/api/settings`，如 `{{"playlistOrder": ["yt:片单A", "yt:片单B"], "scheduleMode": "rotate"}}`（`rotate` 为轮流练，`sequential` 为练完一套再下一套）
+- 交换两天课程：`POST {base}/api/days/swap`，Body `{{"dateA": "YYYY-MM-DD", "dateB": "YYYY-MM-DD"}}`
+- 把某天课程插入到另一天：`POST {base}/api/days/insert`，Body `{{"from": "YYYY-MM-DD", "to": "YYYY-MM-DD"}}`
+- 设置某天休息/备注/并课/调整当天内容：`PATCH {base}/api/days/{{YYYY-MM-DD}}`，常用字段 `status`（`"rest"` 或 `"planned"`）、`restReason`、`courseCount`（1–10）、`note`、`rpe`（1–5）、`overrideVideo`、`extras`、`addExtra`、`restoreAuto`
+- 完成打卡：`POST {base}/api/days/complete`，Body `{{"date": "YYYY-MM-DD"}}`
+- 取消打卡或更新打卡状态：`PATCH {base}/api/days/{{YYYY-MM-DD}}`，Body `{{"completed": false}}`
+
+## 安全与协作约定
+
+1. 只操作属于当前授权用户的训练数据，不尝试修改账号安全或集成配置。
+2. 历史已固定的日期受系统保护，计划类修改会返回 `409`；遇到冲突时向用户说明，不要反复重试覆盖。
+3. 调整排课、加片单或打卡前先向用户说明将产生的影响，得到确认后再写入。
+4. 不要在公开渠道展示或泄露用户的授权口令。
+"""
+    return PlainTextResponse(doc, media_type="text/markdown; charset=utf-8")
 
 
 @router.get("/api/agent/today")

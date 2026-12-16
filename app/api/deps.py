@@ -57,12 +57,14 @@ import 就是这个形状）。
 
 from __future__ import annotations
 
+import contextlib
 import functools
+from pathlib import Path
 from typing import Any, Callable, TypeVar
 
 from fastapi import HTTPException, Request
 
-from app import auth
+from app import auth, db, models, webhooks
 from app.models import store_lock
 
 F = TypeVar("F", bound=Callable[..., Any])
@@ -99,6 +101,15 @@ def require_auth(request: Request) -> str:
     user_id = auth.session_user(token_from(request))
     if user_id is not None:
         return user_id
+    auth_header = request.headers.get("authorization") or ""
+    if auth_header.lower().startswith("bearer ") and not request.url.path.startswith("/api/integrations/"):
+        raw = auth_header[7:].strip()
+        with contextlib.closing(db.connect(Path(models.DB_PATH))) as conn:
+            resolved = webhooks.resolve_api_token(conn, raw)
+        if resolved is not None:
+            if request.method in ("GET", "HEAD", "OPTIONS") or resolved.get("scope") == "read_write":
+                return str(resolved["userId"])
+            raise HTTPException(403, {"error": "当前 API Token 为只读权限，无法修改数据"})
     raise HTTPException(401, {"error": "未登录", "authRequired": True})
 
 

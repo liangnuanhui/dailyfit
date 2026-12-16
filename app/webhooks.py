@@ -18,7 +18,7 @@ ALLOWED_WEBHOOK_EVENTS: tuple[str, ...] = (
     "round.completed",
 )
 
-ALLOWED_TOKEN_SCOPES: tuple[str, ...] = ("read",)
+ALLOWED_TOKEN_SCOPES: tuple[str, ...] = ("read", "read_write")
 
 _BLOCKED_HOSTNAMES = frozenset(
     {

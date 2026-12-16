@@ -70,6 +70,7 @@
     webhooks: null,
     apiTokens: null,
     lastSecretBanner: null,
+    agentPrompt: null,
   };
 
   const DEFAULT_MODULES = {
@@ -981,6 +982,7 @@
       state.webhooks = null;
       state.apiTokens = null;
       state.lastSecretBanner = null;
+      state.agentPrompt = null;
       showLogin(false);
       syncCalToToday();
       render();
@@ -1000,6 +1002,7 @@
     state.webhooks = null;
     state.apiTokens = null;
     state.lastSecretBanner = null;
+    state.agentPrompt = null;
     $("#demo-banner")?.classList.remove("show");
     window.DailyFitTimer?.setVisible(false);
     checkAuthAndLoad();
@@ -4921,11 +4924,35 @@
     $("#coach-refresh-btn", mount)?.addEventListener("click", () => renderCoachCard(true));
   }
 
+  async function copyTextToClipboard(text) {
+    if (!text) return false;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {}
+    try {
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      const ok = document.execCommand("copy");
+      area.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+
   async function renderIntegrationsCard(force = false) {
     const mount = $("#account-integrations");
     if (!mount) return;
     if (force || state.webhooks === null || state.apiTokens === null) {
-      mount.innerHTML = `<div class="card"><h2>自动化集成与只读 API</h2><p class="review-empty">加载中…</p></div>`;
+      mount.innerHTML = `<div class="card"><h2>AI 助手接入</h2><p class="review-empty">加载中…</p></div>`;
       try {
         const [whRes, tokRes] = await Promise.all([
           api("/api/integrations/webhooks"),
@@ -4934,11 +4961,40 @@
         state.webhooks = Array.isArray(whRes.webhooks) ? whRes.webhooks : [];
         state.apiTokens = Array.isArray(tokRes.tokens) ? tokRes.tokens : [];
       } catch (e) {
-        mount.innerHTML = `<div class="card"><h2>自动化集成与只读 API</h2><p class="review-empty">${escapeHtml(e.message)}</p></div>`;
+        mount.innerHTML = `<div class="card"><h2>AI 助手接入</h2><p class="review-empty">${escapeHtml(e.message)}</p></div>`;
         return;
       }
     }
     if (!document.contains(mount)) return;
+    const agentTokens = state.apiTokens.filter((t) => t.scope === "read_write");
+    const agentOn = agentTokens.length > 0;
+    const origin = window.location.origin || "";
+    function buildAgentPrompt(rawToken) {
+      return [
+        "请帮我接入 DailyFit 居家跟练账号，并按下面的规则管理我的训练：",
+        "",
+        `1. 先阅读并遵守接入说明：${origin}/api/agent/skill.md`,
+        `2. 每次请求在 Header 中携带授权口令：Authorization: Bearer ${rawToken}`,
+        "3. 你可以帮我查看今日训练安排和训练回顾，也可以导入片单、调整后续排课和打卡。修改前请先向我确认。",
+        "",
+        "收到后请回复“已接入”，并告诉我今天练什么。",
+      ].join("\n");
+    }
+    async function createAgentToken() {
+      const res = await api("/api/integrations/tokens", {
+        method: "POST",
+        body: JSON.stringify({ name: "AI 助手", scope: "read_write" }),
+      });
+      if (Array.isArray(res.tokens)) state.apiTokens = res.tokens;
+      if (res.token?.token) state.agentPrompt = buildAgentPrompt(res.token.token);
+      return res;
+    }
+    async function revokeTokenIds(ids) {
+      for (const id of ids) {
+        await api(`/api/integrations/tokens/${encodeURIComponent(id)}`, { method: "DELETE" });
+        state.apiTokens = state.apiTokens.filter((t) => t.id !== id);
+      }
+    }
     const banner = state.lastSecretBanner
       ? `<div style="margin:10px 0 14px;padding:12px;border-radius:10px;border:1px solid var(--acid);background:rgba(198,255,61,.08)">
           <div style="font-size:12px;font-weight:600;color:var(--acid);margin-bottom:4px">${escapeHtml(state.lastSecretBanner.title)}（仅展示一次，请立即保存）</div>
@@ -4968,47 +5024,124 @@
             (t) => `<div class="fact-row" style="gap:8px;align-items:center">
               <div style="min-width:0">
                 <strong class="fact-name">${escapeHtml(t.name)}</strong>
-                <div style="font-size:12px;color:var(--muted);margin-top:2px">前缀 ${escapeHtml(t.prefix || "")}… · 权限 ${escapeHtml(t.scope || "read")}</div>
+                <div style="font-size:12px;color:var(--muted);margin-top:2px">前缀 ${escapeHtml(t.prefix || "")}… · 权限 ${t.scope === "read_write" ? "读写" : "只读"}</div>
               </div>
               <button class="btn ghost" type="button" data-del-tok="${escapeHtml(t.id)}">吊销</button>
             </div>`
           )
           .join("")
-      : `<p class="review-empty">尚未创建只读 API Token。</p>`;
+      : `<p class="review-empty">尚未创建 API Token。</p>`;
+    const promptHtml = agentOn
+      ? state.agentPrompt
+        ? `<div class="agent-prompt-box">
+            <div class="agent-prompt-top">
+              <span class="agent-prompt-label">复制下面这段口令发送给你的 AI 助手</span>
+              <button class="btn" type="button" id="agent-copy-prompt">复制口令</button>
+            </div>
+            <pre class="agent-prompt-text" id="agent-prompt-text">${escapeHtml(state.agentPrompt)}</pre>
+            <div class="agent-prompt-foot">
+              <span>口令相当于授权钥匙。如果不再使用，或想换成另一个助手，点击“重新生成口令”，旧口令会立即失效。</span>
+              <button class="btn ghost" type="button" id="agent-rotate-token">重新生成口令</button>
+            </div>
+          </div>`
+        : `<div class="agent-prompt-box agent-prompt-empty">
+            <div class="agent-prompt-top">
+              <span class="agent-prompt-label">已开启。为保护安全，完整口令只在生成时显示一次</span>
+              <button class="btn" type="button" id="agent-rotate-token">重新生成口令并复制</button>
+            </div>
+            <p class="agent-prompt-desc">点击后会生成新口令，之前的旧口令立即失效。生成后即可复制完整口令发给你的 AI 助手。</p>
+          </div>`
+      : `<p class="agent-prompt-closed">开启后，这里会生成一段可直接复制的口令，里面已经包含接入规则和你的专属授权。把它发送给你的 AI 助手即可开始使用。</p>`;
     mount.innerHTML = `<div class="card">
-      <h2>自动化集成与只读 API</h2>
-      <p style="color:var(--muted);font-size:13px">配置 HTTPS Webhook 推送训练事件，或签发只读 Bearer Token 供外部脚本/Agent 查询 <code>/api/agent/today</code>。</p>
-      ${banner}
-      <div style="margin-top:14px">
-        <h3 style="margin:0 0 8px;font-size:14px">Webhook 订阅</h3>
-        ${whHtml}
-        <form id="wh-create-form" style="margin-top:10px;display:grid;gap:8px">
-          <input id="wh-url-input" type="url" placeholder="https://example.com/hook" required />
-          <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted)">
-            <label><input type="checkbox" name="wh-ev" value="workout.completed" checked /> workout.completed</label>
-            <label><input type="checkbox" name="wh-ev" value="streak.milestone" checked /> streak.milestone</label>
-            <label><input type="checkbox" name="wh-ev" value="round.completed" /> round.completed</label>
+      <div class="agent-connect-head">
+        <div>
+          <h2>让 AI 助手帮我管理训练</h2>
+          <p>开启后，把生成的口令发给你的 AI 助手，就可以让它查看训练安排、导入片单、调整后续排课或打卡。</p>
+        </div>
+        <label class="agent-switch">
+          <span id="agent-switch-state">${agentOn ? "已开启" : "未开启"}</span>
+          <input id="agent-toggle" type="checkbox" role="switch" ${agentOn ? "checked" : ""} />
+          <span class="agent-switch-track"></span>
+        </label>
+      </div>
+      ${promptHtml}
+      <details class="agent-advanced"${state.lastSecretBanner ? " open" : ""}>
+        <summary>高级选项（面向开发者）</summary>
+        <div class="agent-advanced-body">
+          <div class="agent-advanced-block">
+            <h3>Webhook 通知</h3>
+            <p class="agent-advanced-desc">在训练完成后自动通知另一个服务或自动化工具。</p>
+            ${banner}
+            ${whHtml}
+            <form id="wh-create-form" style="margin-top:10px;display:grid;gap:8px">
+              <input id="wh-url-input" type="url" placeholder="https://example.com/hook" required />
+              <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted)">
+                <label><input type="checkbox" name="wh-ev" value="workout.completed" checked /> workout.completed</label>
+                <label><input type="checkbox" name="wh-ev" value="streak.milestone" checked /> streak.milestone</label>
+                <label><input type="checkbox" name="wh-ev" value="round.completed" /> round.completed</label>
+              </div>
+              <div><button class="btn" type="submit">添加 Webhook</button></div>
+            </form>
           </div>
-          <div><button class="btn" type="submit">添加 Webhook</button></div>
-        </form>
-      </div>
-      <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--line)">
-        <h3 style="margin:0 0 8px;font-size:14px">只读 API Token</h3>
-        ${tokHtml}
-        <form id="tok-create-form" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
-          <input id="tok-name-input" type="text" placeholder="Token 名称（如 Raycast / Shortcuts）" maxlength="60" required style="flex:1;min-width:180px" />
-          <button class="btn" type="submit">生成只读 Token</button>
-        </form>
-      </div>
+          <div class="agent-advanced-block">
+            <h3>手动配置 API Token</h3>
+            <p class="agent-advanced-desc">用于 Raycast、快捷指令或自建脚本等需要单独填写 Token 的场景。</p>
+            ${tokHtml}
+            <form id="tok-create-form" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+              <input id="tok-name-input" type="text" placeholder="Token 名称（如 Raycast / Shortcuts）" maxlength="60" required style="flex:1;min-width:180px" />
+              <button class="btn" type="submit">生成只读 Token</button>
+            </form>
+          </div>
+        </div>
+      </details>
     </div>`;
 
-    $("#int-copy-secret", mount)?.addEventListener("click", async () => {
+    $("#agent-toggle", mount)?.addEventListener("change", async (e) => {
+      const toggle = e.currentTarget;
+      toggle.disabled = true;
       try {
-        await navigator.clipboard.writeText(state.lastSecretBanner?.value || "");
-        toast("已复制到剪贴板");
-      } catch {
-        toast("请手动复制");
+        const current = state.apiTokens.filter((t) => t.scope === "read_write");
+        if (toggle.checked) {
+          if (!current.length) {
+            await createAgentToken();
+            toast("已开启，复制口令发给你的 AI 助手即可");
+          }
+        } else {
+          state.agentPrompt = null;
+          await revokeTokenIds(current.map((t) => t.id));
+          toast("已关闭授权，原口令已失效");
+        }
+        await renderIntegrationsCard(true);
+      } catch (err) {
+        toggle.disabled = false;
+        toast(err.message || "操作失败，请重试");
+        await renderIntegrationsCard(true);
       }
+    });
+    $("#agent-copy-prompt", mount)?.addEventListener("click", async () => {
+      const ok = await copyTextToClipboard(state.agentPrompt || "");
+      toast(ok ? "已复制，发给你的 AI 助手即可" : "请手动选中文字复制");
+    });
+    $("#agent-rotate-token", mount)?.addEventListener("click", async () => {
+      const btn = $("#agent-rotate-token", mount);
+      if (btn) btn.disabled = true;
+      try {
+        const oldIds = state.apiTokens.filter((t) => t.scope === "read_write").map((t) => t.id);
+        state.agentPrompt = null;
+        const res = await createAgentToken();
+        const newId = res.token?.id;
+        await revokeTokenIds(oldIds.filter((id) => id !== newId));
+        toast(oldIds.length ? "新口令已生成，旧口令已失效" : "新口令已生成");
+        await renderIntegrationsCard(true);
+      } catch (err) {
+        if (btn) btn.disabled = false;
+        toast(err.message || "生成失败，请重试");
+        await renderIntegrationsCard(true);
+      }
+    });
+    $("#int-copy-secret", mount)?.addEventListener("click", async () => {
+      const ok = await copyTextToClipboard(state.lastSecretBanner?.value || "");
+      toast(ok ? "已复制到剪贴板" : "请手动复制");
     });
     $("#int-close-secret", mount)?.addEventListener("click", () => {
       state.lastSecretBanner = null;
