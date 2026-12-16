@@ -100,14 +100,15 @@
   margin: 0 auto;
 }
 
-.dfv-body-outline {
-  fill: color-mix(in srgb, var(--dfv-muted) 10%, transparent);
-  stroke: var(--dfv-line-strong);
-  stroke-width: 1.2;
+.dfv-body-outline, .dfv-anatomy-lines {
+  stroke: color-mix(in srgb, var(--dfv-muted) 72%, transparent);
+  stroke-width: .75;
   stroke-linejoin: round;
   stroke-linecap: round;
+  pointer-events: none;
 }
-
+.dfv-body-outline { fill: color-mix(in srgb, var(--dfv-muted) 12%, var(--dfv-card)); }
+.dfv-anatomy-lines { fill: none; stroke-width: .55; }
 .dfv-body-view-label {
   fill: var(--dfv-faint);
   font-size: 9.5px;
@@ -176,6 +177,7 @@
 }
 
 .dfv-cardio-pulse {
+  pointer-events: none;
   fill: none;
   stroke: var(--dfv-muted);
   stroke-width: 1.4;
@@ -194,6 +196,19 @@
 
 .dfv-body-svg[data-mode="untrained"] .dfv-cardio-group[data-active="true"] .dfv-cardio-pulse {
   stroke: var(--dfv-ember-text);
+}
+
+.dfv-body-svg[data-mode] :is(.dfv-body-front, .dfv-body-back) .dfv-muscle-path {
+  stroke: var(--dfv-card);
+  stroke-width: .48;
+  stroke-dasharray: none;
+}
+.dfv-body-svg[data-mode] .dfv-muscle-path[data-muscle].is-highlighted {
+  stroke: var(--dfv-text);
+  stroke-width: 1;
+}
+.dfv-body-svg[data-mode="volume"] .dfv-cardio-badge[data-level="4"] ~ .dfv-cardio-pulse {
+  stroke: var(--cta-text, #14160d);
 }
 
 .dfv-tabs {

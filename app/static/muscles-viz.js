@@ -140,37 +140,42 @@
     return isNaN(d.getTime()) ? null : d;
   }
 
-  var FRONT_MUSCLE_PATHS = [
-    { muscle: 'shoulders', d: 'M34 39 C26 40 22 46 21 55 L29 56 C30 50 32 46 37 45 Z' },
-    { muscle: 'shoulders', d: 'M66 39 C74 40 78 46 79 55 L71 56 C70 50 68 46 63 45 Z' },
-    { muscle: 'chest', d: 'M36 45 L49 45 L49 62 C43 63 36 60 33 55 C33 50 34 47 36 45 Z' },
-    { muscle: 'chest', d: 'M64 45 L51 45 L51 62 C57 63 64 60 67 55 C67 50 66 47 64 45 Z' },
-    { muscle: 'arms', d: 'M21 57 L29 58 L26 84 L19 83 Z' },
-    { muscle: 'arms', d: 'M79 57 L71 58 L74 84 L81 83 Z' },
-    { muscle: 'arms', d: 'M19 86 L25 87 L21 112 L15 110 Z' },
-    { muscle: 'arms', d: 'M81 86 L75 87 L79 112 L85 110 Z' },
-    { muscle: 'core', d: 'M37 64 L63 64 L60 99 C54 103 46 103 40 99 Z' },
-    { muscle: 'quads', d: 'M35 103 L48 106 L46 146 L35 145 C32 132 32 116 35 103 Z' },
-    { muscle: 'quads', d: 'M65 103 L52 106 L54 146 L65 145 C68 132 68 116 65 103 Z' },
-    { muscle: 'calves', d: 'M36 151 L45 151 L43 185 L37 185 Z' },
-    { muscle: 'calves', d: 'M64 151 L55 151 L57 185 L63 185 Z' }
-  ];
+  // Draw one side in a 100 × 198 view, then mirror across the spine.
+  var SILHOUETTE = 'M50 5 C43 5 40 10 41 17 Q39 16 41 22 L42 23 Q43 26 44 27 L43 32 Q40 35 30 37 Q21 39 21 52 Q17 59 17 67 C12 74 13 81 9 89 L5 94 L3 99 Q4 101 7 97 L6 104 L9 107 L12 104 L14 92 Q21 82 24 71 Q29 66 31 56 Q36 66 35 76 L34 83 Q29 96 29 109 Q29 117 32 131 L32 141 C28 153 33 165 34 179 L33 185 L28 191 Q27 194 30 194 L40 194 Q42 193 41 188 L40 180 C41 168 47 160 44 146 L44 137 Q48 127 49 110 L50 105';
+  var HAND_LINES = 'M9 95 L7 98 M8 104 L9 100 M10 105 L11 101';
+  var FRONT = {
+    shoulders: 'M34 37 Q22 38 21 53 Q29 51 30 47 Z',
+    chest: 'M49.5 42 Q43 39 34 40 Q32 47 29 50 C35 52 36 59 46 57 Q50 56 49.5 51 Z',
+    arms: 'M29 51 Q21 52 20 59 L19 69 Q27 66 29 51 Z M30 54 Q30 64 23 69 Q28 60 30 54 Z M18 69 Q13 76 11 89 L14 90 Q21 80 23 70 Q20 73 17 80 Z',
+    core: 'M49.5 58 Q44 58 41 60 L42 66 Q46 64 49.5 65 Z M49.5 66 Q45 65 42 67 L42 73 L49.5 72 Z M49.5 73 L42 74 L42 80 L49.5 81 Z M49.5 82 L42 81 Q44 93 49.5 98 Z M32 54 L40 59 L41 74 L36 68 Z M36 70 L41 76 L43 88 L35 82 Z',
+    quads: 'M34 87 C28 103 29 117 34 131 Q31 113 36 99 Z M35 91 C39 103 45 111 38 131 C33 124 32 111 35 91 Z M37 92 L49 104 Q49 117 43 125 Q45 109 37 92 Z M44 117 Q46 138 40 134 Q39 130 44 117 Z',
+    calves: 'M33 142 Q28 153 36 179 Q33 160 37 145 Z M39 145 L43 142 Q46 159 39 173 Z'
+  };
+  var BACK = {
+    shoulders: 'M32 37 Q21 39 21 53 Q26 48 34 47 L38 43 Z',
+    back: 'M45 28 L49.5 31 L49.5 69 C46 58 43 46 32 37 Q43 35 45 28 Z M31 48 L39 45 Q45 53 46 60 Q38 54 31 48 Z M30 50 C37 53 44 61 48 62 L45 79 Q32 66 30 50 Z M36 69 L44 79 L36 85 Z M49.5 68 L49.5 93 L43 88 Z',
+    arms: 'M29 49 Q20 52 18 67 L23 60 L24 67 Q30 61 29 49 Z M18 68 Q12 79 11 90 L14 90 Q20 81 23 69 L17 78 Z',
+    glutes: 'M35 85 Q43 90 49.5 96 L49.5 107 C44 114 34 110 30 104 Q31 92 35 85 Z',
+    hamstrings: 'M30 106 Q36 113 39 112 L35 137 Q30 124 30 106 Z M40 112 Q44 113 49 109 L42 135 Q38 125 40 112 Z M48 116 L44 135 L43 129 Z',
+    calves: 'M36 139 C31 143 29 156 34 161 Q38 157 37 149 Z M41 138 C38 146 35 164 42 163 Q47 155 41 138 Z M33 162 L37 159 L42 165 L38 180 Z'
+  };
 
-  var BACK_MUSCLE_PATHS = [
-    { muscle: 'shoulders', d: 'M144 39 C136 40 132 46 131 55 L139 56 C140 50 142 46 147 45 Z' },
-    { muscle: 'shoulders', d: 'M176 39 C184 40 188 46 189 55 L181 56 C180 50 178 46 173 45 Z' },
-    { muscle: 'back', d: 'M152 34 L168 34 L175 45 L172 68 L166 94 L154 94 L148 68 L145 45 Z' },
-    { muscle: 'arms', d: 'M131 57 L139 58 L136 84 L129 83 Z' },
-    { muscle: 'arms', d: 'M189 57 L181 58 L184 84 L191 83 Z' },
-    { muscle: 'arms', d: 'M129 86 L135 87 L131 112 L125 110 Z' },
-    { muscle: 'arms', d: 'M191 86 L185 87 L189 112 L195 110 Z' },
-    { muscle: 'glutes', d: 'M144 96 L159 96 L159 116 C151 118 144 114 142 106 Z' },
-    { muscle: 'glutes', d: 'M176 96 L161 96 L161 116 C169 118 176 114 178 106 Z' },
-    { muscle: 'hamstrings', d: 'M143 118 L158 119 L156 147 L145 147 Z' },
-    { muscle: 'hamstrings', d: 'M177 118 L162 119 L164 147 L175 147 Z' },
-    { muscle: 'calves', d: 'M145 151 L156 151 C157 163 155 174 153 185 L147 185 C144 174 143 163 145 151 Z' },
-    { muscle: 'calves', d: 'M175 151 L164 151 C163 163 165 174 167 185 L173 185 C176 174 177 163 175 151 Z' }
-  ];
+  function bodyView(rear, weights) {
+    var groups = rear ? BACK : FRONT;
+    var side = Object.keys(groups).map(function (muscle) {
+      return buildMusclePathSvg({ muscle: muscle, d: groups[muscle] }, weights);
+    }).join('');
+    var details = HAND_LINES + (rear
+      ? ' M42 22 Q45 26 50 26 M34 136 L41 143 M43 136 L37 144 M34 184 Q37 181 40 184'
+      : ' M44 27 Q48 31 50 30 M44 29 L49 39 L34 37 M34 83 Q45 90 50 103 M35 134 Q38 131 41 136 L39 141 L36 141 Z M34 182 L40 185 M32 190 L30 193 M35 190 L34 194');
+    var mirror = 'translate(100 0) scale(-1 1)';
+    var lines = '<path class="dfv-anatomy-lines" d="' + details + '"/>';
+    // Keep the centre seam open so the head and pelvis have no dividing line.
+    var outline = '<path class="dfv-body-outline" d="' + SILHOUETTE + '"/>';
+    return '<g class="dfv-body-' + (rear ? 'back' : 'front') + '" transform="translate(' + (rear ? 110 : 0) + ' 0)">' +
+      outline + '<g transform="' + mirror + '">' + outline + '</g>' +
+      side + lines + '<g transform="' + mirror + '">' + side + lines + '</g></g>';
+  }
 
   function buildMusclePathSvg(item, weights) {
     var w = weights[item.muscle] || 0;
@@ -199,16 +204,6 @@
     var cardioLevel = weightToLevel(cardioW);
     var cardioActive = cardioLevel > 0 ? 'true' : 'false';
 
-    var frontPaths = '';
-    var backPaths = '';
-    var i;
-    for (i = 0; i < FRONT_MUSCLE_PATHS.length; i++) {
-      frontPaths += buildMusclePathSvg(FRONT_MUSCLE_PATHS[i], weights);
-    }
-    for (i = 0; i < BACK_MUSCLE_PATHS.length; i++) {
-      backPaths += buildMusclePathSvg(BACK_MUSCLE_PATHS[i], weights);
-    }
-
     var viewBoxHeight = showLabels ? 212 : 198;
 
     return (
@@ -217,19 +212,8 @@
       ' data-size="' + size + '" data-mode="' + mode + '"' +
       ' role="img" aria-label="' + escapeHtml(ariaLabel) + '"' +
       ' xmlns="http://www.w3.org/2000/svg">' +
-        '<g class="dfv-body-front">' +
-          '<circle class="dfv-body-outline" cx="50" cy="20" r="11" />' +
-          '<path class="dfv-body-outline" d="M45 31 L55 31 L57 38 L43 38 Z" />' +
-          '<path class="dfv-body-outline" d="M35 186 L43 186 L44 193 L33 193 Z M57 186 L65 186 L67 193 L56 193 Z" />' +
-          frontPaths +
-        '</g>' +
-        '<g class="dfv-body-back">' +
-          '<circle class="dfv-body-outline" cx="160" cy="20" r="11" />' +
-          '<path class="dfv-body-outline" d="M155 31 L165 31 L167 38 L153 38 Z" />' +
-          '<path class="dfv-body-outline" d="M145 186 L153 186 L154 193 L143 193 Z M167 186 L175 186 L177 193 L166 193 Z" />' +
-          backPaths +
-        '</g>' +
-        '<g class="dfv-cardio-group" data-muscle="cardio" data-active="' + cardioActive + '">' +
+        bodyView(false, weights) + bodyView(true, weights) +
+        '<g class="dfv-cardio-group" transform="translate(31.5 6) scale(.7)" data-muscle="cardio" data-active="' + cardioActive + '">' +
           '<path class="dfv-muscle-path dfv-cardio-badge" data-muscle="cardio"' +
             ' data-level="' + cardioLevel + '" data-active="' + cardioActive + '"' +
             ' data-weight="' + cardioW.toFixed(2) + '"' +

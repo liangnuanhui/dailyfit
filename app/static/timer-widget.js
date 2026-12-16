@@ -50,6 +50,17 @@
 
   var dom = {};
   var audioCtx = null;
+  var output = null;
+  var volumeKey = 'dailyfit.timer.volume';
+  var volume = 75;
+  try {
+    var saved = global.localStorage.getItem(volumeKey);
+    if (saved !== null && Number(saved) > 0) volume = clamp(saved, 1, 100);
+  } catch (_) { /* Storage may be disabled. */ }
+
+  function updateVolume() {
+    if (output) output.gain.value = state.muted ? 0 : volume / 100;
+  }
 
   function now() {
     return typeof performance !== 'undefined' && performance.now
@@ -88,7 +99,12 @@
     try {
       var Ctx = global.AudioContext || global.webkitAudioContext;
       if (!Ctx) return null;
-      if (!audioCtx) audioCtx = new Ctx();
+      if (!audioCtx) {
+        audioCtx = new Ctx();
+        output = audioCtx.createGain();
+        output.connect(audioCtx.destination);
+        updateVolume();
+      }
       if (audioCtx.state === 'suspended') {
         audioCtx.resume().catch(function () {});
       }
@@ -109,11 +125,13 @@
       osc.frequency.setValueAtTime(freq, start);
 
       gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(gainPeak || 0.22, start + 0.012);
+      // Hold the note before release so the cue remains audible over music.
+      gain.gain.linearRampToValueAtTime(gainPeak, start + 0.012);
+      gain.gain.setValueAtTime(gainPeak, start + durationSec - 0.065);
       gain.gain.exponentialRampToValueAtTime(0.0001, start + durationSec);
 
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(output);
       osc.start(start);
       osc.stop(start + durationSec + 0.02);
     } catch (_) {
@@ -122,16 +140,16 @@
   }
 
   function beepCountdown() {
-    playTone(880, 0.11, 0, 0.2);
+    playTone(880, 0.16, 0, 0.60);
   }
 
   function beepPhaseEnd() {
-    playTone(1318.5, 0.24, 0, 0.25);
+    playTone(1318.5, 0.28, 0, 0.76);
   }
 
   function beepComplete() {
-    playTone(1046.5, 0.16, 0, 0.24);
-    playTone(1568.0, 0.3, 0.18, 0.26);
+    playTone(1046.5, 0.20, 0, 0.74);
+    playTone(1568.0, 0.34, 0.24, 0.80);
   }
 
   function requestWakeLock() {
@@ -421,6 +439,7 @@
     muteBtn.addEventListener('click', function () {
       state.muted = !state.muted;
       if (!state.muted) getAudioCtx();
+      updateVolume();
       render();
     });
 
@@ -538,7 +557,32 @@
 
     actions.append(startBtn, lapBtn, resetBtn);
 
-    body.append(tabs, display, cdSection, hiitSection, swSection, actions);
+    var sound = el('div', 'dft-sound');
+    var slider = el('input', 'dft-volume');
+    slider.type = 'range';
+    slider.min = '1';
+    slider.max = '100';
+    slider.value = String(volume);
+    slider.setAttribute('aria-label', '提示音量');
+    var level = el('span', 'dft-level', volume + '%');
+    var preview = el('button', 'dft-preview', '试听');
+    preview.type = 'button';
+    slider.addEventListener('input', function () {
+      volume = Number(slider.value);
+      try { global.localStorage.setItem(volumeKey, String(volume)); } catch (_) {}
+      state.muted = false;
+      getAudioCtx();
+      updateVolume();
+      render();
+    });
+    preview.addEventListener('click', function () {
+      if (state.muted || state.running || preview.disabled) return;
+      preview.disabled = true;
+      beepComplete();
+      global.setTimeout(function () { preview.disabled = false; }, 600);
+    });
+    sound.append(el('span', '', '提示音量'), slider, level, preview);
+    body.append(tabs, display, cdSection, hiitSection, swSection, actions, sound);
     panel.append(head, body);
     root.append(pill, panel);
 
@@ -548,6 +592,8 @@
       pillMeta: pillMeta,
       badge: badge,
       muteBtn: muteBtn,
+      level: level,
+      preview: preview,
       tabBtns: tabBtns,
       timeEl: timeEl,
       subEl: subEl,
@@ -575,6 +621,8 @@
     dom.root.classList.toggle('is-running', state.running);
     dom.root.classList.toggle('is-paused', !state.running && state.phase !== 'done');
 
+    dom.level.textContent = state.muted ? '静音' : volume + '%';
+    dom.preview.hidden = state.muted || state.running;
     dom.muteBtn.textContent = state.muted ? '🔇' : '🔊';
     dom.muteBtn.setAttribute('aria-pressed', state.muted ? 'true' : 'false');
 
