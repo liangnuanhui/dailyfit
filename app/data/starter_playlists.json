@@ -1,0 +1,226 @@
+[
+  {
+    "id": "starter:home-beginner-7d",
+    "title": "零基础居家 6 日全身入门 · Home Beginner Full-Body",
+    "displayName": "零基础居家入门",
+    "level": "零基础",
+    "equipment": "无器械",
+    "avgMinutes": 15,
+    "description": "专为健身新手设计的无器械居家计划，从全身唤醒、核心稳定到下肢与上肢基础动作循序渐进，每天 13–17 分钟轻松养成运动习惯。",
+    "tags": ["零基础", "无器械", "全身", "新手入门"],
+    "videos": [
+      {
+        "id": "local:starter_beginner_01",
+        "title": "Day 1 全身唤醒与核心激活 · Full Body & Core Activation",
+        "durationSec": 780,
+        "dayLabel": 1,
+        "keywords": ["全身", "核心", "腹肌", "full body", "core", "abs"],
+        "url": "https://www.youtube.com/results?search_query=beginner+full+body+core+activation+workout+no+equipment+15+min"
+      },
+      {
+        "id": "local:starter_beginner_02",
+        "title": "Day 2 下肢臀腿基础塑形 · Lower Body Glutes & Legs",
+        "durationSec": 900,
+        "dayLabel": 2,
+        "keywords": ["臀部", "大腿", "股四头肌", "下肢", "深蹲", "glutes", "legs", "quads", "squat"],
+        "url": "https://www.youtube.com/results?search_query=beginner+glutes+legs+lower+body+workout+no+equipment+15+min"
+      },
+      {
+        "id": "local:starter_beginner_03",
+        "title": "Day 3 上肢推举与胸肩入门 · Upper Body Chest & Shoulders",
+        "durationSec": 840,
+        "dayLabel": 3,
+        "keywords": ["胸肌", "肩膀", "三头肌", "上肢", "俯卧撑", "chest", "shoulders", "triceps", "push"],
+        "url": "https://www.youtube.com/results?search_query=beginner+upper+body+chest+shoulders+no+equipment+15+min"
+      },
+      {
+        "id": "local:starter_beginner_04",
+        "title": "Day 4 背部体态改善与肩背强化 · Back Posture & Upper Back",
+        "durationSec": 900,
+        "dayLabel": 4,
+        "keywords": ["背部", "背阔肌", "斜方肌", "肩背", "体态", "back", "lats", "posture", "pull"],
+        "url": "https://www.youtube.com/results?search_query=beginner+back+posture+workout+no+equipment+15+min"
+      },
+      {
+        "id": "local:starter_beginner_05",
+        "title": "Day 5 核心稳定与平板支撑 · Core Stability & Plank Flow",
+        "durationSec": 960,
+        "dayLabel": 5,
+        "keywords": ["核心", "腹肌", "腹直肌", "平板支撑", "core", "abs", "plank"],
+        "url": "https://www.youtube.com/results?search_query=beginner+core+abs+plank+stability+workout+15+min"
+      },
+      {
+        "id": "local:starter_beginner_06",
+        "title": "Day 6 全身综合耐力循环 · Full Body Endurance Circuit",
+        "durationSec": 1020,
+        "dayLabel": 6,
+        "keywords": ["全身", "有氧", "臀腿", "核心", "full body", "cardio", "legs", "core"],
+        "url": "https://www.youtube.com/results?search_query=beginner+full+body+endurance+circuit+no+equipment+15+min"
+      }
+    ]
+  },
+  {
+    "id": "starter:dumbbell-strength-5d",
+    "title": "哑铃居家 5 分化力量增肌 · Dumbbell Strength Split",
+    "displayName": "哑铃力量分化",
+    "level": "进阶",
+    "equipment": "哑铃",
+    "avgMinutes": 24,
+    "description": "只需一对可调哑铃即可完成推、拉、腿、肩臂与核心的系统力量训练，兼顾肌肥大与关节稳定，适合居家增肌塑形。",
+    "tags": ["进阶", "哑铃", "增肌", "力量训练"],
+    "videos": [
+      {
+        "id": "local:starter_dumbbell_01",
+        "title": "Day 1 哑铃胸肌与三头推举 · Dumbbell Chest & Triceps Push",
+        "durationSec": 1500,
+        "dayLabel": 1,
+        "keywords": ["胸肌", "胸大肌", "三头肌", "哑铃", "卧推", "chest", "pecs", "triceps", "push", "dumbbell"],
+        "url": "https://www.youtube.com/results?search_query=dumbbell+chest+and+triceps+workout+at+home+25+min"
+      },
+      {
+        "id": "local:starter_dumbbell_02",
+        "title": "Day 2 哑铃背部与二头划船 · Dumbbell Back & Biceps Pull",
+        "durationSec": 1440,
+        "dayLabel": 2,
+        "keywords": ["背部", "背阔肌", "二头肌", "划船", "哑铃", "back", "lats", "biceps", "pull", "row"],
+        "url": "https://www.youtube.com/results?search_query=dumbbell+back+and+biceps+workout+at+home+25+min"
+      },
+      {
+        "id": "local:starter_dumbbell_03",
+        "title": "Day 3 哑铃臀腿深蹲硬拉 · Dumbbell Legs, Glutes & Hamstrings",
+        "durationSec": 1560,
+        "dayLabel": 3,
+        "keywords": ["腿部", "股四头肌", "腘绳肌", "臀部", "深蹲", "硬拉", "legs", "quads", "hamstrings", "glutes"],
+        "url": "https://www.youtube.com/results?search_query=dumbbell+legs+glutes+hamstrings+workout+at+home+25+min"
+      },
+      {
+        "id": "local:starter_dumbbell_04",
+        "title": "Day 4 哑铃肩部雕刻与手臂 · Dumbbell Shoulders & Arms",
+        "durationSec": 1380,
+        "dayLabel": 4,
+        "keywords": ["肩膀", "三角肌", "二头肌", "三头肌", "手臂", "shoulders", "delts", "biceps", "triceps", "arms"],
+        "url": "https://www.youtube.com/results?search_query=dumbbell+shoulders+and+arms+workout+at+home+20+min"
+      },
+      {
+        "id": "local:starter_dumbbell_05",
+        "title": "Day 5 哑铃全身复合与核心 · Dumbbell Full Body & Core",
+        "durationSec": 1320,
+        "dayLabel": 5,
+        "keywords": ["全身", "核心", "腹肌", "臀腿", "哑铃", "full body", "core", "abs", "compound"],
+        "url": "https://www.youtube.com/results?search_query=dumbbell+full+body+and+core+strength+workout+20+min"
+      }
+    ]
+  },
+  {
+    "id": "starter:hiit-fatburn-6d",
+    "title": "高效无跳跃 HIIT 燃脂核心 · Low-Impact HIIT & Core",
+    "displayName": "HIIT燃脂核心",
+    "level": "减脂",
+    "equipment": "无器械",
+    "avgMinutes": 18,
+    "description": "结合站姿燃脂、无跳跃高心率间歇与核心雕刻，不扰民不伤膝，20 分钟内高效拉高心率与后燃效应，适合居家减脂期。",
+    "tags": ["减脂", "HIIT", "核心", "无器械"],
+    "videos": [
+      {
+        "id": "local:starter_hiit_01",
+        "title": "Day 1 站姿无跳跃 HIIT 燃脂 · Standing No-Jump HIIT",
+        "durationSec": 1080,
+        "dayLabel": 1,
+        "keywords": ["全身", "有氧", "HIIT", "燃脂", "腿部", "cardio", "hiit", "full body", "legs"],
+        "url": "https://www.youtube.com/results?search_query=standing+no+jump+hiit+fat+burn+workout+20+min"
+      },
+      {
+        "id": "local:starter_hiit_02",
+        "title": "Day 2 马甲线核心与腹肌雕刻 · Abs & Core Shred",
+        "durationSec": 960,
+        "dayLabel": 2,
+        "keywords": ["核心", "腹肌", "腹斜肌", "马甲线", "abs", "core", "obliques"],
+        "url": "https://www.youtube.com/results?search_query=abs+and+core+shred+workout+no+equipment+15+min"
+      },
+      {
+        "id": "local:starter_hiit_03",
+        "title": "Day 3 下肢燃脂与臀腿强化 · Lower Body HIIT Glutes & Legs",
+        "durationSec": 1140,
+        "dayLabel": 3,
+        "keywords": ["臀部", "大腿", "小腿", "有氧", "HIIT", "glutes", "legs", "calves", "hiit"],
+        "url": "https://www.youtube.com/results?search_query=lower+body+glutes+legs+hiit+workout+no+jump+20+min"
+      },
+      {
+        "id": "local:starter_hiit_04",
+        "title": "Day 4 上肢燃脂拳击有氧 · Upper Body Cardio Boxing",
+        "durationSec": 1020,
+        "dayLabel": 4,
+        "keywords": ["肩膀", "手臂", "背部", "核心", "有氧", "shoulders", "arms", "back", "cardio"],
+        "url": "https://www.youtube.com/results?search_query=upper+body+cardio+boxing+fat+burn+workout+15+min"
+      },
+      {
+        "id": "local:starter_hiit_05",
+        "title": "Day 5 Tabata 全身间歇燃脂 · Tabata Full Body Burn",
+        "durationSec": 1200,
+        "dayLabel": 5,
+        "keywords": ["全身", "Tabata", "HIIT", "核心", "腿部", "full body", "hiit", "cardio", "core"],
+        "url": "https://www.youtube.com/results?search_query=tabata+full+body+hiit+workout+no+equipment+20+min"
+      },
+      {
+        "id": "local:starter_hiit_06",
+        "title": "Day 6 燃脂冲刺与核心收尾 · Fat Burn Finisher & Core",
+        "durationSec": 1080,
+        "dayLabel": 6,
+        "keywords": ["全身", "核心", "腹肌", "有氧", "燃脂", "full body", "core", "abs", "cardio"],
+        "url": "https://www.youtube.com/results?search_query=fat+burn+finisher+and+core+workout+at+home+18+min"
+      }
+    ]
+  },
+  {
+    "id": "starter:stretch-mobility-5d",
+    "title": "久坐肩颈放松与全身拉伸 · Desk Mobility & Full Stretch",
+    "displayName": "久坐放松拉伸",
+    "level": "拉伸",
+    "equipment": "瑜伽垫",
+    "avgMinutes": 14,
+    "description": "针对久坐僵硬与练后恢复设计，只需一张瑜伽垫即可系统松解肩颈、胸椎、髋关节与下肢筋膜，缓解疲劳并提升柔韧性。",
+    "tags": ["拉伸", "瑜伽垫", "恢复", "肩颈放松"],
+    "videos": [
+      {
+        "id": "local:starter_stretch_01",
+        "title": "Day 1 久坐肩颈与上背开肩 · Neck, Shoulders & Upper Back",
+        "durationSec": 780,
+        "dayLabel": 1,
+        "keywords": ["肩膀", "背部", "斜方肌", "肩颈", "拉伸", "shoulders", "back", "neck", "stretch", "mobility"],
+        "url": "https://www.youtube.com/results?search_query=neck+shoulders+upper+back+stretch+desk+mobility+15+min"
+      },
+      {
+        "id": "local:starter_stretch_02",
+        "title": "Day 2 髋关节灵活与臀腿拉伸 · Hip Mobility & Glute Stretch",
+        "durationSec": 900,
+        "dayLabel": 2,
+        "keywords": ["臀部", "大腿", "腘绳肌", "髋部", "拉伸", "glutes", "hamstrings", "hips", "legs", "stretch"],
+        "url": "https://www.youtube.com/results?search_query=hip+mobility+glutes+hamstrings+stretch+yoga+mat+15+min"
+      },
+      {
+        "id": "local:starter_stretch_03",
+        "title": "Day 3 胸椎旋转与核心舒展 · Thoracic Spine & Core Flow",
+        "durationSec": 840,
+        "dayLabel": 3,
+        "keywords": ["背部", "核心", "胸肌", "脊柱", "拉伸", "back", "core", "chest", "mobility"],
+        "url": "https://www.youtube.com/results?search_query=thoracic+spine+mobility+and+core+stretch+flow+15+min"
+      },
+      {
+        "id": "local:starter_stretch_04",
+        "title": "Day 4 练后腿部与小腿深度放松 · Post-Workout Legs & Calves Recovery",
+        "durationSec": 840,
+        "dayLabel": 4,
+        "keywords": ["腿部", "股四头肌", "腘绳肌", "小腿", "拉伸", "legs", "quads", "hamstrings", "calves", "stretch"],
+        "url": "https://www.youtube.com/results?search_query=post+workout+legs+hamstrings+calves+stretch+15+min"
+      },
+      {
+        "id": "local:starter_stretch_05",
+        "title": "Day 5 睡前全身阴瑜伽舒缓 · Bedtime Full Body Recovery Flow",
+        "durationSec": 900,
+        "dayLabel": 5,
+        "keywords": ["全身", "背部", "臀腿", "肩颈", "拉伸", "full body", "back", "legs", "stretch", "recovery"],
+        "url": "https://www.youtube.com/results?search_query=bedtime+full+body+stretch+recovery+yoga+flow+15+min"
+      }
+    ]
+  }
+]

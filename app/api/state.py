@@ -22,8 +22,8 @@ from fastapi import APIRouter, Depends
 from app import auth
 from app.api.deps import require_auth, store_guard, token_from
 from app.models import load_store
-from app.payloads import state_payload
-from app.schedule import build_schedule, review_weeks
+from app.payloads import schedule_payload, state_payload
+from app.schedule import review_weeks
 
 # 四条全要鉴权，所以挂在 router 上（spec §6：**鉴权是依赖，锁是装饰器**）。
 # 需要 token 值的 handler 再自己 `Depends(require_auth)` 拿一次——FastAPI 对同一
@@ -52,7 +52,7 @@ def get_state(user_id: str = Depends(require_auth),
 def get_schedule(user_id: str = Depends(require_auth)):
     """`app/server.py:278-279`。"""
     store = load_store(user_id)
-    return {"schedule": build_schedule(store)}
+    return {"schedule": schedule_payload(store)}
 
 
 @router.get("/api/review/weeks")

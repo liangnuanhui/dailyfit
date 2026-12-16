@@ -31,11 +31,12 @@ spec §1.2（P4 那五道闸各自拦的操作）和 §1.3（回头改某一个�
 
 from __future__ import annotations
 
+from contextlib import closing
 from copy import deepcopy
 from datetime import date, timedelta
 from typing import Any, Callable
 
-from app import models, oauth_wechat, oauth_xiaohongshu, sms_auth
+from app import db, models, oauth_wechat, oauth_xiaohongshu, sms_auth, webhooks
 from app.api import library as library_routes
 from app.plan import is_recorded, plan_of
 from app.schedule import build_schedule
@@ -69,9 +70,11 @@ class Probe:
                  allow: str | None = None,
                  check: Callable[[dict, dict], None] | None = None,
                  patch: tuple | None = None,
+                 headers: Callable[[], dict[str, str]] | None = None,
                  seed: Callable[[], dict] | None = None):
         self.name, self.method, self.path, self.body = name, method, path, body
         self.status, self.allow, self.check, self.patch = status, allow, check, patch
+        self.headers = headers
         self.seed = seed        # 默认 `real_shaped()`；要特殊形状的过去时换一份
 
 
@@ -219,7 +222,58 @@ def _sync_wrote_nothing(before: dict, after: dict) -> None:
 # 表：每条注册的路由 → 探针。**加路由必须在这里登记。**
 # ---------------------------------------------------------------------------
 
+HOOK = {"url": "https://example.org/workout", "events": ["workout.completed"]}
+
+
+def _new_hook_path(_store: dict) -> str:
+    with closing(db.connect(models.DB_PATH)) as conn:
+        hook = webhooks.create_webhook(conn, models.owner_user_id(), **HOOK)
+    return f"/api/integrations/webhooks/{hook['id']}"
+
+
+def _new_token() -> dict:
+    with closing(db.connect(models.DB_PATH)) as conn:
+        return webhooks.create_api_token(conn, models.owner_user_id(), name="probe")
+
+
+def _agent_headers() -> dict[str, str]:
+    return {"Authorization": f"Bearer {_new_token()['token']}"}
+
+
 LEAK_TABLE: dict[tuple[str, str], list[Probe]] = {
+    ("GET", "/api/demo/state"): [Probe("演示", "GET", "/api/demo/state")],
+    ("GET", "/api/library/starters"): [Probe("入门片单", "GET", "/api/library/starters")],
+    ("POST", "/api/library/starters/{starter_id}/import"): [
+        Probe("导入入门片单", "POST", "/api/library/starters/starter:home-beginner-7d/import",
+              check=_future_course_changed(_d(0)))],
+    ("GET", "/api/exercises"): [Probe("动作库", "GET", "/api/exercises")],
+    ("GET", "/api/exercises/recommend"): [
+        Probe("动作推荐", "GET", "/api/exercises/recommend")],
+    ("GET", "/api/metrics"): [Probe("体征", "GET", "/api/metrics")],
+    ("PUT", "/api/metrics/{date_str}"): [
+        Probe("记录体重", "PUT", f"/api/metrics/{PAST_WORKOUT}", {"weightKg": 60})],
+    ("DELETE", "/api/metrics/{date_str}"): [
+        Probe("删除体重", "DELETE", f"/api/metrics/{PAST_WORKOUT}")],
+    ("GET", "/api/coach/weekly"): [Probe("周报", "GET", "/api/coach/weekly")],
+    ("GET", "/api/integrations/webhooks"): [
+        Probe("查询 Webhook", "GET", "/api/integrations/webhooks")],
+    ("POST", "/api/integrations/webhooks"): [
+        Probe("创建 Webhook", "POST", "/api/integrations/webhooks", HOOK)],
+    ("DELETE", "/api/integrations/webhooks/{webhook_id}"): [
+        Probe("删除 Webhook", "DELETE", _new_hook_path)],
+    ("GET", "/api/integrations/tokens"): [
+        Probe("查询令牌", "GET", "/api/integrations/tokens")],
+    ("POST", "/api/integrations/tokens"): [
+        Probe("创建令牌", "POST", "/api/integrations/tokens", {"name": "test"})],
+    ("DELETE", "/api/integrations/tokens/{token_id}"): [
+        Probe("吊销令牌", "DELETE", lambda _: f"/api/integrations/tokens/{_new_token()['id']}")],
+    ("GET", "/api/agent/today"): [
+        Probe("今日训练", "GET", "/api/agent/today", headers=_agent_headers)],
+    ("GET", "/api/agent/summary"): [
+        Probe("训练摘要", "GET", "/api/agent/summary", headers=_agent_headers)],
+    ("POST", "/api/agent/preview/rest"): [
+        Probe("预览休息日", "POST", "/api/agent/preview/rest", {"date": FUTURE},
+              headers=_agent_headers)],
     # --- 不写 store 的路由：登记它们，验的就是「不写」 ---
     ("GET", "/"): [Probe("首页", "GET", "/", status=None)],
     ("GET", "/index.html"): [Probe("index.html", "GET", "/index.html", status=None)],
@@ -526,11 +580,12 @@ def test_no_probe_changes_a_settled_day():
 
                 path = probe.path(before) if callable(probe.path) else probe.path
                 body = probe.body(before) if callable(probe.body) else probe.body
+                headers = probe.headers() if probe.headers else None
                 if probe.patch:
                     with patched(*probe.patch):
-                        status, resp = app.request(probe.method, path, body)
+                        status, resp = app.request(probe.method, path, body, headers=headers)
                 else:
-                    status, resp = app.request(probe.method, path, body)
+                    status, resp = app.request(probe.method, path, body, headers=headers)
                 after = app.store()
                 tag = f"{key[0]} {key[1]} · {probe.name}"
 

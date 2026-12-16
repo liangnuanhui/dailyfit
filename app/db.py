@@ -54,7 +54,9 @@ from pathlib import Path
 #   2 = P3-A 的多用户 schema（复合主键 + users 表）
 #   3 = P3-B 的登录 schema（users.email + identities + sessions）
 #   4 = 用户名、密码、改名次数与验证来源
-SCHEMA_VERSION = 4
+#   5 = body_metrics 身体指标表（Phase 4）
+#   6 = user_webhooks 与 api_tokens 表（Phase 6）
+SCHEMA_VERSION = 6
 
 # 用户表。**`email` 不写在这里**，由 `migrate_schema_v3` 的 `ALTER TABLE` 补上——
 # 一个列只能有一个出处，两处写就会有一天对不上。新库照样走一遍那段迁移（列不在
@@ -113,6 +115,8 @@ def connect(path: Path) -> sqlite3.Connection:
     migrate_schema(conn)                  # 旧库：单用户 → 多用户（一个事务，幂等）
     migrate_schema_v3(conn)               # P3-B：email / identities / sessions
     migrate_schema_v4(conn)
+    migrate_schema_v5(conn)               # Phase 4：body_metrics 表
+    migrate_schema_v6(conn)               # Phase 6：user_webhooks / api_tokens 表
     conn.executescript(_SCHEMA)           # 新库：直接建成多用户形状
     (version,) = conn.execute("PRAGMA user_version").fetchone()
     if version < SCHEMA_VERSION:
@@ -430,6 +434,44 @@ def migrate_schema_v4(conn: sqlite3.Connection) -> None:
                     conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
         if conn.execute("PRAGMA user_version").fetchone()[0] < 4:
             conn.execute("PRAGMA user_version=4")
+
+
+def migrate_schema_v5(conn: sqlite3.Connection) -> bool:
+    """Phase 4 schema 迁移：建 body_metrics 表。看表结构而非仅看版本号，幂等。"""
+    if _table_exists(conn, "body_metrics"):
+        return False
+    from app.metrics import ensure_metrics_table
+
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        ensure_metrics_table(conn)
+        if conn.execute("PRAGMA user_version").fetchone()[0] < 5:
+            conn.execute("PRAGMA user_version=5")
+        conn.execute("COMMIT")
+        return True
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+
+
+def migrate_schema_v6(conn: sqlite3.Connection) -> bool:
+    """Phase 6 schema 迁移：建 user_webhooks 与 api_tokens 表。看表结构而非仅看版本号，幂等。"""
+    if _table_exists(conn, "user_webhooks") and _table_exists(conn, "api_tokens"):
+        return False
+    from app.webhooks import ensure_integration_tables
+
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        ensure_integration_tables(conn)
+        if conn.execute("PRAGMA user_version").fetchone()[0] < 6:
+            conn.execute("PRAGMA user_version=6")
+        conn.execute("COMMIT")
+        return True
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
 
 
 def normalize_email(value: str | None) -> str | None:

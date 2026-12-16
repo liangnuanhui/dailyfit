@@ -27,6 +27,11 @@ from typing import Any
 
 from app import auth
 from app.models import save_store
+from app.muscles import (
+    attach_schedule_muscles,
+    review_heatmap,
+    review_muscles,
+)
 from app.schedule import (
     build_schedule,
     find_day,
@@ -39,13 +44,21 @@ from app.schedule import (
 )
 
 
+def schedule_payload(store: dict[str, Any]) -> list[dict[str, Any]]:
+    """让独立课表和完整状态返回同一组展示字段。"""
+    return attach_schedule_muscles(
+        build_schedule(store), (store.get("library") or {}).get("videos")
+    )
+
+
 def state_payload(store: dict[str, Any], user_id: str) -> dict[str, Any]:
     """`user_id` 是**必需参数**：里面那次 `save_store` 必须落回**同一个人**的
     作用域。给它默认值 = 修好的 extras 静默写进别人的库（见 `app/models.py`）。"""
     if hydrate_store_extras(store):
         save_store(store, user_id)
-    schedule = build_schedule(store)
-    today = date.today().isoformat()
+    schedule = schedule_payload(store)
+    today_date = date.today()
+    today = today_date.isoformat()
     today_row = find_day(schedule, today)
     return {
         "store": store,
@@ -65,6 +78,8 @@ def state_payload(store: dict[str, Any], user_id: str) -> dict[str, Any]:
         # 回顾页新加的四样（P7-B）：连着练了几天、每个片单练了多少、一遍用了多久、
         # 哪几段断了。**服务端算好**——前端再算一份就是第二套口径，这个项目在
         # `PROVIDERS` 表和短名字映射表上各漂开过一次。同样复用上面这份 schedule。
-        "reviewStats": review_stats(store, schedule, date.fromisoformat(today)),
+        "reviewStats": review_stats(store, schedule, today_date),
+        "reviewMuscles": review_muscles(store, schedule, today_date),
+        "reviewHeatmap": review_heatmap(store, schedule, today_date),
         "auth": auth.auth_status(None),  # filled by handler with real token
     }

@@ -184,6 +184,11 @@ def patch_day(
         day["completed"] = bool(data["completed"])
         day["completedAt"] = (datetime.now().isoformat(timespec="seconds")
                               if day["completed"] else None)
+    if "rpe" in data:
+        if data["rpe"] is None:
+            day.pop("rpe", None)
+        else:
+            day["rpe"] = int(data["rpe"])
 
     if data.get("overrideVideo"):
         v = data["overrideVideo"]

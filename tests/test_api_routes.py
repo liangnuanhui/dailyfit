@@ -75,9 +75,9 @@ FREE = deps.UNLOCKED
 #   B 站导入 +1              26 行
 #   多渠道认证 +6            32 行（短信、微信及小红书）
 #
-# 这 32 行里 `/static/<rel>` 是 `StaticFiles` 挂载，没有 endpoint 函数，所以它不在这个
+#   演示、片单、动作、体征、周报和集成 +18（见 2026-12-16 路线图）
+# `/static/<rel>` 是 `StaticFiles` 挂载，没有 endpoint 函数，所以它不在这个
 # dict 里，由 `test_every_route_in_the_spec_table_is_registered` 单独断言。
-# 其余 31 行是 `SPEC_TABLE` 的长度，也是实际注册的 `APIRoute` 条数。
 # 原编号保留，缺号处即删掉的那几条；P3-B 之后新增的用 `+n` 编号。
 SPEC_TABLE: dict[tuple[str, str], str] = {
     # #   方法      路径                              鉴权  锁
@@ -138,6 +138,24 @@ SPEC_TABLE: dict[tuple[str, str], str] = {
     # 就是静默的丢失更新。
     ("PATCH", "/api/settings"): FULL,                   # +5 是  全程锁 api/plan
     ("PATCH", "/api/playlists/{pid}"): FULL,            # +12 是 全程锁 api/plan（P6-A）
+    ("GET", "/api/demo/state"): FREE,
+    ("GET", "/api/library/starters"): FREE,
+    ("POST", "/api/library/starters/{starter_id}/import"): FULL,
+    ("GET", "/api/exercises"): FREE,
+    ("GET", "/api/exercises/recommend"): FREE,
+    ("GET", "/api/metrics"): FULL,
+    ("PUT", "/api/metrics/{date_str}"): FULL,
+    ("DELETE", "/api/metrics/{date_str}"): FULL,
+    ("GET", "/api/coach/weekly"): FULL,
+    ("GET", "/api/integrations/webhooks"): FULL,
+    ("POST", "/api/integrations/webhooks"): FULL,
+    ("DELETE", "/api/integrations/webhooks/{webhook_id}"): FULL,
+    ("GET", "/api/integrations/tokens"): FULL,
+    ("POST", "/api/integrations/tokens"): FULL,
+    ("DELETE", "/api/integrations/tokens/{token_id}"): FULL,
+    ("GET", "/api/agent/today"): FREE,
+    ("GET", "/api/agent/summary"): FREE,
+    ("POST", "/api/agent/preview/rest"): FREE,
 }
 
 # fastapi 自己注册的四条文档路由，不是我们的路由，不在表里。

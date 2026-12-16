@@ -29,6 +29,9 @@
   <link rel="stylesheet" href="/static/styles.css" />
   <link rel="stylesheet" href="/static/library-import.css" />
   <link rel="stylesheet" href="/static/accounts.css" />
+  <link rel="stylesheet" href="/static/muscles-viz.css" />
+  <link rel="stylesheet" href="/static/share-card.css" />
+  <link rel="stylesheet" href="/static/timer-widget.css" />
   <style>
     .toast {
       position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
@@ -105,6 +108,29 @@
     }
     .owner-login[open] summary::after { transform: translateY(2px) rotate(225deg); }
     .owner-login form { margin-top: 4px; }
+    .demo-entry { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); text-align: center; }
+    .demo-banner {
+      display: none; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      margin-bottom: 14px; padding: 10px 14px; border-radius: 12px;
+      background: rgb(var(--accent-rgb) / 10%); border: 1px solid rgb(var(--accent-rgb) / 35%);
+      font-size: 13px; color: var(--text);
+    }
+    .demo-banner.show { display: flex; }
+    .rpe-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+    .rpe-btn { min-width: 34px; padding: 5px 10px; font-size: 12px; }
+    .rpe-btn.on { background: var(--acid); color: var(--ink, #111); border-color: var(--acid); font-weight: 600; }
+    .starter-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin-top: 10px; }
+    .starter-card { padding: 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); display: flex; flex-direction: column; gap: 8px; }
+    .starter-card h3 { margin: 0; font-size: 15px; }
+    .starter-meta { display: flex; gap: 6px; flex-wrap: wrap; font-size: 11px; }
+    .starter-desc { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; flex: 1; }
+    .module-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; margin-top: 10px; }
+    .module-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); cursor: pointer; }
+    .module-item span { font-size: 13px; }
+    .module-item small { display: block; font-size: 11px; color: var(--faint); margin-top: 2px; }
+    .bw-form { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; margin-top: 10px; }
+    .bw-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--faint); }
+    .bw-form input { border-radius: 8px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--text); padding: 7px 10px; font-size: 13px; width: 120px; }
   </style>
 </head>
 <body>
@@ -134,6 +160,9 @@
           <p class="login-feedback" id="login-error" role="alert"></p>
         </form>
       </details>
+      <div class="demo-entry">
+        <button class="btn ghost login-submit" type="button" id="enter-demo-btn">先体验演示数据（免登录）</button>
+      </div>
     </main>
   </div>
 
@@ -183,6 +212,10 @@
         <span><b>DailyFit</b> · 你的训练计划与记录</span>
         <span id="banner-today">—</span>
       </div>
+      <div class="demo-banner" id="demo-banner" role="status">
+        <span>当前为 <b>演示模式</b>（只读体验数据），不会保存到服务器。</span>
+        <button class="btn primary" type="button" id="exit-demo-btn">登录保存自己的记录</button>
+      </div>
 
       <section class="view active" id="view-today"></section>
       <section class="view" id="view-plan"></section>
@@ -197,6 +230,9 @@
   <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" aria-hidden="true" tabindex="-1"></aside>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+  <script src="/static/muscles-viz.js"></script>
+  <script src="/static/share-card.js"></script>
+  <script src="/static/timer-widget.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

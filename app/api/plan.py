@@ -28,6 +28,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from app import auth
 from app.api.deps import require_auth, store_guard, token_from
 from app.api.schemas import PlaylistPatch, SettingsPatch
+from app.metrics import normalize_modules
 from app.models import load_store, save_store
 from app.payloads import state_payload
 from app.schedule import playlist_courses, set_following
@@ -126,6 +127,13 @@ def patch_settings(
     if "rotationHintSeen" in data:
         # 「怎么轮着来」已经主动展开过一次（P6-B，spec §6.1）。纯记号，排课一格不变。
         settings["rotationHintSeen"] = bool(data["rotationHintSeen"])
+
+    if "modules" in data and data["modules"] is not None:
+        settings["modules"] = normalize_modules(
+            settings.get("modules"),
+            data["modules"],
+            strict=True,
+        )
 
     return _saved(store, user_id, token)
 

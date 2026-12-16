@@ -1,0 +1,526 @@
+/* DailyFit (ForgeBoard) Floating Workout Timer Widget */
+.dft-root {
+  --dft-bg: var(--bg, #0d1014);
+  --dft-card: var(--bg-card, #161b22);
+  --dft-text: var(--text, #eef2f6);
+  --dft-muted: var(--muted, #8b95a5);
+  --dft-line: var(--line, rgba(255, 255, 255, 0.12));
+  --dft-acid: var(--acid, #d6f34a);
+  --dft-sky: var(--sky, #38bdf8);
+  --dft-ember: var(--ember, #ff6b4a);
+  --dft-accent-rgb: var(--accent-rgb, 214 243 74);
+  --dft-phase: var(--dft-acid);
+  --dft-shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
+  --dft-surface-soft: rgba(255, 255, 255, 0.05);
+  --dft-surface-hover: rgba(255, 255, 255, 0.1);
+
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 950;
+  font-family: inherit;
+  color: var(--dft-text);
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+
+[data-theme="light"] .dft-root {
+  --dft-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+  --dft-surface-soft: rgba(15, 23, 42, 0.045);
+  --dft-surface-hover: rgba(15, 23, 42, 0.09);
+}
+
+.dft-root[hidden] {
+  display: none !important;
+}
+
+.dft-root,
+.dft-root *,
+.dft-root *::before,
+.dft-root *::after {
+  box-sizing: border-box;
+}
+
+.dft-root[data-phase="work"] { --dft-phase: var(--dft-acid); }
+.dft-root[data-phase="rest"] { --dft-phase: var(--dft-sky); }
+.dft-root[data-phase="done"] { --dft-phase: var(--dft-ember); }
+
+/* Collapsed mini pill */
+.dft-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--dft-line);
+  background: var(--dft-card);
+  color: var(--dft-text);
+  box-shadow: var(--dft-shadow);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  transition: transform 0.16s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.dft-pill:hover {
+  transform: translateY(-1px);
+  border-color: var(--dft-phase);
+}
+
+.dft-root.is-running .dft-pill {
+  border-color: var(--dft-phase);
+  box-shadow: 0 8px 24px rgb(var(--dft-accent-rgb) / 22%), var(--dft-shadow);
+}
+
+.dft-root.is-open .dft-pill {
+  display: none;
+}
+
+.dft-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--dft-muted);
+  flex-shrink: 0;
+  transition: background-color 0.2s ease;
+}
+
+.dft-root.is-running .dft-dot {
+  background: var(--dft-phase);
+  box-shadow: 0 0 0 0 var(--dft-phase);
+  animation: dft-pulse 1.5s infinite;
+}
+
+@keyframes dft-pulse {
+  0% { box-shadow: 0 0 0 0 rgb(var(--dft-accent-rgb) / 55%); }
+  70% { box-shadow: 0 0 0 7px rgb(var(--dft-accent-rgb) / 0%); }
+  100% { box-shadow: 0 0 0 0 rgb(var(--dft-accent-rgb) / 0%); }
+}
+
+.dft-pill-time {
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  letter-spacing: 0.02em;
+}
+
+.dft-pill-meta {
+  font-size: 11px;
+  color: var(--dft-muted);
+  max-width: 84px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Expanded panel */
+.dft-panel {
+  display: none;
+  width: 332px;
+  max-width: calc(100vw - 24px);
+  border-radius: 16px;
+  border: 1px solid var(--dft-line);
+  background: var(--dft-card);
+  box-shadow: var(--dft-shadow);
+  overflow: hidden;
+}
+
+.dft-root.is-open .dft-panel {
+  display: block;
+  animation: dft-pop 0.18s ease-out;
+}
+
+@keyframes dft-pop {
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Header */
+.dft-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 14px 10px;
+  border-bottom: 1px solid var(--dft-line);
+}
+
+.dft-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dft-title {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.dft-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--dft-surface-soft);
+  color: var(--dft-muted);
+  white-space: nowrap;
+}
+
+.dft-root[data-phase="work"].is-running .dft-badge,
+.dft-root[data-phase="work"].is-paused .dft-badge {
+  color: var(--dft-bg);
+  background: var(--dft-acid);
+}
+
+.dft-root[data-phase="rest"] .dft-badge {
+  color: var(--dft-bg);
+  background: var(--dft-sky);
+}
+
+.dft-root[data-phase="done"] .dft-badge {
+  color: #ffffff;
+  background: var(--dft-ember);
+}
+
+.dft-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dft-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dft-muted);
+  cursor: pointer;
+  font-size: 14px;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.dft-icon-btn:hover {
+  background: var(--dft-surface-hover);
+  color: var(--dft-text);
+}
+
+.dft-icon-btn[aria-pressed="true"] {
+  color: var(--dft-ember);
+}
+
+/* Body */
+.dft-body {
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Mode tabs */
+.dft-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--dft-surface-soft);
+}
+
+.dft-tab {
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dft-muted);
+  padding: 6px 4px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.dft-tab:hover {
+  color: var(--dft-text);
+}
+
+.dft-tab.is-active {
+  background: var(--dft-card);
+  color: var(--dft-text);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+}
+
+/* Clock display */
+.dft-display {
+  text-align: center;
+  padding: 10px 8px 8px;
+  border-radius: 12px;
+  background: var(--dft-surface-soft);
+  border: 1px solid var(--dft-line);
+}
+
+.dft-time {
+  font-size: 40px;
+  font-weight: 800;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  color: var(--dft-text);
+}
+
+.dft-root[data-phase="work"].is-running .dft-time { color: var(--dft-acid); }
+.dft-root[data-phase="rest"] .dft-time { color: var(--dft-sky); }
+.dft-root[data-phase="done"] .dft-time { color: var(--dft-ember); }
+
+.dft-sub {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--dft-muted);
+  min-height: 17px;
+}
+
+.dft-progress {
+  margin-top: 8px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--dft-line);
+  overflow: hidden;
+}
+
+.dft-progress-bar {
+  height: 100%;
+  width: 0%;
+  background: var(--dft-phase);
+  border-radius: 999px;
+  transition: width 0.1s linear, background-color 0.2s ease;
+}
+
+/* Mode sections */
+.dft-section[hidden] {
+  display: none;
+}
+
+.dft-presets {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.dft-chip {
+  border: 1px solid var(--dft-line);
+  border-radius: 8px;
+  background: var(--dft-surface-soft);
+  color: var(--dft-text);
+  padding: 6px 4px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.dft-chip:hover {
+  border-color: var(--dft-phase);
+  background: var(--dft-surface-hover);
+}
+
+.dft-chip.is-active {
+  border-color: var(--dft-acid);
+  color: var(--dft-acid);
+  background: rgb(var(--dft-accent-rgb) / 12%);
+}
+
+.dft-adjust-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+/* HIIT config */
+.dft-hiit-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.dft-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--dft-line);
+  background: var(--dft-surface-soft);
+}
+
+.dft-field-label {
+  font-size: 11px;
+  color: var(--dft-muted);
+  text-align: center;
+}
+
+.dft-input {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--dft-text);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  outline: none;
+}
+
+.dft-input:disabled {
+  opacity: 0.55;
+}
+
+/* Stopwatch laps */
+.dft-laps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 132px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dft-lap-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--dft-surface-soft);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dft-lap-idx {
+  color: var(--dft-muted);
+  font-weight: 600;
+}
+
+.dft-lap-delta {
+  color: var(--dft-sky);
+  font-weight: 600;
+}
+
+.dft-lap-total {
+  color: var(--dft-text);
+  font-weight: 700;
+}
+
+.dft-laps-empty {
+  text-align: center;
+  font-size: 12px;
+  color: var(--dft-muted);
+  padding: 8px 0;
+}
+
+/* Action buttons */
+.dft-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.dft-btn {
+  flex: 1;
+  height: 38px;
+  border-radius: 10px;
+  border: 1px solid var(--dft-line);
+  background: var(--dft-surface-soft);
+  color: var(--dft-text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: opacity 0.15s ease, transform 0.12s ease, background-color 0.15s ease;
+}
+
+.dft-btn:hover:not(:disabled) {
+  background: var(--dft-surface-hover);
+}
+
+.dft-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.dft-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.dft-btn-primary {
+  flex: 1.5;
+  border-color: transparent;
+  background: var(--dft-acid);
+  color: #0d1014;
+}
+
+.dft-btn-primary:hover:not(:disabled) {
+  background: var(--dft-acid);
+  opacity: 0.92;
+}
+
+.dft-root[data-phase="rest"] .dft-btn-primary {
+  background: var(--dft-sky);
+  color: #0d1014;
+}
+
+.dft-root.is-running .dft-btn-primary {
+  background: var(--dft-ember);
+  color: #ffffff;
+}
+
+/* Mobile 375px compact bottom floating sheet */
+@media (max-width: 520px) {
+  .dft-root {
+    right: 12px;
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .dft-root.is-open {
+    left: 10px;
+    right: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .dft-panel {
+    width: 100%;
+    max-width: none;
+    max-height: calc(100dvh - 84px);
+    overflow-y: auto;
+    border-radius: 16px;
+  }
+
+  .dft-pill {
+    height: 40px;
+    padding: 0 12px;
+  }
+
+  .dft-body {
+    padding: 10px 12px 12px;
+    gap: 10px;
+  }
+
+  .dft-time {
+    font-size: 34px;
+  }
+
+  .dft-btn {
+    height: 36px;
+  }
+}

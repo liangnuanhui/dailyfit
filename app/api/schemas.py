@@ -35,6 +35,7 @@ from pydantic import (
 # 排课模式的那张短表只有一份，在引擎里（`SettingsPatch.scheduleMode` 的校验和
 # `build_forward_schedule` 的取课规则必须认同一组值）。`app.schedule` 只往下
 # 依赖 `app.providers` / `app.keywords`，不认识 `app.api`，所以没有环。
+from app.metrics import validate_modules_patch
 from app.schedule import SCHEDULE_MODES
 
 # 并课 pulls this many courses onto one date. An unbounded value is always a
@@ -246,6 +247,13 @@ class SettingsPatch(BaseModel):
     # 「怎么轮着来」在排课页主动展开过一次了（P6-B，spec §6.1）。页面自己发过来一次
     # 就不再发；存在 settings 里，因为它是这个人的一次性状态，不是片单的属性。
     rotationHintSeen: bool | None = None
+    # 模块开关（Phase 4）：增量合并，白名单校验
+    modules: dict[str, bool] | None = None
+
+    @field_validator("modules")
+    @classmethod
+    def _modules(cls, v: Any) -> Any:
+        return validate_modules_patch(v) if v is not None else v
 
     @field_validator("startDate")
     @classmethod
@@ -320,6 +328,7 @@ class DayPatch(BaseModel):
     note: str | None = None
     extras: list[ExtraIn] | None = None
     completed: bool | None = None
+    rpe: int | None = Field(default=None, ge=1, le=5)
     overrideVideo: VideoIn | None = None
     addExtra: ExtraIn | None = None
 

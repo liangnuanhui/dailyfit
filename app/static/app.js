@@ -62,7 +62,77 @@
     enrichingDurations: false,
     reviewRangeStart: "",
     reviewRangeEnd: "",
+    demoMode: false,
+    starters: null,
+    bodyMetrics: null,
+    coachReview: null,
+    warmupCache: {},
+    webhooks: null,
+    apiTokens: null,
+    lastSecretBanner: null,
   };
+
+  const DEFAULT_MODULES = {
+    muscles: true,
+    heatmap: true,
+    shareCard: true,
+    timer: true,
+    bodyWeight: false,
+    rpe: false,
+    warmup: true,
+    aiCoach: false,
+  };
+
+  const MODULE_META = [
+    { key: "muscles", label: "肌群恢复图谱", desc: "今日肌群徽章与 7/30 天分布" },
+    { key: "heatmap", label: "365 天热力图", desc: "年度打卡矩阵与连续记录" },
+    { key: "shareCard", label: "打卡分享图", desc: "一键生成小红书/朋友圈打卡图" },
+  { key: "timer", label: "浮窗计时器", desc: "倒计时 / 高强度间歇 / 秒表" },
+    { key: "rpe", label: "训练体感 RPE", desc: "1-5 级训练强度主观评分" },
+    { key: "bodyWeight", label: "体重与体脂趋势", desc: "回顾页体重记录与 7 日均线" },
+    { key: "warmup", label: "热身与拉伸建议", desc: "按今日肌群推荐动作" },
+    { key: "aiCoach", label: "AI 教练周报", desc: "基于训练数据的复盘建议" },
+  ];
+
+  const RPE_LABELS = { 1: "1 很轻松", 2: "2 轻松", 3: "3 适中", 4: "4 吃力", 5: "5 力竭" };
+
+  function modules() {
+    const raw = state.data?.store?.settings?.modules;
+    return { ...DEFAULT_MODULES, ...(raw && typeof raw === "object" ? raw : {}) };
+  }
+
+  function rpePickerHtml(dateStr, currentRpe) {
+    if (!modules().rpe) return "";
+    const cur = Number(currentRpe) || 0;
+    return `<div class="rpe-row" role="group" aria-label="训练体感 RPE">
+      <span style="font-size:12px;color:var(--faint)">体感 RPE</span>
+      ${[1, 2, 3, 4, 5]
+        .map(
+          (n) => `<button class="btn ghost rpe-btn${cur === n ? " on" : ""}" type="button" data-rpe-date="${escapeHtml(dateStr)}" data-rpe-val="${n}" aria-pressed="${cur === n}" title="${RPE_LABELS[n]}">${n}</button>`
+        )
+        .join("")}
+      ${cur ? `<span style="font-size:12px;color:var(--muted)">${escapeHtml(RPE_LABELS[cur] || "")}</span>` : ""}
+    </div>`;
+  }
+
+  function bindRpeButtons(root) {
+    if (!root) return;
+    $$("[data-rpe-date]", root).forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const ds = btn.dataset.rpeDate;
+        const val = Number(btn.dataset.rpeVal);
+        const cur = Number(state.data?.store?.days?.[ds]?.rpe) || 0;
+        const next = cur === val ? null : val;
+        try {
+          await patchDay(ds, { rpe: next });
+          toast(next ? `已记录体感 RPE ${next}` : "已清除体感评分");
+        } catch (err) {
+          toast(err.message);
+        }
+      });
+    });
+  }
 
   /** Local calendar date YYYY-MM-DD (avoid UTC from toISOString near midnight). */
   function localDateStr(d = new Date()) {
@@ -316,6 +386,10 @@
   }
 
   async function api(path, opts = {}) {
+    const method = String(opts.method || "GET").toUpperCase();
+    if (state.demoMode && method !== "GET" && method !== "HEAD") {
+      throw new Error("演示模式仅支持体验浏览，请登录后保存自己的记录");
+    }
     const res = await fetch(path, {
       credentials: "same-origin",
       headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
@@ -892,6 +966,43 @@
     } catch (e) {
       toast("无法连接服务: " + e.message);
     }
+  }
+
+  async function enterDemoMode() {
+    $("#app").classList.add("loading");
+    try {
+      const res = await fetch("/api/demo/state", { credentials: "same-origin" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "无法加载演示数据");
+      state.demoMode = true;
+      state.data = data;
+      state.bodyMetrics = null;
+      state.coachReview = null;
+      state.webhooks = null;
+      state.apiTokens = null;
+      state.lastSecretBanner = null;
+      showLogin(false);
+      syncCalToToday();
+      render();
+      toast("已进入演示模式（只读体验）");
+    } catch (e) {
+      toast("加载演示失败: " + e.message);
+    } finally {
+      $("#app").classList.remove("loading");
+    }
+  }
+
+  function exitDemoMode() {
+    state.demoMode = false;
+    state.data = null;
+    state.bodyMetrics = null;
+    state.coachReview = null;
+    state.webhooks = null;
+    state.apiTokens = null;
+    state.lastSecretBanner = null;
+    $("#demo-banner")?.classList.remove("show");
+    window.DailyFitTimer?.setVisible(false);
+    checkAuthAndLoad();
   }
 
   async function refresh() {
@@ -1652,7 +1763,16 @@
             ? ""
             : `<div class="action-grid" style="margin-top:8px"><button class="btn primary" type="button" data-act="complete">${
                 row.completed ? "取消完成" : "标记完成"
-              }</button></div>`
+              }</button>${
+                row.completed && modules().shareCard && window.DailyFitShare
+                  ? `<button class="btn ghost" type="button" data-share-date="${escapeHtml(row.date)}">生成打卡图</button>`
+                  : ""
+              }</div>${rpePickerHtml(row.date, state.data?.store?.days?.[row.date]?.rpe)}`
+        }
+        ${
+          isRest && extrasOnly && modules().shareCard && window.DailyFitShare
+            ? `<div class="action-grid" style="margin-top:8px"><button class="btn ghost" type="button" data-share-date="${escapeHtml(row.date)}">生成打卡图</button></div>`
+            : ""
         }
         ${
           settled
@@ -1690,6 +1810,8 @@
     }
 
     $("[data-close]", d)?.addEventListener("click", closeDrawer);
+    bindShareButtons(d);
+    bindRpeButtons(d);
     $$("[data-act]", d).forEach((btn) =>
       btn.addEventListener("click", () => onDayAction(btn.dataset.act, row))
     );
@@ -1924,6 +2046,8 @@
     const t = state.data.today;
     const wd = t && t.length >= 10 ? "日一二三四五六"[new Date(t + "T00:00:00").getDay()] : "";
     $("#banner-today").textContent = wd ? `今天 ${shortDateCn(t)}（周${wd}）` : `今天 ${t}`;
+    $("#demo-banner")?.classList.toggle("show", !!state.demoMode);
+    window.DailyFitTimer?.setVisible(!!modules().timer);
     renderView();
   }
 
@@ -2013,6 +2137,54 @@
       </div>`;
   }
 
+  function buildSharePayload(row) {
+    if (!row) return null;
+    const dateStr = row.date || todayDateStr();
+    const wd = dateStr.length >= 10 ? "周" + "日一二三四五六"[new Date(dateStr + "T00:00:00").getDay()] : "";
+    const mains = mainsOf(row);
+    const mainTitles = mains.map((m) => mainEntryLabel(m, row)).filter(Boolean);
+    const extraTitles = (row.extras || []).map((ex) => ex.title || ex.url || "加练").filter(Boolean);
+    const totalMinutes = Math.round(rowDurationSec(row) / 60);
+    const firstPid = mains[0]?.playlistId || row.playlistId || "";
+    const progCard = (state.data?.playlistProgress || []).find((c) => c.id === firstPid);
+    const progressLabel = progCard ? `${progCard.name} · ${roundText(progCard)}` : "";
+    const streakDays = Number(state.data?.reviewStats?.streaks?.current?.days || 0);
+    const labels = window.DailyFitViz?.MUSCLE_LABELS || {};
+    const muscles = Object.entries(row.muscles || {})
+      .filter(([, w]) => Number(w) > 0)
+      .sort((a, b) => Number(b[1]) - Number(a[1]))
+      .map(([k]) => labels[k] || k);
+    return {
+      date: dateStr,
+      weekday: wd,
+      mainTitles,
+      extraTitles,
+      totalMinutes,
+      progressLabel,
+      streakDays,
+      muscles,
+      nickname: state.auth?.username || "",
+    };
+  }
+
+  function openShareForDate(dateStr) {
+    if (!window.DailyFitShare) return;
+    const row = dayMap()[dateStr] || (state.data?.todayRow?.date === dateStr ? state.data.todayRow : null);
+    const payload = buildSharePayload(row);
+    if (!payload) return toast("暂无可分享的训练记录");
+    window.DailyFitShare.openShareModal(payload);
+  }
+
+  function bindShareButtons(root) {
+    if (!root || !window.DailyFitShare) return;
+    $$("[data-share-date]", root).forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openShareForDate(btn.dataset.shareDate);
+      });
+    });
+  }
+
   function renderToday() {
     const { today, todayRow, playlistProgress } = state.data;
     const row = todayRow || schedule().find((r) => r.date === today);
@@ -2023,6 +2195,12 @@
     // A day without mains (empty or rest) keeps the placeholder card.
     const mainCards = mains.length ? mains : [{}];
     const multi = mainCards.length > 1;
+    const mods = modules();
+    const canShareToday = !!(mods.shareCard && row && (row.completed || extrasOnly) && window.DailyFitShare);
+    const miniMuscleHtml =
+      mods.muscles && row && row.muscles && Object.keys(row.muscles).length && window.DailyFitViz
+        ? `<div class="dfv-today-mini" title="今日目标肌群">${window.DailyFitViz.renderMiniBodySvg(row.muscles, { size: "mini", showLabels: false })}</div>`
+        : "";
 
     const progHtml = playlistProgressHtml(playlistProgress);
 
@@ -2057,6 +2235,7 @@
           <p>查看今天的课程、打卡和加练。</p>
         </div>
         <div class="top-actions">
+          ${canShareToday ? `<button class="btn ghost" type="button" data-share-date="${dateStr}">生成打卡图</button>` : ""}
           <button class="btn ghost" type="button" data-open="${dateStr}">当天详情</button>
           ${
             row && !isRest && mains.length
@@ -2085,7 +2264,10 @@
                         : "—"
               }</span>${multi ? `<span class="pill sky">${mainsCountLabel(mainCards.length)}</span>` : ""}
             </div>
-            <div class="hero-date">${escapeHtml(row?.dateLabel || dateStr)}</div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
+              <div class="hero-date" style="margin-bottom:0">${escapeHtml(row?.dateLabel || dateStr)}</div>
+              ${miniMuscleHtml}
+            </div>
             ${
               !row || (!isRest && !mains.length)
                 ? `<p class="review-empty">今天没有安排主课。</p>`
@@ -2166,7 +2348,8 @@
                           `<div class="extra-row">${extraTitleLink(ex, "＋ ")}</div>`
                       )
                       .join("")}
-                  </div>`
+                  </div>
+                  ${rpePickerHtml(dateStr, state.data?.store?.days?.[dateStr]?.rpe)}`
             }
           </div>
           <div class="stack">
@@ -2178,11 +2361,15 @@
               <div class="card-head"><h3>接下来</h3></div>
               <div class="timeline">${next || emptyLine("暂无接下来的课程")}</div>
             </div>
+            <div id="today-warmup-mount"></div>
           </div>
         </div>
       </div>`;
 
     bindOpen($("#view-today"));
+    bindShareButtons($("#view-today"));
+    bindRpeButtons($("#view-today"));
+    renderTodayWarmupCard(row, isRest, mains);
     $$("[data-quick-complete]", $("#view-today")).forEach((btn) => {
       btn.onclick = async () => {
         if (state.busy) return;
@@ -2918,7 +3105,7 @@
     const status = logStatus(r);
     const tone = { done: "ok", rest: "rest", unfinished: "ember" }[status];
     const extra = r.extrasOnly ? "加练日" : r.extras?.length ? `+${r.extras.length} 加练` : "";
-    return timelineRow(r, `
+    const rowHtml = timelineRow(r, `
             <span class="log-badges"><span class="pill ${tone}">${logStatuses[status]}</span>
               ${extra ? `<span class="pill sky">${extra}</span>` : ""}</span>
             <strong>${
@@ -2937,6 +3124,10 @@
                   : escapeHtml(mainsTitles(r)) +
                     (mainsDurationSec(r) ? ` · ${fmtMin(mainsDurationSec(r))}` : "")
             }</span>`);
+    if (status === "done" && modules().shareCard && window.DailyFitShare) {
+      return `<div class="tl-row-share" style="display:flex;align-items:center;gap:8px">${rowHtml.replace('class="tl-item"', 'class="tl-item" style="flex:1;min-width:0"')}<button class="btn ghost" type="button" data-share-date="${escapeHtml(r.date)}" style="flex-shrink:0;padding:6px 10px;font-size:12px">分享图</button></div>`;
+    }
+    return rowHtml;
   }
 
   function renderLog() {
@@ -2971,6 +3162,7 @@
       $(".log-count", root).textContent = `${select.selectedOptions[0].textContent} · ${logStatuses[state.logStatus]} · ${rows.length} 天`;
       results.innerHTML = rows.map(logRow).join("") || emptyLine("这个月没有符合条件的记录");
       bindOpen(results);
+      bindShareButtons(results);
     }
     select.onchange = () => {
       state.logMonth = select.value;
@@ -3191,6 +3383,10 @@
           ${missingDuration.length ? `<button class="btn" type="button" id="enrich-all" ${state.enrichingDurations ? "disabled" : ""}>${state.enrichingDurations ? "正在补全…" : `补全片库时长（${missingDuration.length}）`}</button>` : ""}
         </div>
       </div>
+      <div id="review-heatmap-mount" style="margin-bottom:16px"></div>
+      <div id="review-muscles-mount" style="margin-bottom:16px"></div>
+      <div id="review-coach-mount" style="margin-bottom:16px"></div>
+      <div id="review-bodyweight-mount" style="margin-bottom:16px"></div>
       <div class="card dur-board">
         <div class="card-head"><h2>训练时长</h2></div>
         <div class="grid-3">
@@ -3290,6 +3486,35 @@
         ${reviewGapsHtml(stats.gaps || [])}
       </div>`;
 
+    const mods = modules();
+    if (window.DailyFitViz) {
+      const heatMount = $("#review-heatmap-mount");
+      if (heatMount) {
+        if (mods.heatmap) {
+          heatMount.replaceChildren(
+            window.DailyFitViz.renderHeatmapCard(state.data.reviewHeatmap, {
+              endDate: today,
+              onSelectDate: (ds) => openDrawer(ds),
+            })
+          );
+        } else {
+          heatMount.replaceChildren();
+        }
+      }
+      const muscleMount = $("#review-muscles-mount");
+      if (muscleMount) {
+        if (mods.muscles) {
+          muscleMount.replaceChildren(
+            window.DailyFitViz.renderMuscleCard(state.data.reviewMuscles)
+          );
+        } else {
+          muscleMount.replaceChildren();
+        }
+      }
+    }
+    renderCoachCard();
+    renderBodyWeightCard();
+
     $$("[data-unit]", $("#view-review")).forEach((btn) => {
       btn.onclick = () => {
         state.reviewUnit = btn.dataset.unit === "h" ? "h" : "min";
@@ -3342,6 +3567,88 @@
             (control || $("#enrich-all") || $(`[data-unit="${state.reviewUnit}"]`)).focus();
           }
         }
+      }
+    });
+  }
+
+  function bodyWeightSparklineSvg(entries) {
+    const pts = (entries || []).filter((e) => e.weightKg != null);
+    if (pts.length < 2) return "";
+    const W = 520, H = 110, pad = 16;
+    const vals = pts.map((p) => Number(p.weightKg));
+    const minV = Math.min(...vals) - 0.5;
+    const maxV = Math.max(...vals) + 0.5;
+    const spanV = Math.max(0.1, maxV - minV);
+    const xAt = (i) => pad + (i / (pts.length - 1)) * (W - pad * 2);
+    const yAt = (v) => pad + (H - pad * 2) - ((v - minV) / spanV) * (H - pad * 2);
+    const rawLine = pts.map((p, i) => `${xAt(i).toFixed(1)},${yAt(Number(p.weightKg)).toFixed(1)}`).join(" ");
+    const avgPts = pts
+      .map((p, i) => (p.rolling7dWeightKg != null ? `${xAt(i).toFixed(1)},${yAt(Number(p.rolling7dWeightKg)).toFixed(1)}` : null))
+      .filter(Boolean)
+      .join(" ");
+    return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:110px;display:block;margin-top:10px" role="img" aria-label="体重趋势曲线">
+      <polyline fill="none" stroke="var(--line-strong)" stroke-width="1.5" points="${rawLine}" />
+      ${avgPts ? `<polyline fill="none" stroke="var(--acid)" stroke-width="2.2" points="${avgPts}" />` : ""}
+      ${pts.map((p, i) => `<circle cx="${xAt(i).toFixed(1)}" cy="${yAt(Number(p.weightKg)).toFixed(1)}" r="3" fill="var(--acid)"><title>${escapeHtml(p.date)}: ${p.weightKg} kg</title></circle>`).join("")}
+    </svg>`;
+  }
+
+  async function renderBodyWeightCard() {
+    const mount = $("#review-bodyweight-mount");
+    if (!mount) return;
+    if (!modules().bodyWeight) {
+      mount.replaceChildren();
+      return;
+    }
+    if (state.demoMode) {
+      mount.innerHTML = `<div class="card"><div class="card-head"><h2>体重与体脂趋势</h2></div><p class="review-empty">登录后可记录每日体重/体脂并查看 7 日移动均线。</p></div>`;
+      return;
+    }
+    if (!state.bodyMetrics) {
+      mount.innerHTML = `<div class="card"><div class="card-head"><h2>体重与体脂趋势</h2></div><p class="review-empty">加载中…</p></div>`;
+      try {
+        state.bodyMetrics = await api("/api/metrics?days=90");
+      } catch (e) {
+        mount.innerHTML = `<div class="card"><div class="card-head"><h2>体重与体脂趋势</h2></div><p class="review-empty">${escapeHtml(e.message)}</p></div>`;
+        return;
+      }
+    }
+    const m = state.bodyMetrics || { entries: [], summary: {} };
+    const s = m.summary || {};
+    const today = todayDateStr();
+    const d7 = s.delta7dWeightKg;
+    const d7Str = d7 == null ? "—" : `${d7 > 0 ? "+" : ""}${d7} kg`;
+    mount.innerHTML = `<div class="card">
+      <div class="card-head"><h2>体重与体脂趋势</h2><span class="pill acid">7日均线</span></div>
+      <div class="grid-3">
+        <div class="stat"><div class="label">最新体重</div><div class="value" style="font-size:24px">${s.latestWeightKg != null ? `${s.latestWeightKg} kg` : "—"}</div></div>
+        <div class="stat"><div class="label">7 日均线</div><div class="value" style="font-size:24px;color:var(--sky)">${s.latestRolling7dWeightKg != null ? `${s.latestRolling7dWeightKg} kg` : "—"}</div></div>
+        <div class="stat"><div class="label">7 日变化</div><div class="value" style="font-size:24px">${escapeHtml(d7Str)}</div></div>
+      </div>
+      ${bodyWeightSparklineSvg(m.entries)}
+      <form class="bw-form" id="bw-form">
+        <label>日期<input id="bw-date" type="date" value="${escapeHtml(today)}" required /></label>
+        <label>体重 (kg)<input id="bw-weight" type="number" step="0.1" min="20" max="300" placeholder="如 65.4" /></label>
+        <label>体脂 (%)<input id="bw-fat" type="number" step="0.1" min="3" max="60" placeholder="可选" /></label>
+        <button class="btn primary" type="submit">记录</button>
+      </form>
+    </div>`;
+    $("#bw-form", mount)?.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const ds = $("#bw-date", mount).value;
+      const wVal = $("#bw-weight", mount).value.trim();
+      const fVal = $("#bw-fat", mount).value.trim();
+      if (!wVal && !fVal) return toast("请填写体重或体脂");
+      const body = {};
+      if (wVal) body.weightKg = Number(wVal);
+      if (fVal) body.bodyFat = Number(fVal);
+      try {
+        await api(`/api/metrics/${encodeURIComponent(ds)}`, { method: "PUT", body: JSON.stringify(body) });
+        state.bodyMetrics = await api("/api/metrics?days=90");
+        renderBodyWeightCard();
+        toast("已记录体征数据");
+      } catch (e) {
+        toast(e.message);
       }
     });
   }
@@ -4278,6 +4585,60 @@
     }
   }
 
+  async function renderStartersCard() {
+    const mount = $("#library-starters");
+    if (!mount) return;
+    if (!state.starters) {
+      mount.innerHTML = `<h2>精选入门片单</h2><p class="review-empty">加载中…</p>`;
+      try {
+        const res = await fetch("/api/library/starters", { credentials: "same-origin" });
+        const data = await res.json().catch(() => ({}));
+        state.starters = Array.isArray(data.starters) ? data.starters : [];
+      } catch {
+        state.starters = [];
+      }
+    }
+    if (!state.starters.length) {
+      mount.hidden = true;
+      return;
+    }
+    mount.hidden = false;
+    const existing = playlists();
+    mount.innerHTML = `<div class="card-head"><h2>精选入门片单</h2><span class="pill acid">零门槛开练</span></div>
+      <div class="starter-grid">${state.starters
+        .map((s) => {
+          const imported = !!existing[s.id];
+          return `<div class="starter-card">
+            <h3>${escapeHtml(s.displayName || s.title)}</h3>
+            <div class="starter-meta">
+              <span class="pill acid">${escapeHtml(s.level || "入门")}</span>
+              <span class="pill sky">${escapeHtml(s.equipment || "无器械")}</span>
+              <span class="pill">${Number(s.videoCount || 0)} 节 · 约 ${Number(s.avgMinutes || 20)} 分钟</span>
+            </div>
+            <p class="starter-desc">${escapeHtml(s.description || "")}</p>
+            <button class="btn ${imported ? "ghost" : "primary"}" type="button" data-import-starter="${escapeHtml(s.id)}">${imported ? "已导入 · 再次同步" : "一键导入并跟练"}</button>
+          </div>`;
+        })
+        .join("")}</div>`;
+    $$("[data-import-starter]", mount).forEach((btn) => {
+      btn.onclick = async () => {
+        const sid = btn.dataset.importStarter;
+        btn.disabled = true;
+        try {
+          state.data = await api(`/api/library/starters/${encodeURIComponent(sid)}/import`, {
+            method: "POST",
+            body: JSON.stringify({ follow: true }),
+          });
+          toast("已导入入门片单并开启跟练！");
+          render();
+        } catch (e) {
+          btn.disabled = false;
+          toast(e.message);
+        }
+      };
+    });
+  }
+
   function renderLibrary() {
     $("#view-library").innerHTML = `
       <div class="topbar"><div>
@@ -4286,9 +4647,11 @@
       </div></div>
       <div class="stack">
         <div class="card" id="library-import"></div>
+        <div class="card" id="library-starters"></div>
         <div class="card"><h2>片单</h2>${libraryPlaylistsHtml()}</div>
       </div>`;
     renderImport();
+    renderStartersCard();
     bindLibraryPlaylists($("#view-library"));
   }
 
@@ -4355,6 +4718,18 @@
             : ""
         }
         <div class="card">
+          <h2>功能模块开关</h2>
+          <p style="color:var(--muted);font-size:13px">按需开启或关闭进阶模块，让首页保持清爽专注。</p>
+          <div class="module-grid">${MODULE_META.map((item) => {
+            const on = !!modules()[item.key];
+            return `<label class="module-item">
+              <span><b>${escapeHtml(item.label)}</b><small>${escapeHtml(item.desc)}</small></span>
+              <input type="checkbox" data-mod-toggle="${escapeHtml(item.key)}" ${on ? "checked" : ""} />
+            </label>`;
+          }).join("")}</div>
+        </div>
+        ${!state.demoMode && (!authInfo.authRequired || authInfo.authenticated) ? '<div id="account-integrations"></div>' : ""}
+        <div class="card">
           <h2>下载训练数据备份</h2>
           <p style="color:var(--muted);font-size:13px">训练数据保存在服务器；可下载一份备份文件自行保存。</p>
           <div class="top-actions" style="margin-top:12px">
@@ -4404,6 +4779,21 @@
         toast(error.message || "退出失败，请重试");
       }
     });
+    $$("[data-mod-toggle]", accRoot).forEach((box) => {
+      box.onchange = async () => {
+        const key = box.dataset.modToggle;
+        const val = box.checked;
+        box.disabled = true;
+        try {
+          await planApi("/api/settings", "PATCH", { modules: { [key]: val } });
+          toast(val ? "已开启模块" : "已关闭模块");
+        } catch (e) {
+          box.checked = !val;
+          box.disabled = false;
+          toast(e.message);
+        }
+      };
+    });
     $("#dl-store")?.addEventListener("click", async () => {
       try {
         const r = await api("/api/store/export");
@@ -4418,6 +4808,276 @@
         toast("已下载");
       } catch (e) {
         toast(e.message);
+      }
+    });
+    renderIntegrationsCard();
+  }
+
+  async function renderTodayWarmupCard(row, isRest, mains) {
+    const mount = $("#today-warmup-mount");
+    if (!mount) return;
+    if (!modules().warmup || !row || isRest || !mains || !mains.length) {
+      mount.replaceChildren();
+      return;
+    }
+    let muscleKeys = [];
+    if (Array.isArray(row.muscles)) {
+      muscleKeys = row.muscles.filter(Boolean).slice(0, 4);
+    } else if (row.muscles && typeof row.muscles === "object") {
+      muscleKeys = Object.entries(row.muscles)
+        .filter(([, w]) => Number(w) > 0)
+        .sort((a, b) => Number(b[1]) - Number(a[1]))
+        .map(([k]) => k)
+        .slice(0, 4);
+    }
+    const cacheKey = muscleKeys.join(",") || "full_body";
+    let rec = state.warmupCache[cacheKey];
+    if (!rec) {
+      mount.innerHTML = `<div class="card"><div class="card-head"><h3>热身与拉伸建议</h3></div><p class="review-empty">加载动作建议…</p></div>`;
+      try {
+        const qs = new URLSearchParams({ warmupCount: "3", cooldownCount: "3" });
+        if (muscleKeys.length) qs.set("muscles", muscleKeys.join(","));
+        const res = await fetch(`/api/exercises/recommend?${qs.toString()}`, { credentials: "same-origin" });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "无法加载动作建议");
+        rec = data;
+        state.warmupCache[cacheKey] = rec;
+      } catch (e) {
+        mount.innerHTML = `<div class="card"><div class="card-head"><h3>热身与拉伸建议</h3></div><p class="review-empty">${escapeHtml(e.message)}</p></div>`;
+        return;
+      }
+    }
+    if (!document.contains(mount)) return;
+    const renderList = (items) =>
+      (items || [])
+        .map((ex) => {
+          const dose = ex.reps ? escapeHtml(String(ex.reps)) : ex.durationSec ? `${Number(ex.durationSec)}秒` : "";
+          const cue = Array.isArray(ex.cues) && ex.cues.length ? ex.cues[0] : "";
+          return `<div class="fact-row" style="align-items:flex-start;gap:10px">
+            <div style="min-width:0">
+              <strong class="fact-name">${escapeHtml(ex.nameZh || ex.nameEn || "")}</strong>
+              ${cue ? `<div style="font-size:12px;color:var(--muted);margin-top:2px">${escapeHtml(cue)}</div>` : ""}
+            </div>
+            ${dose ? `<span class="pill" style="flex-shrink:0">${dose}</span>` : ""}
+          </div>`;
+        })
+        .join("") || emptyLine("暂无推荐");
+    mount.innerHTML = `<div class="card">
+      <div class="card-head"><h3>热身与拉伸建议</h3><span class="pill acid">今日匹配</span></div>
+      <div style="font-size:12px;color:var(--faint);margin:4px 0 6px;font-weight:600">练前热身</div>
+      ${renderList(rec.warmup)}
+      <div style="font-size:12px;color:var(--faint);margin:12px 0 6px;font-weight:600">练后拉伸</div>
+      ${renderList(rec.cooldown)}
+    </div>`;
+  }
+
+  async function renderCoachCard(force = false) {
+    const mount = $("#review-coach-mount");
+    if (!mount) return;
+    if (!modules().aiCoach) {
+      mount.replaceChildren();
+      return;
+    }
+    if (state.demoMode) {
+      mount.innerHTML = `<div class="card"><div class="card-head"><h2>AI 教练周报</h2><span class="pill">预览</span></div><p class="review-empty">登录后可基于近期训练与恢复数据生成 AI 教练周报。</p></div>`;
+      return;
+    }
+    if (force || !state.coachReview) {
+      mount.innerHTML = `<div class="card"><div class="card-head"><h2>AI 教练周报</h2></div><p class="review-empty">正在生成本周复盘…</p></div>`;
+      try {
+        state.coachReview = await api("/api/coach/weekly");
+      } catch (e) {
+        mount.innerHTML = `<div class="card"><div class="card-head"><h2>AI 教练周报</h2></div><p class="review-empty">${escapeHtml(e.message)}</p></div>`;
+        return;
+      }
+    }
+    if (!document.contains(mount)) return;
+    const payload = state.coachReview || {};
+    const rev = payload.review;
+    if (!payload.enabled || !rev) {
+      mount.innerHTML = `<div class="card"><div class="card-head"><h2>AI 教练周报</h2></div><p class="review-empty">请在账号页开启「AI 教练周报」模块后刷新。</p></div>`;
+      return;
+    }
+    const modeLabel = rev.mode === "llm" ? "AI 增强" : "规则引擎";
+    const listHtml = (title, items) =>
+      Array.isArray(items) && items.length
+        ? `<div style="margin-top:10px"><div style="font-size:12px;color:var(--faint);font-weight:600;margin-bottom:4px">${title}</div><ul style="margin:0;padding-left:18px;display:grid;gap:4px;font-size:13px;color:var(--text)">${items
+            .map((t) => `<li>${escapeHtml(String(t))}</li>`)
+            .join("")}</ul></div>`
+        : "";
+    mount.innerHTML = `<div class="card">
+      <div class="card-head">
+        <h2>AI 教练周报</h2>
+        <div style="display:flex;gap:8px;align-items:center">
+          <span class="pill sky">${escapeHtml(modeLabel)}</span>
+          <button class="btn ghost" type="button" id="coach-refresh-btn">刷新周报</button>
+        </div>
+      </div>
+      <p style="margin:6px 0 4px;font-size:15px;font-weight:600">${escapeHtml(rev.headline || "本周训练复盘")}</p>
+      ${listHtml("本周亮点", rev.highlights)}
+      ${listHtml("调整建议", rev.suggestions)}
+      ${listHtml("下周重点", rev.nextWeekFocus)}
+    </div>`;
+    $("#coach-refresh-btn", mount)?.addEventListener("click", () => renderCoachCard(true));
+  }
+
+  async function renderIntegrationsCard(force = false) {
+    const mount = $("#account-integrations");
+    if (!mount) return;
+    if (force || state.webhooks === null || state.apiTokens === null) {
+      mount.innerHTML = `<div class="card"><h2>自动化集成与只读 API</h2><p class="review-empty">加载中…</p></div>`;
+      try {
+        const [whRes, tokRes] = await Promise.all([
+          api("/api/integrations/webhooks"),
+          api("/api/integrations/tokens"),
+        ]);
+        state.webhooks = Array.isArray(whRes.webhooks) ? whRes.webhooks : [];
+        state.apiTokens = Array.isArray(tokRes.tokens) ? tokRes.tokens : [];
+      } catch (e) {
+        mount.innerHTML = `<div class="card"><h2>自动化集成与只读 API</h2><p class="review-empty">${escapeHtml(e.message)}</p></div>`;
+        return;
+      }
+    }
+    if (!document.contains(mount)) return;
+    const banner = state.lastSecretBanner
+      ? `<div style="margin:10px 0 14px;padding:12px;border-radius:10px;border:1px solid var(--acid);background:rgba(198,255,61,.08)">
+          <div style="font-size:12px;font-weight:600;color:var(--acid);margin-bottom:4px">${escapeHtml(state.lastSecretBanner.title)}（仅展示一次，请立即保存）</div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <code style="font-size:12px;word-break:break-all;flex:1">${escapeHtml(state.lastSecretBanner.value)}</code>
+            <button class="btn ghost" type="button" id="int-copy-secret">复制</button>
+            <button class="btn ghost" type="button" id="int-close-secret">知道了</button>
+          </div>
+        </div>`
+      : "";
+    const whHtml = state.webhooks.length
+      ? state.webhooks
+          .map(
+            (w) => `<div class="fact-row" style="gap:8px;align-items:center">
+              <div style="min-width:0">
+                <strong class="fact-name" style="word-break:break-all">${escapeHtml(w.url)}</strong>
+                <div style="font-size:12px;color:var(--muted);margin-top:2px">${(w.events || []).map((ev) => escapeHtml(ev)).join(" · ")} · 密钥 ${escapeHtml(w.secretPreview || "***")}</div>
+              </div>
+              <button class="btn ghost" type="button" data-del-wh="${escapeHtml(w.id)}">删除</button>
+            </div>`
+          )
+          .join("")
+      : `<p class="review-empty">尚未配置 Webhook。</p>`;
+    const tokHtml = state.apiTokens.length
+      ? state.apiTokens
+          .map(
+            (t) => `<div class="fact-row" style="gap:8px;align-items:center">
+              <div style="min-width:0">
+                <strong class="fact-name">${escapeHtml(t.name)}</strong>
+                <div style="font-size:12px;color:var(--muted);margin-top:2px">前缀 ${escapeHtml(t.prefix || "")}… · 权限 ${escapeHtml(t.scope || "read")}</div>
+              </div>
+              <button class="btn ghost" type="button" data-del-tok="${escapeHtml(t.id)}">吊销</button>
+            </div>`
+          )
+          .join("")
+      : `<p class="review-empty">尚未创建只读 API Token。</p>`;
+    mount.innerHTML = `<div class="card">
+      <h2>自动化集成与只读 API</h2>
+      <p style="color:var(--muted);font-size:13px">配置 HTTPS Webhook 推送训练事件，或签发只读 Bearer Token 供外部脚本/Agent 查询 <code>/api/agent/today</code>。</p>
+      ${banner}
+      <div style="margin-top:14px">
+        <h3 style="margin:0 0 8px;font-size:14px">Webhook 订阅</h3>
+        ${whHtml}
+        <form id="wh-create-form" style="margin-top:10px;display:grid;gap:8px">
+          <input id="wh-url-input" type="url" placeholder="https://example.com/hook" required />
+          <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted)">
+            <label><input type="checkbox" name="wh-ev" value="workout.completed" checked /> workout.completed</label>
+            <label><input type="checkbox" name="wh-ev" value="streak.milestone" checked /> streak.milestone</label>
+            <label><input type="checkbox" name="wh-ev" value="round.completed" /> round.completed</label>
+          </div>
+          <div><button class="btn" type="submit">添加 Webhook</button></div>
+        </form>
+      </div>
+      <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--line)">
+        <h3 style="margin:0 0 8px;font-size:14px">只读 API Token</h3>
+        ${tokHtml}
+        <form id="tok-create-form" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+          <input id="tok-name-input" type="text" placeholder="Token 名称（如 Raycast / Shortcuts）" maxlength="60" required style="flex:1;min-width:180px" />
+          <button class="btn" type="submit">生成只读 Token</button>
+        </form>
+      </div>
+    </div>`;
+
+    $("#int-copy-secret", mount)?.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(state.lastSecretBanner?.value || "");
+        toast("已复制到剪贴板");
+      } catch {
+        toast("请手动复制");
+      }
+    });
+    $("#int-close-secret", mount)?.addEventListener("click", () => {
+      state.lastSecretBanner = null;
+      renderIntegrationsCard(false);
+    });
+    $$("[data-del-wh]", mount).forEach((btn) => {
+      btn.onclick = async () => {
+        btn.disabled = true;
+        try {
+          await api(`/api/integrations/webhooks/${encodeURIComponent(btn.dataset.delWh)}`, { method: "DELETE" });
+          toast("已删除 Webhook");
+          await renderIntegrationsCard(true);
+        } catch (e) {
+          btn.disabled = false;
+          toast(e.message);
+        }
+      };
+    });
+    $$("[data-del-tok]", mount).forEach((btn) => {
+      btn.onclick = async () => {
+        btn.disabled = true;
+        try {
+          await api(`/api/integrations/tokens/${encodeURIComponent(btn.dataset.delTok)}`, { method: "DELETE" });
+          toast("已吊销 Token");
+          await renderIntegrationsCard(true);
+        } catch (e) {
+          btn.disabled = false;
+          toast(e.message);
+        }
+      };
+    });
+    $("#wh-create-form", mount)?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const url = ($("#wh-url-input", mount)?.value || "").trim();
+      const events = $$('input[name="wh-ev"]:checked', mount).map((el) => el.value);
+      if (!url || !events.length) {
+        toast("请填写 HTTPS 地址并至少选择一个事件");
+        return;
+      }
+      try {
+        const res = await api("/api/integrations/webhooks", {
+          method: "POST",
+          body: JSON.stringify({ url, events }),
+        });
+        if (res.webhook?.secret) {
+          state.lastSecretBanner = { title: "Webhook 签名密钥 (HMAC-SHA256)", value: res.webhook.secret };
+        }
+        toast("已添加 Webhook");
+        await renderIntegrationsCard(true);
+      } catch (err) {
+        toast(err.message);
+      }
+    });
+    $("#tok-create-form", mount)?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const name = ($("#tok-name-input", mount)?.value || "").trim();
+      if (!name) return;
+      try {
+        const res = await api("/api/integrations/tokens", {
+          method: "POST",
+          body: JSON.stringify({ name, scope: "read" }),
+        });
+        if (res.token?.token) {
+          state.lastSecretBanner = { title: `只读 API Token (${res.token.name || name})`, value: res.token.token };
+        }
+        toast("已生成只读 Token");
+        await renderIntegrationsCard(true);
+      } catch (err) {
+        toast(err.message);
       }
     });
   }
@@ -4456,9 +5116,16 @@
     }
   });
 
+  $("#enter-demo-btn")?.addEventListener("click", enterDemoMode);
+  $("#exit-demo-btn")?.addEventListener("click", exitDemoMode);
+  if (window.DailyFitTimer) {
+    window.DailyFitTimer.mount(document.body);
+    window.DailyFitTimer.setVisible(false);
+  }
+
   // Tab left open overnight / across midnight: pull new `today` when visible again
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState !== "visible" || !state.data) return;
+    if (document.visibilityState !== "visible" || !state.data || state.demoMode) return;
     if (localDateStr() !== state.data.today) {
       refresh().catch(() => {});
     }

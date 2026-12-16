@@ -1,0 +1,602 @@
+[
+  {
+    "id": "ex-cat-cow",
+    "nameZh": "猫牛式脊柱激活",
+    "nameEn": "Cat-Cow Spine Mobilization",
+    "category": "warmup",
+    "muscles": ["back", "core"],
+    "equipment": "mat",
+    "difficulty": "beginner",
+    "durationSec": 45,
+    "cues": [
+      "四足跪姿，双手位于肩正下方，双膝位于髋正下方",
+      "吸气抬头沉腰延展胸椎，呼气含胸拱背收紧腹部"
+    ],
+    "breathing": "吸气伸展，呼气拱背"
+  },
+  {
+    "id": "ex-arm-circles",
+    "nameZh": "双臂绕环热身",
+    "nameEn": "Dynamic Arm Circles",
+    "category": "warmup",
+    "muscles": ["shoulders", "arms", "chest"],
+    "equipment": "bodyweight",
+    "difficulty": "beginner",
+    "durationSec": 40,
+    "cues": [
+      "自然站立，双臂向两侧平举，掌心向下",
+      "由小到大向前绕环半程后再反向绕环，保持核心稳定"
+    ],
+    "breathing": "自然均匀呼吸"
+  },
+  {
+    "id": "ex-jumping-jacks",
+    "nameZh": "开合跳热身",
+    "nameEn": "Jumping Jacks",
+    "category": "warmup",
+    "muscles": ["cardio", "calves", "shoulders"],
+    "equipment": "bodyweight",
+    "difficulty": "beginner",
+    "durationSec": 45,
+    "cues": [
+      "双脚轻盈跳开同时双臂上举过头，再跳回并拢",
+      "前脚掌着地缓冲，膝盖微屈避免锁死"
+    ],
+    "breathing": "随节奏有规律呼吸，切勿憋气"
+  },
+  {
+    "id": "ex-high-knees-march",
+    "nameZh": "原地高抬腿行进",
+    "nameEn": "High-Knee March",
+    "category": "warmup",
+    "muscles": ["cardio", "quads", "core"],
+    "equipment": "bodyweight",
+    "difficulty": "beginner",
+    "durationSec": 45,
+    "cues": [
+      "躯干挺直，交替将膝盖抬高至与髋部齐平",
+      "对侧手臂配合摆动，落地轻缓控制重心"
+    ],
+    "breathing": "每抬腿两步呼气一次，保持节奏"
+  },
+  {
+    "id": "ex-scapular-pushups",
+    "nameZh": "肩胛骨俯卧撑激活",
+    "nameEn": "Scapular Push-Ups",
+    "category": "warmup",
+    "muscles": ["chest", "shoulders", "back"],
+    "equipment": "mat",
+    "difficulty": "beginner",
+    "durationSec": 40,
+    "cues": [
+      "高平板支撑或跪姿支撑，保持双肘伸直不弯曲",
+      "仅通过肩胛骨向脊柱夹紧与推开完成上下微幅移动"
+    ],
+    "breathing": "肩胛回缩吸气，推起呼气"
+  },
+  {
+    "id": "ex-band-pull-apart-warmup",
+    "nameZh": "弹力带水平拉展",
+    "nameEn": "Band Pull-Apart Activation",
+    "category": "warmup",
+    "muscles": ["back", "shoulders"],
+    "equipment": "band",
+    "difficulty": "beginner",
+    "durationSec": 45,
+    "cues": [
+      "双手与肩同宽平举握住弹力带，沉肩不耸肩",
+      "向两侧水平拉开弹力带至轻触胸口，感受上背收紧后缓慢回放"
+    ],
+    "breathing": "拉开呼气，回放吸气"
+  },
+  {
+    "id": "ex-bodyweight-good-morning",
+    "nameZh": "徒手早安式激活",
+    "nameEn": "Bodyweight Good Mornings",
+    "category": "warmup",
+    "muscles": ["hamstrings", "glutes", "back"],
+    "equipment": "bodyweight",
+    "difficulty": "beginner",
+    "durationSec": 45,
+    "cues": [
+      "双脚与肩同宽微屈膝，双手轻扶耳侧保持背部平直",
+      "屈髋向后推臀至大腿后侧有牵拉感，再收紧臀部起身"
+    ],
+    "breathing": "屈髋下俯吸气，起身呼气"
+  },
+  {
+    "id": "ex-glute-bridge-activation",
+    "nameZh": "臀桥动态激活",
+    "nameEn": "Glute Bridge Activation",
+    "category": "warmup",
+    "muscles": ["glutes", "hamstrings", "core"],
+    "equipment": "mat",
+    "difficulty": "beginner",
+    "durationSec": 45,
+    "cues": [
+      "仰卧屈膝，双脚踩实地面与髋同宽，脚跟靠近臀部",
+      "收紧核心与臀部将骨盆抬至肩髋膝成直线，顶端停顿1秒"
+    ],
+    "breathing": "抬臀呼气，下放吸气"
+  },
+  {
+    "id": "ex-dynamic-lunge-twist",
+    "nameZh": "动态弓步转体热身",
+    "nameEn": "Dynamic Lunge with Thoracic Twist",
+    "category": "warmup",
+    "muscles": ["quads", "glutes", "hamstrings", "back"],
+    "equipment": "mat",
+    "difficulty": "intermediate",
+    "durationSec": 60,
+    "cues": [
+      "向前迈出大弓步，对侧手掌撑于前脚内侧",
+      "同侧手臂向天花板伸展旋转胸椎，视线随指尖移动，左右交替"
+    ],
+    "breathing": "转体展开吸气，回正呼气"
+  },
+  {
+    "id": "ex-inchworm-walkout",
+    "nameZh": "毛毛虫爬行热身",
+    "nameEn": "Inchworm Walkout",
+    "category": "warmup",
+    "muscles": ["hamstrings", "core", "shoulders", "arms"],
+    "equipment": "mat",
+    "difficulty": "intermediate",
+    "durationSec": 50,
+    "cues": [
+      "站姿俯身双手触地，保持双腿尽量伸直向前爬行至高平板姿势",
+      "核心收紧停顿1秒，再以双手推地一步步退回站姿"
+    ],
+    "breathing": "向前爬行呼气，起身吸气"
+  },
+  {
+    "id": "ex-dynamic-calf-raises",
+    "nameZh": "原地提踵弹性热身",
+    "nameEn": "Dynamic Calf Raises",
+    "category": "warmup",
+    "muscles": ["calves", "cardio"],
+    "equipment": "bodyweight",
+    "difficulty": "beginner",
+    "durationSec": 40,
+    "cues": [
+      "双脚与髋同宽站立，发力将脚跟抬高至最高点",
+      "有控制地回落，保持踝关节稳定不内外翻"
+    ],
+    "breathing": "抬起呼气，回落吸气"
+  },
+  {
+    "id": "ex-band-shoulder-passthrough",
+    "nameZh": "弹力带绕肩热身",
+    "nameEn": "Band Shoulder Pass-Throughs",
+    "category": "warmup",
+    "muscles": ["shoulders", "chest", "arms"],
+    "equipment": "band",
+    "difficulty": "beginner",
+    "durationSec": 45,
+    "cues": [
+      "宽握弹力带于体前，保持双臂伸直且肋骨微收不塌腰",
+      "缓慢将弹力带举过头顶绕至身后，再原路返回体前"
+    ],
+    "breathing": "上举过顶吸气，回落呼气"
+  },
+  {
+    "id": "ex-child-pose",
+    "nameZh": "婴儿式背部放松",
+    "nameEn": "Child's Pose Back Release",
+    "category": "cooldown",
+    "muscles": ["back", "shoulders", "core"],
+    "equipment": "mat",
+    "difficulty": "beginner",
+    "durationSec": 60,
+    "cues": [
+      "双膝微宽跪坐于垫上，臀部向脚跟下沉，双臂向前充分延展",
+      "额头轻贴垫面，随着呼气让肩背自然下沉放松"
+    ],
+    "breathing": "深吸气感受后背扩张，缓慢长呼气"
+  },
+  {
+    "id": "ex-wall-chest-stretch",
+    "nameZh": "扶墙胸大肌拉伸",
+    "nameEn": "Wall Chest Opener Stretch",
+    "category": "cooldown",
+    "muscles": ["chest", "shoulders"],
+    "equipment": "bodyweight",
+    "difficulty": "beginner",
+    "durationSec": 45,
+    "cues": [
+      "侧身立于墙边，单侧小臂贴墙且手肘略低于肩",
+      "身体缓慢向对侧微转直至胸前出现柔和拉伸感，左右各半程"
+    ],
+    "breathing": "缓慢深呼吸，呼气时放松肩部"
+  },
+  {
+    "id": "ex-cross-body-shoulder-stretch",
+    "nameZh": "手臂交叉肩后束拉伸",
+    "nameEn": "Cross-Body Shoulder Stretch",
+    "category": "cooldown",
+    "muscles": ["shoulders", "arms"],
+    "equipment": "bodyweight",
+    "difficulty": "beginner",
+    "durationSec": 45,
+    "cues": [
+      "一侧手臂伸直横向贴近胸前，另一侧前臂轻扣上臂向内轻拉",
+      "保持被拉伸侧肩部下沉远离耳朵，左右各半程"
+    ],
+    "breathing": "均匀深呼吸，避免耸肩"
+  },
+  {
+    "id": "ex-overhead-triceps-stretch",
+    "nameZh": "过顶肱三头肌拉伸",
+    "nameEn": "Overhead Triceps Stretch",
+    "category": "cooldown",
+    "muscles": ["arms", "shoulders"],
+    "equipment": "bodyweight",
+    "difficulty": "beginner",
+    "durationSec": 45,
+    "cues": [
+      "单臂上举屈肘，手掌轻贴上背中央，另一手轻扶肘尖向后微压",
+      "保持头部中立与肋骨收紧，左右交替完成"
+    ],
+    "breathing": "平稳呼吸，呼气时轻柔延展"
+  },
+  {
+    "id": "ex-cobra-ab-stretch",
+    "nameZh": "眼镜蛇式腹部拉伸",
+    "nameEn": "Cobra Abdominal Stretch",
+    "category": "cooldown",
+    "muscles": ["core", "chest"],
+    "equipment": "mat",
+    "difficulty": "beginner",
+    "durationSec": 45,
+    "cues": [
+      "俯卧于垫上，双手置于胸侧轻推地面抬起上半身，骨盆贴地",
+      "双肩下沉远离耳朵，感受腹部前侧柔和拉长"
+    ],
+    "breathing": "深吸气扩展胸腔，呼气放松腰背"
+  },
+  {
+    "id": "ex-figure-four-glute-stretch",
+    "nameZh": "仰卧4字臀部拉伸",
+    "nameEn": "Supine Figure-Four Glute Stretch",
+    "category": "cooldown",
+    "muscles": ["glutes", "hamstrings"],
+    "equipment": "mat",
+    "difficulty": "beginner",
+    "durationSec": 60,
+    "cues": [
+      "仰卧屈膝，将一侧脚踝搭在另一侧膝盖上方呈4字",
+      "双手环抱下方大腿后侧轻拉向胸口，保持下背贴垫，左右各半程"
+    ],
+    "breathing": "长呼气放松髋部与臀肌"
+  },
+  {
+    "id": "ex-standing-quad-stretch",
+    "nameZh": "站姿股四头肌拉伸",
+    "nameEn": "Standing Quad Stretch",
+    "category": "cooldown",
+    "muscles": ["quads"],
+    "equipment": "bodyweight",
+    "difficulty": "beginner",
+    "durationSec": 45,
+    "cues": [
+      "单手轻扶墙面保持平衡，另一手向后拉住同侧脚背贴近臀部",
+      "双膝并拢且骨盆微后倾，感受大腿前侧拉伸，左右各半程"
+    ],
+    "breathing": "保持自然深呼吸"
+  },
+  {
+    "id": "ex-seated-hamstring-stretch",
+    "nameZh": "坐姿单腿腘绳肌拉伸",
+    "nameEn": "Seated Single-Leg Hamstring Stretch",
+    "category": "cooldown",
+    "muscles": ["hamstrings", "calves"],
+    "equipment": "mat",
+    "difficulty": "beginner",
+    "durationSec": 60,
+    "cues": [
+      "坐于垫上，一腿伸直勾脚尖，另一腿屈膝脚掌贴于大腿内侧",
+      "保持背部平直从髋部向前折叠，左右各半程"
+    ],
+    "breathing": "吸气延展脊柱，呼气加深前屈"
+  },
+  {
+    "id": "ex-wall-calf-stretch",
+    "nameZh": "扶墙小腿后侧拉伸",
+    "nameEn": "Wall Calf Stretch",
+    "category": "cooldown",
+    "muscles": ["calves"],
+    "equipment": "bodyweight",
+    "difficulty": "beginner",
+    "durationSec": 45,
+    "cues": [
+      "双手扶墙前后分腿站立，后腿伸直且脚跟紧压地面",
+      "前膝微屈重心前移至后侧小腿充分拉伸，左右各半程"
+    ],
+    "breathing": "缓慢均匀呼吸"
+  },
+  {
+    "id": "ex-supine-spinal-twist",
+    "nameZh": "仰卧脊柱扭转放松",
+    "nameEn": "Supine Spinal Twist",
+    "category": "cooldown",
+    "muscles": ["back", "core", "glutes"],
+    "equipment": "mat",
+    "difficulty": "beginner",
+    "durationSec": 60,
+    "cues": [
+      "仰卧双臂向两侧打开，双膝并拢倒向一侧地面",
+      "保持双肩尽量贴垫，视线转向反方向，左右各半程"
+    ],
+    "breathing": "深吸气，呼气时让腰背彻底放松"
+  },
+  {
+    "id": "ex-band-hamstring-stretch",
+    "nameZh": "弹力带仰卧腿后侧拉伸",
+    "nameEn": "Band-Assisted Hamstring Stretch",
+    "category": "cooldown",
+    "muscles": ["hamstrings", "calves"],
+    "equipment": "band",
+    "difficulty": "beginner",
+    "durationSec": 60,
+    "cues": [
+      "仰卧将弹力带套于单侧前脚掌，双手握带将直腿缓慢拉向胸口",
+      "保持骨盆稳定与对侧腿平放垫面，左右各半程"
+    ],
+    "breathing": "呼气轻拉延展，吸气保持张力"
+  },
+  {
+    "id": "ex-box-breathing-cooldown",
+    "nameZh": "坐姿箱式呼吸放松",
+    "nameEn": "Seated Box Breathing Cooldown",
+    "category": "cooldown",
+    "muscles": ["cardio", "core"],
+    "equipment": "mat",
+    "difficulty": "beginner",
+    "durationSec": 60,
+    "cues": [
+      "舒适盘坐于垫上，脊柱自然直立，双手轻放膝上放松双肩",
+      "按吸气4秒、屏息4秒、呼气4秒、停顿4秒循环平复心率"
+    ],
+    "breathing": "四拍等长腹式箱式呼吸"
+  },
+  {
+    "id": "ex-standard-pushup",
+    "nameZh": "标准俯卧撑",
+    "nameEn": "Standard Push-Up",
+    "category": "strength",
+    "muscles": ["chest", "shoulders", "arms", "core"],
+    "equipment": "mat",
+    "difficulty": "intermediate",
+    "durationSec": 45,
+    "cues": [
+      "双手略宽于肩撑地，身体从头到脚跟呈一条直线",
+      "屈肘约45度角下放至胸部接近地面，再推起恢复原位"
+    ],
+    "breathing": "下放吸气，推起呼气"
+  },
+  {
+    "id": "ex-dumbbell-floor-press",
+    "nameZh": "哑铃地板卧推",
+    "nameEn": "Dumbbell Floor Press",
+    "category": "strength",
+    "muscles": ["chest", "arms", "shoulders"],
+    "equipment": "dumbbell",
+    "difficulty": "intermediate",
+    "durationSec": 50,
+    "cues": [
+      "仰卧屈膝，双手持哑铃置于胸侧，大臂与躯干呈约45度",
+      "垂直向上推起哑铃至双臂伸直，缓慢下放至上臂轻触地面"
+    ],
+    "breathing": "推起呼气，下放吸气"
+  },
+  {
+    "id": "ex-dumbbell-bent-row",
+    "nameZh": "哑铃俯身划船",
+    "nameEn": "Dumbbell Bent-Over Row",
+    "category": "strength",
+    "muscles": ["back", "arms"],
+    "equipment": "dumbbell",
+    "difficulty": "intermediate",
+    "durationSec": 50,
+    "cues": [
+      "屈髋俯身约45度，背部挺直核心收紧，双手持哑铃自然垂放",
+      "夹紧肩胛骨将哑铃拉向髋部两侧，顶端停顿1秒后控制下放"
+    ],
+    "breathing": "拉起呼气，下放吸气"
+  },
+  {
+    "id": "ex-dumbbell-overhead-press",
+    "nameZh": "哑铃站姿推举",
+    "nameEn": "Dumbbell Overhead Press",
+    "category": "strength",
+    "muscles": ["shoulders", "arms", "core"],
+    "equipment": "dumbbell",
+    "difficulty": "intermediate",
+    "durationSec": 45,
+    "cues": [
+      "站姿核心收紧不反弓腰，双手持哑铃举至肩部外侧",
+      "垂直向上推举至双臂伸直，再平稳回落至肩侧"
+    ],
+    "breathing": "上推呼气，回落吸气"
+  },
+  {
+    "id": "ex-band-bicep-curl",
+    "nameZh": "弹力带二头弯举",
+    "nameEn": "Band Bicep Curl",
+    "category": "strength",
+    "muscles": ["arms"],
+    "equipment": "band",
+    "difficulty": "beginner",
+    "durationSec": 45,
+    "cues": [
+      "双脚踩稳弹力带中段，大臂贴紧身体两侧保持固定",
+      "屈肘向上弯举至肱二头肌充分收缩，缓慢控制还原"
+    ],
+    "breathing": "弯举呼气，下放吸气"
+  },
+  {
+    "id": "ex-forearm-plank",
+    "nameZh": "前臂平板支撑",
+    "nameEn": "Forearm Plank",
+    "category": "strength",
+    "muscles": ["core", "shoulders"],
+    "equipment": "mat",
+    "difficulty": "beginner",
+    "durationSec": 45,
+    "cues": [
+      "双肘位于肩正下方撑垫，收紧腹部与臀部避免塌腰或翘臀",
+      "目视双手前方保持颈部与脊柱成一直线"
+    ],
+    "breathing": "保持均匀浅快呼吸，切勿憋气"
+  },
+  {
+    "id": "ex-goblet-squat",
+    "nameZh": "哑铃高脚杯深蹲",
+    "nameEn": "Dumbbell Goblet Squat",
+    "category": "strength",
+    "muscles": ["quads", "glutes", "core"],
+    "equipment": "dumbbell",
+    "difficulty": "intermediate",
+    "durationSec": 50,
+    "cues": [
+      "双手于胸前竖握单只哑铃，双脚略宽于肩脚尖微外展",
+      "屈髋屈膝下蹲至大腿平行地面，膝盖顺脚尖方向再蹬地起身"
+    ],
+    "breathing": "下蹲吸气，起身呼气"
+  },
+  {
+    "id": "ex-dumbbell-rdl",
+    "nameZh": "哑铃罗马尼亚硬拉",
+    "nameEn": "Dumbbell Romanian Deadlift",
+    "category": "strength",
+    "muscles": ["hamstrings", "glutes", "back"],
+    "equipment": "dumbbell",
+    "difficulty": "intermediate",
+    "durationSec": 50,
+    "cues": [
+      "双膝微屈保持角度不变，持哑铃紧贴大腿前侧向下滑动",
+      "臀部向后推至大腿后侧紧绷，收紧臀肌发力拉回站姿"
+    ],
+    "breathing": "下放吸气，拉起呼气"
+  },
+  {
+    "id": "ex-single-leg-calf-raise",
+    "nameZh": "单腿站姿提踵",
+    "nameEn": "Single-Leg Calf Raise",
+    "category": "strength",
+    "muscles": ["calves"],
+    "equipment": "bodyweight",
+    "difficulty": "intermediate",
+    "durationSec": 45,
+    "cues": [
+      "单手轻扶墙面稳定身体，单脚站立尽力踮起脚尖至顶点",
+      "顶端停顿1秒后缓慢回落，左右腿各完成半程"
+    ],
+    "breathing": "踮起呼气，回落吸气"
+  },
+  {
+    "id": "ex-mountain-climbers",
+    "nameZh": "登山跑核心燃脂",
+    "nameEn": "Mountain Climbers",
+    "category": "strength",
+    "muscles": ["cardio", "core", "quads", "shoulders"],
+    "equipment": "mat",
+    "difficulty": "intermediate",
+    "durationSec": 40,
+    "cues": [
+      "高平板姿势撑稳，双手位于肩下，骨盆保持稳定不左右晃动",
+      "交替将左右膝盖快速提向胸口，保持核心持续收紧"
+    ],
+    "breathing": "保持短促有节奏的呼吸"
+  },
+  {
+    "id": "ex-thoracic-open-book",
+    "nameZh": "侧卧胸椎翻书灵活度",
+    "nameEn": "Side-Lying Thoracic Open Book",
+    "category": "mobility",
+    "muscles": ["back", "chest", "shoulders"],
+    "equipment": "mat",
+    "difficulty": "beginner",
+    "durationSec": 50,
+    "cues": [
+      "侧卧屈膝至90度并叠放双膝，双臂向前伸直合掌",
+      "上方手臂沿弧线向对侧打开旋开胸椎，双膝贴稳不离地，左右交替"
+    ],
+    "breathing": "展开胸腔吸气，合回呼气"
+  },
+  {
+    "id": "ex-90-90-hip-switches",
+    "nameZh": "90/90坐姿髋关节切换",
+    "nameEn": "90/90 Hip Mobility Switches",
+    "category": "mobility",
+    "muscles": ["glutes", "hamstrings", "quads"],
+    "equipment": "mat",
+    "difficulty": "beginner",
+    "durationSec": 50,
+    "cues": [
+      "坐于垫上，前后双腿分别屈膝90度形成内外旋姿势",
+      "躯干尽量挺直，以脚跟为轴平稳将双膝翻转至另一侧"
+    ],
+    "breathing": "翻转呼气，稳定吸气"
+  },
+  {
+    "id": "ex-ankle-rocker-mobility",
+    "nameZh": "跪姿踝关节背屈灵活度",
+    "nameEn": "Kneeling Ankle Dorsiflexion Rocker",
+    "category": "mobility",
+    "muscles": ["calves", "quads"],
+    "equipment": "mat",
+    "difficulty": "beginner",
+    "durationSec": 45,
+    "cues": [
+      "半跪姿于垫上，前脚脚掌完全贴地，保持脚跟不离地",
+      "缓慢将前膝向前推动越过脚尖，停留2秒后退回，左右交替"
+    ],
+    "breathing": "前推呼气，退回吸气"
+  },
+  {
+    "id": "ex-wrist-forearm-mobility",
+    "nameZh": "四足手腕前臂灵活度",
+    "nameEn": "Tabletop Wrist & Forearm Mobility",
+    "category": "mobility",
+    "muscles": ["arms", "shoulders"],
+    "equipment": "mat",
+    "difficulty": "beginner",
+    "durationSec": 40,
+    "cues": [
+      "四足跪姿五指张开贴垫，轻柔将重心绕手腕顺逆时针画圈",
+      "保持手肘伸直且掌根贴垫，控制幅度避免刺痛"
+    ],
+    "breathing": "保持柔和均匀的呼吸"
+  },
+  {
+    "id": "ex-deep-squat-pry",
+    "nameZh": "深蹲开髋灵活度",
+    "nameEn": "Deep Squat Hip Pry",
+    "category": "mobility",
+    "muscles": ["glutes", "quads", "hamstrings", "calves"],
+    "equipment": "bodyweight",
+    "difficulty": "intermediate",
+    "durationSec": 50,
+    "cues": [
+      "双脚略宽于肩全蹲到底，双手合十于胸前，双肘抵住膝盖内侧",
+      "轻柔向外推开双膝并左右微移重心，保持挺胸与脚跟贴地"
+    ],
+    "breathing": "深吸气挺胸，呼气放松髋部"
+  },
+  {
+    "id": "ex-band-shoulder-external-rotation",
+    "nameZh": "弹力带肩袖外旋灵活度",
+    "nameEn": "Band Shoulder External Rotation",
+    "category": "mobility",
+    "muscles": ["shoulders", "back"],
+    "equipment": "band",
+    "difficulty": "beginner",
+    "durationSec": 45,
+    "cues": [
+      "屈肘90度大臂贴紧躯干两侧，双手掌心朝上轻握弹力带",
+      "保持手肘贴身，双前臂缓慢向外展开拉动弹力带后控制回位"
+    ],
+    "breathing": "外旋呼气，回位吸气"
+  }
+]
