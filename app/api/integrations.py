@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import os
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,8 @@ from app.webhooks import (
 )
 
 router = APIRouter(tags=["integrations"])
+
+PUBLIC_URL_ENV = "FORGEBOARD_PUBLIC_URL"
 
 
 class WebhookCreateIn(BaseModel):
@@ -159,11 +162,18 @@ def remove_token(
         return {"revoked": True, "tokens": list_api_tokens(conn, user_id)}
 
 
+def _public_base_url(request: Request) -> str:
+    configured = os.environ.get(PUBLIC_URL_ENV, "").strip().rstrip("/")
+    if configured:
+        return configured
+    return str(request.base_url).rstrip("/")
+
+
 @router.get("/api/agent/skill.md")
 @unlocked
 def agent_skill_doc(request: Request) -> PlainTextResponse:
     """公开的 Agent Skill 接入说明文档（不含任何个人数据）。"""
-    base = str(request.base_url).rstrip("/")
+    base = _public_base_url(request)
     doc = f"""# DailyFit Agent Skill
 
 你是用户的 DailyFit 居家跟练助手。用户已向你提供专属授权口令（Bearer Token），你可以用它帮用户查看训练计划、导入片单、调整排课或打卡。

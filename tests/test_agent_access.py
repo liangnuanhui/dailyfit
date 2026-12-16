@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+from contextlib import contextmanager
+
 from tests.boot import Boot
 
 
@@ -34,6 +37,40 @@ def test_agent_skill_doc_is_public_and_covers_real_routes():
         assert "/api/days/swap" in text
         assert "/api/integrations/" not in text
         assert "Authorization: Bearer" in text
+
+
+@contextmanager
+def _public_url(value: str | None):
+    key = "FORGEBOARD_PUBLIC_URL"
+    old = os.environ.get(key)
+    if value is None:
+        os.environ.pop(key, None)
+    else:
+        os.environ[key] = value
+    try:
+        yield
+    finally:
+        if old is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = old
+
+
+def test_agent_skill_doc_prefers_configured_https_public_url():
+    with _public_url("https://dailyfit.cc/"), Boot(password="hunter2") as srv:
+        status, _, raw = srv.raw("GET", "/api/agent/skill.md")
+        assert status == 200
+        text = raw.decode("utf-8")
+        assert "服务地址：`https://dailyfit.cc`" in text
+        assert "http://dailyfit.cc" not in text
+
+
+def test_agent_skill_doc_falls_back_to_request_origin_when_unconfigured():
+    with _public_url(None), Boot(password="hunter2") as srv:
+        status, _, raw = srv.raw("GET", "/api/agent/skill.md")
+        assert status == 200
+        text = raw.decode("utf-8")
+        assert f"服务地址：`http://127.0.0.1:{srv.port}`" in text
 
 
 def test_read_token_cannot_write_and_read_write_token_can_manage_plan():

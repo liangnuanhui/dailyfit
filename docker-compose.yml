@@ -18,6 +18,7 @@ services:
       FORGEBOARD_REGISTRATION_MODE: "${FORGEBOARD_REGISTRATION_MODE:-open}"
       FORGEBOARD_PASSWORD_LOGIN_ENABLED: "${FORGEBOARD_PASSWORD_LOGIN_ENABLED:-1}"
       FORGEBOARD_OWNER_LOGIN_ENABLED: "0"
+      FORGEBOARD_PUBLIC_URL: "${FORGEBOARD_PUBLIC_URL:-https://dailyfit.cc}"
       TZ: Asia/Shanghai
     volumes:
       # 你的训练数据：改计划会写进这里，容器删了也不会丢
