@@ -40,6 +40,7 @@
   <link rel="stylesheet" href="/static/styles.css" />
   <link rel="stylesheet" href="/static/library-import.css" />
   <link rel="stylesheet" href="/static/accounts.css" />
+  <link rel="stylesheet" href="/static/analytics.css" />
   <link rel="stylesheet" href="/static/muscles-viz.css" />
   <link rel="stylesheet" href="/static/share-card.css" />
   <link rel="stylesheet" href="/static/timer-widget.css" />
@@ -137,6 +138,10 @@
           <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg></span>
           <span>账号</span>
         </button>
+        <button data-view="analytics" id="stats-nav" type="button" hidden>
+          <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 3h2v16h16v2H3zm4 10 4-5 4 3 5-7 2 1.5-6.5 9L11 11l-2 3z"/></svg></span>
+          <span>站点统计</span>
+        </button>
       </nav>
       <div class="sidebar-foot">
         <strong>训练数据</strong><br />
@@ -161,6 +166,7 @@
       <section class="view" id="view-review"></section>
       <section class="view" id="view-library"></section>
       <section class="view" id="view-account"></section>
+      <section class="view" id="view-analytics"></section>
     </main>
   </div>
 
@@ -171,6 +177,7 @@
   <script src="/static/muscles-viz.js"></script>
   <script src="/static/share-card.js"></script>
   <script src="/static/timer-widget.js"></script>
+  <script src="/static/analytics.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

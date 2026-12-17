@@ -23,3 +23,4 @@ services:
     volumes:
       # 你的训练数据：改计划会写进这里，容器删了也不会丢
       - ./data:/app/data
+      - /var/lib/dailyfit-stats:/var/lib/dailyfit-stats:ro

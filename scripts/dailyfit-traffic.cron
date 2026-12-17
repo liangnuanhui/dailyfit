@@ -1,0 +1,2 @@
+4,19,34,49 * * * * root /usr/local/bin/dailyfit-stats --snapshot
+5 0 * * * root /usr/local/bin/dailyfit-stats --archive

@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 
 from app import accounts, auth, db, models, oauth, oauth_github, oauth_wechat, oauth_xiaohongshu, sms_auth
+from app import analytics
 from app.api.deps import token_from, unlocked
 from app.api.schemas import LoginIn, SmsSendIn, SmsVerifyIn, XhsStartIn
 
@@ -95,6 +96,8 @@ def auth_status(request: Request, token: str | None = Depends(token_from)):
     if uid:
         identities = _masked_identities(uid, token)
     extra = {}
+    if token and analytics.is_owner(uid):
+        extra["isOwner"] = True
     if auth.password_login_enabled():
         extra["passwordEnabled"] = True
         conn = db.connect(models.DB_PATH)
@@ -133,6 +136,17 @@ def auth_status(request: Request, token: str | None = Depends(token_from)):
         "xhsEnabled": oauth_xiaohongshu.xhs_configured(),
         "identities": identities,
     }
+
+
+@router.get("/api/owner/analytics")
+@unlocked
+def owner_analytics(token: str | None = Depends(token_from)):
+    uid = auth.session_user(token) if token and auth.auth_required() else None
+    if not uid:
+        return JSONResponse({"error": "未登录", "authRequired": True}, status_code=401)
+    if not analytics.is_owner(uid):
+        return JSONResponse({"error": "仅站主可查看"}, status_code=403)
+    return analytics.snapshot()
 
 
 @router.post("/api/auth/login")

@@ -1,6 +1,7 @@
 /* ForgeBoard frontend */
 (() => {
-  const VIEWS = ["today", "plan", "log", "review", "library", "account"];
+  const VIEWS = ["today", "plan", "log", "review", "library", "account", "analytics"];
+  const canViewStats = () => state.auth.isOwner && state.auth.authenticated && !state.demoMode;
   const state = {
     data: null,
     view: "today",
@@ -398,6 +399,9 @@
     });
     const data = await res.json().catch(() => ({}));
     if (res.status === 401 && data.authRequired) {
+      window.DailyFitStats.clear();
+      $("#stats-nav").hidden = true;
+      if (state.view === "analytics") showView("today");
       state.auth = { ...state.auth, authRequired: true, authenticated: false, identities: [], username: null };
       renderLoginProviders(state.auth);
       renderCredentials(state.auth);
@@ -967,6 +971,7 @@
         history.replaceState(null, "", window.location.pathname);
       }
       await refresh();
+      if (window.location.hash === "#analytics" && canViewStats()) showView("analytics");
     } catch (e) {
       toast("无法连接服务: " + e.message);
     }
@@ -1029,6 +1034,13 @@
   }
 
   function showView(name) {
+    if (name === "analytics" && !canViewStats()) return;
+    if (state.view === "analytics" && name !== "analytics") {
+      window.DailyFitStats.clear();
+      if (location.hash === "#analytics") history.replaceState(null, "", location.pathname);
+    }
+    if (name === "analytics" && location.hash !== "#analytics") history.replaceState(null, "", "#analytics");
+    window.DailyFitTimer?.setVisible(name !== "analytics" && !!state.data && !!modules().timer);
     if (name !== "plan" && state.swapMode) {
       state.swapMode = false;
       state.swapPick = null;
@@ -2053,7 +2065,8 @@
     const wd = t && t.length >= 10 ? "日一二三四五六"[new Date(t + "T00:00:00").getDay()] : "";
     $("#banner-today").textContent = wd ? `今天 ${shortDateCn(t)}（周${wd}）` : `今天 ${t}`;
     $("#demo-banner")?.classList.toggle("show", !!state.demoMode);
-    window.DailyFitTimer?.setVisible(!!modules().timer);
+    $("#stats-nav").hidden = !canViewStats();
+    window.DailyFitTimer?.setVisible(state.view !== "analytics" && !!modules().timer);
     renderView();
   }
 
@@ -2065,6 +2078,7 @@
     if (state.view === "review") renderReview();
     if (state.view === "library") renderLibrary();
     if (state.view === "account") renderAccount();
+    if (state.view === "analytics" && canViewStats()) window.DailyFitStats.open(api);
   }
 
   /**
@@ -4700,6 +4714,7 @@
           : '<span class="pill acid">无需登录</span>'}
       </div>
       <div class="stack">
+        ${canViewStats() ? '<button type="button" class="btn" id="account-stats">站点统计 →</button>' : ""}
         ${
           authInfo.authRequired && authInfo.authenticated
             ? `${profilePanel(authInfo)}<div class="card">
@@ -4745,6 +4760,7 @@
       </div>`;
 
     const accRoot = $("#view-account");
+    $("#account-stats")?.addEventListener("click", () => showView("analytics"));
     wireProfile(accRoot, authInfo);
     if (authInfo.passwordEnabled) {
       for (const link of $$('a[href*="?bind=1"]', accRoot)) {
@@ -5219,6 +5235,9 @@
   }
 
   // boot
+  window.addEventListener("hashchange", () => {
+    if (location.hash === "#analytics" && canViewStats()) showView("analytics");
+  });
   $("#drawer").inert = true;
   $("#nav .active").setAttribute("aria-current", "page");
   $$("#nav .ico").forEach((el) => el.setAttribute("aria-hidden", "true"));
@@ -5261,6 +5280,11 @@
 
   // Tab left open overnight / across midnight: pull new `today` when visible again
   document.addEventListener("visibilitychange", () => {
+    if (state.view === "analytics") {
+      if (document.hidden) window.DailyFitStats.clear(true);
+      else if (canViewStats()) window.DailyFitStats.open(api);
+      return;
+    }
     if (document.visibilityState !== "visible" || !state.data || state.demoMode) return;
     if (localDateStr() !== state.data.today) {
       refresh().catch(() => {});

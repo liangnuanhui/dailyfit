@@ -86,7 +86,10 @@ def test_the_plan_page_arranges_and_the_library_page_switches_following():
     assert "data-follow" in cards, "片单卡上没有跟练开关"
 
     nav = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
-    assert nav.count('class="view') == 6, "多出了一个页签"
+    assert nav.count('class="view') == 7
+    assert nav.count('data-view="') == 7
+    assert '<button data-view="analytics" id="stats-nav" type="button" hidden>' in nav
+    assert '$("#stats-nav").hidden = !canViewStats()' in js
 
 
 def test_the_track_ui_is_gone():
