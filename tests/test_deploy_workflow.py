@@ -31,7 +31,11 @@ def _text() -> str:
 
 def test_main_deployment_scope():
     workflow = yaml.load(_text(), Loader=yaml.BaseLoader)
-    assert workflow["on"]["push"] == {"branches": ["main"]}
+    entry = yaml.load(DEPLOY_YML.with_name("main.yml").read_text(), Loader=yaml.BaseLoader)
+    assert entry["on"]["push"] == {"branches": ["main"]}
+    release = entry["jobs"]["release"]
+    assert release["uses"] == "./.github/workflows/deploy.yml"
+    assert set(release["secrets"]) == set(workflow["on"]["workflow_call"]["secrets"])
     assert "workflow_dispatch" in workflow["on"]
     jobs = workflow["jobs"]
     script = next(step["run"] for step in jobs["test"]["steps"] if step.get("id") == "changes")

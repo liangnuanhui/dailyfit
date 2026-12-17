@@ -9,8 +9,16 @@
 name: Deploy to VPS
 
 on:
-  push:
-    branches: [main]
+  workflow_call:
+    secrets:
+      VPS_HOST:
+        required: true
+      VPS_USER:
+        required: true
+      VPS_PORT:
+        required: true
+      VPS_SSH_KEY:
+        required: true
   workflow_dispatch:
 
 permissions:
