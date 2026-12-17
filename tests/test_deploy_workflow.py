@@ -63,10 +63,16 @@ def test_main_deployment_scope():
         git("commit", "-qm", "docs")
         assert decision("push", base) == "deploy=false"
         assert decision("workflow_dispatch", "") == "deploy=true"
+        assert decision("push", "0" * 40) == "deploy=true"
+        docs = git("rev-parse", "HEAD")
         (root / "index.html").touch()
         git("add", ".")
         git("commit", "-qm", "site")
         assert decision("push", base) == "deploy=true"
+        assert decision("push", docs) == "deploy=true"
+        git("rm", "index.html")
+        git("commit", "-qm", "remove site")
+        assert decision("push", "HEAD^") == "deploy=true"
 
 
 # action → 钉住的大版本。**升版本前先确认新版跑的是 Node 24 且输入参数没变。**
