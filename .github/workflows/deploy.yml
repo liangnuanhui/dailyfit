@@ -11,26 +11,38 @@ name: Deploy to VPS
 on:
   push:
     branches: [main]
-    # 纯文档改动不该重跑一次生产部署。docs/ 和 README 一个字节都进不了镜像，
-    # 部署了也只是把同样的代码原地再铺一遍，白担一次失败风险。
-    # 注意 .github/ 不在这个名单里——改 workflow 自己时必须触发，否则没法验证它还能跑。
-    paths-ignore:
-      - 'docs/**'
-      - '**.md'
   workflow_dispatch:
 
-concurrency:
-  group: deploy-vps
-  cancel-in-progress: true
+permissions:
+  contents: read
 
 jobs:
   # 排期逻辑（交换 / 顺延 / 并课）互相牵扯，最容易改坏。红了就不部署。
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      deploy: ${{ steps.changes.outputs.deploy }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Check deployment scope
+        id: changes
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push && "$BEFORE" != 0000000000000000000000000000000000000000 ]]; then
+            git cat-file -e "$BEFORE^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$BEFORE"
+            if git diff --quiet "$BEFORE" HEAD -- . ':(exclude)docs/**' ':(exclude)*.md'; then
+              echo "Documentation only. Skipping tests and deployment." >> "$GITHUB_STEP_SUMMARY"
+              echo "deploy=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "deploy=true" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v7
+        if: steps.changes.outputs.deploy == 'true'
         with:
           python-version: "3.14"
       # P2b-1 起 HTTP 层是 FastAPI + Uvicorn，测试在 import 期就 import 它们。
@@ -38,17 +50,31 @@ jobs:
       # ModuleNotFoundError: No module named 'uvicorn' 当场死掉
       # （tests/run.py 的 importlib.import_module 在 try/except 外面）。
       - name: Install dependencies
+        if: steps.changes.outputs.deploy == 'true'
         run: pip install -r requirements.txt
       - name: Run test suite
+        if: steps.changes.outputs.deploy == 'true'
         run: python3 -m tests.run
 
   deploy:
     needs: test
+    if: needs.test.outputs.deploy == 'true'
+    concurrency:
+      group: deploy-vps
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
+      - name: Guard against outdated deployments
+        run: |
+          git fetch --no-tags --depth=1 origin main
+          git diff --quiet HEAD FETCH_HEAD -- . ':(exclude)docs/**' ':(exclude)*.md' || {
+            echo "::error::The deployable files on main have changed since this run started."
+            exit 1
+          }
 
       # 写入版本徽章用元数据（分支@短 SHA），避免「同一天多次更新看不出哪一版」
       - name: Write build-info.json

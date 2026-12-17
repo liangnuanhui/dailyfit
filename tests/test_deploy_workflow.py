@@ -15,13 +15,58 @@ CD 本身跑不进测试套件，但它有几行是**数据安全线**，而且�
 
 from __future__ import annotations
 
+import os
+import subprocess
+import tempfile
 from pathlib import Path
+
+import yaml
 
 DEPLOY_YML = Path(__file__).resolve().parent.parent / ".github" / "workflows" / "deploy.yml"
 
 
 def _text() -> str:
     return DEPLOY_YML.read_text(encoding="utf-8")
+
+
+def test_main_deployment_scope():
+    workflow = yaml.load(_text(), Loader=yaml.BaseLoader)
+    assert workflow["on"]["push"] == {"branches": ["main"]}
+    assert "workflow_dispatch" in workflow["on"]
+    jobs = workflow["jobs"]
+    script = next(step["run"] for step in jobs["test"]["steps"] if step.get("id") == "changes")
+    assert jobs["deploy"]["if"] == "needs.test.outputs.deploy == 'true'"
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+
+        def decision(event, before):
+            output = root / ".git" / "output"
+            output.write_text("")
+            env = dict(os.environ, GITHUB_EVENT_NAME=event, BEFORE=before,
+                       GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=os.devnull)
+            subprocess.run(["bash", "-e", "-c", script], cwd=root, env=env, check=True)
+            return output.read_text().strip()
+
+        git("init", "-q")
+        git("config", "user.name", "Test")
+        git("config", "user.email", "test@example.org")
+        git("config", "commit.gpgsign", "false")
+        git("commit", "--allow-empty", "-qm", "base")
+        base = git("rev-parse", "HEAD")
+        (root / "docs").mkdir()
+        (root / "docs/diagram.svg").touch()
+        (root / "README.md").touch()
+        git("add", ".")
+        git("commit", "-qm", "docs")
+        assert decision("push", base) == "deploy=false"
+        assert decision("workflow_dispatch", "") == "deploy=true"
+        (root / "index.html").touch()
+        git("add", ".")
+        git("commit", "-qm", "site")
+        assert decision("push", base) == "deploy=true"
 
 
 # action → 钉住的大版本。**升版本前先确认新版跑的是 Node 24 且输入参数没变。**
