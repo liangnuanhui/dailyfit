@@ -71,7 +71,11 @@ python3.14 -m venv .venv
 
 Open <http://127.0.0.1:8765>. The local app starts with an empty library and stores your data in SQLite. Install `yt-dlp` for YouTube metadata. Configure authentication and HTTPS before exposing the app to the internet.
 
-Run the test suite with `.venv/bin/python -m tests.run` with Node.js available on your PATH.
+Make sure Node.js is on your PATH, then run `.venv/bin/python -m tests.run`.
+
+## License
+
+DailyFit is licensed under the [Apache License 2.0](LICENSE). Videos linked from YouTube and Bilibili belong to their respective rights holders.
 
 ## Feedback and ideas
 

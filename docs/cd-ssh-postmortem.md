@@ -1,7 +1,7 @@
 # 持续部署（CD）失败复盘：SSH 密钥两连坑
 
 > 日期：2026-07-31  
-> 仓库：`liangnuanhui/dailyfit`  
+> 仓库：`liangnuanhui/dailyfit`
 > 环境：GitHub Actions → 仓库 → rsync → VPS（Docker + Caddy）
 > 状态：**已修复**；Actions 跑通（例：run `30599234334`）
 

@@ -81,3 +81,7 @@ python3.14 -m venv .venv
 ```
 
 打开 <http://127.0.0.1:8765>。默认使用本地免登录模式。对外提供服务前，请先配置登录和 HTTPS。详见[开发与部署指南](DEVELOPMENT.md)。
+
+## 许可证
+
+DailyFit 采用 [Apache License 2.0](LICENSE)。YouTube 和 B 站视频的权利归各自权利人所有。
