@@ -64,9 +64,6 @@
 #view-account a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 #nav [data-view="account"] .profile-avatar { width: 22px; height: 22px; }
 @media (max-width: 600px) {
-  #nav { gap: 3px; }
-  #nav button { flex: 1 1 0; justify-content: center; padding: 8px 0; gap: 4px; }
-  #nav button .ico { display: none; }
   #view-account .topbar { flex-direction: row; align-items: center; justify-content: space-between; }
   #view-account .topbar p { display: none; }
   #view-account .topbar h1 { margin-bottom: 0; }

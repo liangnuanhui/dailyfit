@@ -22,14 +22,14 @@
   --df-share-radius-md: var(--radius-md, 12px);
   --df-share-radius-sm: var(--radius-sm, 8px);
 
-  --df-share-surface: var(--bg-card, #131720);
-  --df-share-surface-alt: var(--bg, #1b2130);
-  --df-share-border: var(--line, rgba(255, 255, 255, 0.1));
-  --df-share-text: var(--text, #f3f6fb);
-  --df-share-text-muted: var(--muted, #94a0b4);
-  --df-share-accent: var(--acid, #c6f135);
-  --df-share-accent-fg: #0b0e13;
-  --df-share-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  --df-share-surface: var(--md-sys-color-surface-container, #1c211d);
+  --df-share-surface-alt: var(--md-sys-color-surface-container-low, #171b18);
+  --df-share-border: var(--md-sys-color-outline-variant, #414941);
+  --df-share-text: var(--md-sys-color-on-surface, #e1e3df);
+  --df-share-text-muted: var(--md-sys-color-on-surface-variant, #c1c9bf);
+  --df-share-accent: var(--md-sys-color-primary, #8bd6a4);
+  --df-share-accent-fg: var(--md-sys-color-on-primary, #00391d);
+  --df-share-shadow: var(--md-sys-elevation-3, 0 24px 64px rgba(0, 0, 0, 0.55));
 
   position: fixed;
   inset: 0;

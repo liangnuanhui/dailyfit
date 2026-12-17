@@ -5,16 +5,16 @@
 
 :root {
   /* Safe fallbacks only when host CSS variables are not defined */
-  --dfv-bg: var(--bg, #0e1014);
-  --dfv-card: var(--bg-card, #161922);
-  --dfv-line: var(--line, rgba(255, 255, 255, 0.1));
-  --dfv-line-strong: var(--line-strong, rgba(255, 255, 255, 0.2));
-  --dfv-text: var(--text, #f2f4f8);
-  --dfv-muted: var(--muted, #9aa3b2);
-  --dfv-faint: var(--faint, #677080);
-  --dfv-acid: var(--acid, #c6f135);
-  --dfv-accent-rgb: var(--accent-rgb, 214 243 74);
-  --dfv-ember-text: var(--ember-text, #f07154);
+  --dfv-bg: var(--md-sys-color-surface, #101411);
+  --dfv-card: var(--md-sys-color-surface-container, #1c211d);
+  --dfv-line: var(--md-sys-color-outline-variant, #414941);
+  --dfv-line-strong: var(--md-sys-color-outline, #8b938a);
+  --dfv-text: var(--md-sys-color-on-surface, #e1e3df);
+  --dfv-muted: var(--md-sys-color-on-surface-variant, #c1c9bf);
+  --dfv-faint: var(--md-sys-color-outline, #8b938a);
+  --dfv-acid: var(--md-sys-color-primary, #8bd6a4);
+  --dfv-accent-rgb: var(--md-sys-color-primary-rgb, 139 214 164);
+  --dfv-ember-text: var(--md-sys-color-error, #ffb4ab);
 
   /* Component-local semantic tokens */
   --dfv-amber-rgb: 245, 158, 11;

@@ -1,116 +1,157 @@
+@import url("/static/m3-tokens.css");
+
+/* ==========================================================================
+   DailyFit Theme Compatibility Layer (Mapped to M3 Scheme A Forest Green)
+   ========================================================================== */
+
 :root {
   color-scheme: dark;
-  --bg: #0e0f0c;
-  --bg-elev: #171912;
-  --bg-card: #1c1f16;
-  --bg-soft: #24281c;
-  --sidebar-bg: linear-gradient(180deg, #12140f, var(--bg));
-  --sidebar-mobile-bg: rgb(14 15 12 / 96%);
-  --drawer-bg: #141610;
-  --session-bg: rgb(0 0 0 / 28%);
-  --line: rgb(232 236 210 / 10%);
-  --line-strong: rgb(232 236 210 / 18%);
-  --text: #e8ecd2;
-  --muted: #9aa38a;
-  --faint: #899279;
-  --accent-rgb: 214 243 74;
-  --ember-rgb: 255 122 69;
-  --sky-rgb: 126 200 255;
-  --ok-rgb: 110 231 168;
-  --rest-rgb: 139 147 167;
-  --acid: rgb(var(--accent-rgb));
-  --acid-dim: rgb(var(--accent-rgb) / 14%);
-  --ember: rgb(var(--ember-rgb));
-  --ember-dim: rgb(var(--ember-rgb) / 15%);
-  --ember-text: #ffb090;
-  --error-text: #ffd0bc;
-  --sky: rgb(var(--sky-rgb));
-  --ok: rgb(var(--ok-rgb));
-  --rest: rgb(var(--rest-rgb));
-  --rest-text: #c4cad8;
-  --cta-text: #14160d;
-  --brand-bg: linear-gradient(145deg, var(--acid), #9bc41e);
-  --shadow: 0 18px 50px rgb(0 0 0 / 45%);
-  --grain-opacity: .04;
-  --hero-bg: linear-gradient(135deg, rgb(var(--accent-rgb) / 12%), transparent 45%),
-    linear-gradient(320deg, rgb(var(--ember-rgb) / 10%), transparent 40%), var(--bg-card);
-  --hero-mark: rgb(232 236 210 / 3.5%);
-  --banner-bg: linear-gradient(90deg, rgb(var(--accent-rgb) / 16%), rgb(var(--ember-rgb) / 12%));
-  --progress-bg: rgb(255 255 255 / 6%);
-  --progress-accent-end: #a8d623;
-  --progress-ember-end: #ffb070;
-  --progress-sky-end: #4aa3e0;
+  --bg: var(--md-sys-color-surface);
+  --bg-elev: var(--md-sys-color-surface-container-low);
+  --bg-card: var(--md-sys-color-surface-container);
+  --bg-soft: var(--md-sys-color-surface-container-high);
+  --sidebar-bg: var(--md-sys-color-surface-container-low);
+  --sidebar-mobile-bg: rgb(23 27 24 / 94%);
+  --drawer-bg: var(--md-sys-color-surface-container-high);
+  --session-bg: var(--md-sys-color-surface-container-high);
+  --line: var(--md-sys-color-outline-variant);
+  --line-strong: var(--md-sys-color-outline);
+  --text: var(--md-sys-color-on-surface);
+  --muted: var(--md-sys-color-on-surface-variant);
+  --faint: var(--md-sys-color-outline);
+
+  --accent-rgb: var(--md-sys-color-primary-rgb);
+  --ember-rgb: var(--md-sys-color-error-rgb);
+  --sky-rgb: var(--md-sys-color-tertiary-rgb);
+  --ok-rgb: var(--md-ext-ok-rgb);
+  --rest-rgb: var(--md-ext-rest-rgb);
+
+  --acid: var(--md-sys-color-primary);
+  --acid-dim: var(--md-sys-color-primary-container);
+  --ember: var(--md-sys-color-error);
+  --ember-dim: var(--md-sys-color-error-container);
+  --ember-text: var(--md-sys-color-on-error-container);
+  --error-text: var(--md-sys-color-error);
+  --sky: var(--md-sys-color-tertiary);
+  --ok: var(--md-ext-ok);
+  --rest: var(--md-ext-rest);
+  --rest-text: var(--md-sys-color-on-surface-variant);
+  --cta-text: var(--md-sys-color-on-primary);
+  --brand-bg: var(--md-sys-color-primary);
+
+  --shadow: var(--md-sys-elevation-1);
+  --grain-opacity: 0;
+  --hero-bg: linear-gradient(135deg, rgb(var(--md-sys-color-primary-rgb) / 7%), transparent 62%),
+    var(--md-sys-color-surface-container);
+  --hero-mark: rgb(var(--md-sys-color-on-surface-rgb) / 3%);
+  --banner-bg: var(--md-sys-color-surface-container-low);
+  --progress-bg: var(--md-sys-color-surface-container-highest);
+  --progress-accent-end: var(--md-sys-color-primary);
+  --progress-ember-end: var(--md-sys-color-error);
+  --progress-sky-end: var(--md-sys-color-tertiary);
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
   --bg: #f4f7f2;
-  --bg-elev: #f9fbf8;
-  --bg-card: #fff;
-  --bg-soft: #edf3ec;
-  --sidebar-bg: #edf3e9;
-  --sidebar-mobile-bg: rgb(237 243 233 / 94%);
-  --drawer-bg: var(--bg-card);
-  --session-bg: var(--bg-elev);
-  --line: #dce6db;
-  --line-strong: #b9ccbc;
-  --text: #18261e;
-  --muted: #465c4c;
-  --faint: #556c5b;
+  --bg-elev: var(--md-sys-color-surface-container-low);
+  --bg-card: var(--md-sys-color-surface-container-lowest);
+  --bg-soft: var(--md-sys-color-surface-container);
+  --sidebar-bg: var(--md-sys-color-surface-container-low);
+  --sidebar-mobile-bg: rgb(239 244 238 / 94%);
+  --drawer-bg: var(--md-sys-color-surface-container-lowest);
+  --session-bg: var(--md-sys-color-surface-container-low);
+  --line: var(--md-sys-color-outline-variant);
+  --line-strong: var(--md-sys-color-outline);
+  --text: var(--md-sys-color-on-surface);
+  --muted: var(--md-sys-color-on-surface-variant);
+  --faint: var(--md-sys-color-outline);
+
   --accent-rgb: 31 112 66;
-  --ember-rgb: 166 70 32;
+  --ember-rgb: 186 26 26;
   --sky-rgb: 36 100 140;
   --ok-rgb: 21 112 61;
   --rest-rgb: 82 100 121;
-  --acid-dim: #e1f1e4;
-  --ember-dim: #fdf1e9;
-  --ember-text: var(--ember);
-  --error-text: var(--ember);
-  --rest-text: var(--rest);
-  --cta-text: #fff;
-  --brand-bg: linear-gradient(145deg, #c7ed54, #63c354);
-  --shadow: 0 12px 32px rgb(24 57 33 / 7%);
+
+  --acid: var(--md-sys-color-primary);
+  --acid-dim: var(--md-sys-color-primary-container);
+  --ember: var(--md-sys-color-error);
+  --ember-dim: var(--md-sys-color-error-container);
+  --ember-text: var(--md-sys-color-on-error-container);
+  --error-text: var(--md-sys-color-error);
+  --sky: var(--md-sys-color-tertiary);
+  --ok: var(--md-ext-ok);
+  --rest: var(--md-ext-rest);
+  --rest-text: var(--md-sys-color-on-surface-variant);
+  --cta-text: var(--md-sys-color-on-primary);
+  --brand-bg: var(--md-sys-color-primary);
+
+  --shadow: var(--md-sys-elevation-1);
   --grain-opacity: 0;
-  --hero-bg: linear-gradient(135deg, #e7f6e9, transparent 76%), var(--bg-card);
-  --hero-mark: rgb(var(--accent-rgb) / 7%);
-  --banner-bg: var(--sidebar-bg);
-  --progress-bg: var(--bg-soft);
-  --progress-accent-end: var(--acid);
-  --progress-ember-end: var(--ember);
-  --progress-sky-end: var(--sky);
+  --hero-bg: linear-gradient(135deg, rgb(var(--md-sys-color-primary-rgb) / 8%), transparent 68%),
+    var(--md-sys-color-surface-container-lowest);
+  --hero-mark: rgb(var(--md-sys-color-primary-rgb) / 5%);
+  --banner-bg: var(--md-sys-color-surface-container-low);
+  --progress-bg: var(--md-sys-color-surface-container-highest);
+  --progress-accent-end: var(--md-sys-color-primary);
+  --progress-ember-end: var(--md-sys-color-error);
+  --progress-sky-end: var(--md-sys-color-tertiary);
 }
 
-html { background: var(--bg); }
+html {
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+}
 
+/* M3 Segmented Button for Theme Switch */
 .theme-switch {
-  display: flex;
+  display: inline-flex;
   width: max-content;
   align-items: center;
-  gap: 2px;
+  gap: 0;
   padding: 2px;
-  border: 1px solid var(--line-strong);
-  border-radius: 999px;
-  background: var(--bg-soft);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--md-sys-color-surface);
 }
 
 .theme-switch button {
+  position: relative;
   appearance: none;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--md-sys-shape-corner-full);
   background: transparent;
-  color: var(--muted);
-  padding: 0 7px;
-  min-width: 38px;
+  color: var(--md-sys-color-on-surface-variant);
+  padding: 0 10px;
+  min-width: 42px;
   min-height: 32px;
   cursor: pointer;
-  font: 600 12px/1.2 system-ui, sans-serif;
+  font: 500 12px/1.2 var(--md-sys-typescale-font-body);
   white-space: nowrap;
+  transition:
+    background-color var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-standard),
+    color var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-standard);
 }
 
-.theme-switch button:hover { color: var(--text); }
-.theme-switch button[aria-pressed="true"] { background: var(--acid); color: var(--cta-text); }
-.theme-switch button:focus-visible { outline: 2px solid var(--acid); outline-offset: 1px; }
+.theme-switch button:hover {
+  color: var(--md-sys-color-on-surface);
+  background: rgb(var(--md-sys-color-on-surface-rgb) / var(--md-sys-state-hover-opacity));
+}
+
+.theme-switch button[aria-pressed="true"] {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  font-weight: 600;
+}
+
+.theme-switch button:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
+}
 
 @media (pointer: coarse) {
-  .theme-switch button { min-width: 44px; min-height: 44px; }
+  .theme-switch button {
+    min-width: 44px;
+    min-height: 40px;
+  }
 }

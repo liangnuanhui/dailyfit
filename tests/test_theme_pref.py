@@ -51,7 +51,7 @@ assert.deepEqual(buttons.map((button) => button.pressed), ['true', 'false', 'fal
 media.matches = true;
 callbacks['media-change']();
 assert.equal(root.dataset.theme, 'dark');
-assert.equal(meta.content, '#0e0f0c');
+assert.equal(meta.content, '#101411');
 // A manual choice is stored and wins over the OS from then on.
 callbacks['button-light']();
 assert.equal(storage.value, 'light');

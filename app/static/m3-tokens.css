@@ -1,0 +1,158 @@
+/* ==========================================================================
+   DailyFit — Material Design 3 Design Tokens (Scheme A: Forest Green Seed)
+   Seed Color: #1F7042 (Unified Dark & Light Tonal Palettes)
+   ========================================================================== */
+
+:root {
+  /* —— Color Roles (Dark Mode Default · Scheme A Forest Green M3) —— */
+  --md-sys-color-primary: #8bd6a4;
+  --md-sys-color-primary-rgb: 139 214 164;
+  --md-sys-color-on-primary: #00391d;
+  --md-sys-color-primary-container: #00522b;
+  --md-sys-color-on-primary-container: #a7f2bf;
+
+  --md-sys-color-secondary: #b7ccb9;
+  --md-sys-color-secondary-rgb: 183 204 185;
+  --md-sys-color-on-secondary: #233427;
+  --md-sys-color-secondary-container: #394b3d;
+  --md-sys-color-on-secondary-container: #d3e8d5;
+
+  --md-sys-color-tertiary: #a2cedb;
+  --md-sys-color-tertiary-rgb: 162 206 219;
+  --md-sys-color-on-tertiary: #023640;
+  --md-sys-color-tertiary-container: #204d58;
+  --md-sys-color-on-tertiary-container: #beeaf7;
+
+  --md-sys-color-error: #ffb4ab;
+  --md-sys-color-error-rgb: 255 180 171;
+  --md-sys-color-on-error: #690005;
+  --md-sys-color-error-container: #93000a;
+  --md-sys-color-on-error-container: #ffdad6;
+
+  /* 5-level Tonal Surface Hierarchy (Clean Charcoal-Forest, zero yellow mud) */
+  --md-sys-color-surface-dim: #0c100d;
+  --md-sys-color-surface: #101411;
+  --md-sys-color-surface-bright: #363a36;
+  --md-sys-color-surface-container-lowest: #0b0f0c;
+  --md-sys-color-surface-container-low: #171b18;
+  --md-sys-color-surface-container: #1c211d;
+  --md-sys-color-surface-container-high: #262b27;
+  --md-sys-color-surface-container-highest: #313632;
+
+  --md-sys-color-on-surface: #e1e3df;
+  --md-sys-color-on-surface-rgb: 225 227 223;
+  --md-sys-color-on-surface-variant: #c1c9bf;
+  --md-sys-color-outline: #8b938a;
+  --md-sys-color-outline-variant: #414941;
+
+  --md-sys-color-inverse-surface: #e1e3df;
+  --md-sys-color-inverse-on-surface: #2d322e;
+  --md-sys-color-inverse-primary: #1f7042;
+  --md-sys-color-scrim: #000000;
+
+  /* Extended Domain Colors (DailyFit Workout Semantics) */
+  --md-ext-ok: #8bd6a4;
+  --md-ext-ok-rgb: 139 214 164;
+  --md-ext-rest: #9ba89f;
+  --md-ext-rest-rgb: 155 168 159;
+
+  /* —— Elevation (Dark relies on tonal steps, minimal shadow) —— */
+  --md-sys-elevation-1: 0 1px 2px rgb(0 0 0 / 28%);
+  --md-sys-elevation-2: 0 2px 6px rgb(0 0 0 / 32%);
+  --md-sys-elevation-3: 0 6px 18px rgb(0 0 0 / 38%);
+
+  /* —— Shape Scale —— */
+  --md-sys-shape-corner-none: 0px;
+  --md-sys-shape-corner-xs: 4px;
+  --md-sys-shape-corner-sm: 8px;
+  --md-sys-shape-corner-md: 12px;
+  --md-sys-shape-corner-lg: 16px;
+  --md-sys-shape-corner-xl: 28px;
+  --md-sys-shape-corner-full: 9999px;
+
+  /* —— Typography Scale —— */
+  --md-sys-typescale-font-display: "Barlow Condensed", "PingFang SC", system-ui, sans-serif;
+  --md-sys-typescale-font-body: "IBM Plex Sans", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+
+  --md-sys-typescale-display-size: clamp(32px, 4vw, 44px);
+  --md-sys-typescale-headline-size: 24px;
+  --md-sys-typescale-title-lg-size: 20px;
+  --md-sys-typescale-title-md-size: 16px;
+  --md-sys-typescale-body-lg-size: 15px;
+  --md-sys-typescale-body-md-size: 14px;
+  --md-sys-typescale-body-sm-size: 12px;
+  --md-sys-typescale-label-lg-size: 14px;
+  --md-sys-typescale-label-md-size: 12px;
+  --md-sys-typescale-label-sm-size: 11px;
+
+  /* —— Motion (M3 Emphasized & Expressive Easing) —— */
+  --md-sys-motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
+  --md-sys-motion-easing-emphasized-decelerate: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --md-sys-motion-easing-emphasized-accelerate: cubic-bezier(0.3, 0, 0.8, 0.15);
+  --md-sys-motion-easing-expressive: cubic-bezier(0.34, 1.35, 0.64, 1);
+
+  --md-sys-motion-duration-short: 150ms;
+  --md-sys-motion-duration-medium: 250ms;
+  --md-sys-motion-duration-long: 380ms;
+
+  /* —— State Layer Opacities —— */
+  --md-sys-state-hover-opacity: 0.08;
+  --md-sys-state-focus-opacity: 0.10;
+  --md-sys-state-pressed-opacity: 0.12;
+}
+
+:root[data-theme="light"] {
+  /* —— Color Roles (Light Mode · Forest Green Seed #1F7042) —— */
+  --md-sys-color-primary: #1f7042;
+  --md-sys-color-primary-rgb: 31 112 66;
+  --md-sys-color-on-primary: #ffffff;
+  --md-sys-color-primary-container: #d7f2df;
+  --md-sys-color-on-primary-container: #00210e;
+
+  --md-sys-color-secondary: #4f6353;
+  --md-sys-color-secondary-rgb: 79 99 83;
+  --md-sys-color-on-secondary: #ffffff;
+  --md-sys-color-secondary-container: #d2e8d4;
+  --md-sys-color-on-secondary-container: #0d1f13;
+
+  --md-sys-color-tertiary: #24648c;
+  --md-sys-color-tertiary-rgb: 36 100 140;
+  --md-sys-color-on-tertiary: #ffffff;
+  --md-sys-color-tertiary-container: #cde5ff;
+  --md-sys-color-on-tertiary-container: #001d32;
+
+  --md-sys-color-error: #ba1a1a;
+  --md-sys-color-error-rgb: 186 26 26;
+  --md-sys-color-on-error: #ffffff;
+  --md-sys-color-error-container: #ffdad6;
+  --md-sys-color-on-error-container: #410002;
+
+  --md-sys-color-surface-dim: #d8ddd7;
+  --md-sys-color-surface: #f4f7f2;
+  --md-sys-color-surface-bright: #f9fbf8;
+  --md-sys-color-surface-container-lowest: #ffffff;
+  --md-sys-color-surface-container-low: #eff4ee;
+  --md-sys-color-surface-container: #e9efe8;
+  --md-sys-color-surface-container-high: #e3eae2;
+  --md-sys-color-surface-container-highest: #dde4dc;
+
+  --md-sys-color-on-surface: #18261e;
+  --md-sys-color-on-surface-rgb: 24 38 30;
+  --md-sys-color-on-surface-variant: #425347;
+  --md-sys-color-outline: #728276;
+  --md-sys-color-outline-variant: #c2cfc4;
+
+  --md-sys-color-inverse-surface: #2d322e;
+  --md-sys-color-inverse-on-surface: #eff2ec;
+  --md-sys-color-inverse-primary: #8bd6a4;
+  --md-sys-color-scrim: #000000;
+
+  --md-ext-ok: #15703d;
+  --md-ext-ok-rgb: 21 112 61;
+  --md-ext-rest: #526479;
+  --md-ext-rest-rgb: 82 100 121;
+
+  --md-sys-elevation-1: 0 1px 3px rgb(24 57 33 / 8%), 0 1px 2px rgb(24 57 33 / 5%);
+  --md-sys-elevation-2: 0 4px 12px rgb(24 57 33 / 8%);
+  --md-sys-elevation-3: 0 10px 28px rgb(24 57 33 / 11%);
+}

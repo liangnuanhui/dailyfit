@@ -1,14 +1,14 @@
 /* DailyFit (ForgeBoard) Floating Workout Timer Widget */
 .dft-root {
-  --dft-bg: var(--bg, #0d1014);
-  --dft-card: var(--bg-card, #161b22);
-  --dft-text: var(--text, #eef2f6);
-  --dft-muted: var(--muted, #8b95a5);
-  --dft-line: var(--line, rgba(255, 255, 255, 0.12));
-  --dft-acid: var(--acid, #d6f34a);
-  --dft-sky: var(--sky, #38bdf8);
-  --dft-ember: var(--ember, #ff6b4a);
-  --dft-accent-rgb: var(--accent-rgb, 214 243 74);
+  --dft-bg: var(--md-sys-color-surface, #101411);
+  --dft-card: var(--md-sys-color-surface-container-high, #262b27);
+  --dft-text: var(--md-sys-color-on-surface, #e1e3df);
+  --dft-muted: var(--md-sys-color-on-surface-variant, #c1c9bf);
+  --dft-line: var(--md-sys-color-outline-variant, #414941);
+  --dft-acid: var(--md-sys-color-primary, #8bd6a4);
+  --dft-sky: var(--md-sys-color-tertiary, #a2cedb);
+  --dft-ember: var(--md-sys-color-error, #ffb4ab);
+  --dft-accent-rgb: var(--md-sys-color-primary-rgb, 139 214 164);
   --dft-phase: var(--dft-acid);
   --dft-shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
   --dft-surface-soft: rgba(255, 255, 255, 0.05);
@@ -174,17 +174,17 @@
 
 .dft-root[data-phase="work"].is-running .dft-badge,
 .dft-root[data-phase="work"].is-paused .dft-badge {
-  color: var(--dft-bg);
+  color: var(--md-sys-color-on-primary, #00391d);
   background: var(--dft-acid);
 }
 
 .dft-root[data-phase="rest"] .dft-badge {
-  color: var(--dft-bg);
+  color: var(--md-sys-color-on-tertiary, #023640);
   background: var(--dft-sky);
 }
 
 .dft-root[data-phase="done"] .dft-badge {
-  color: #ffffff;
+  color: var(--md-sys-color-on-error, #690005);
   background: var(--dft-ember);
 }
 
@@ -468,7 +468,7 @@
   flex: 1.5;
   border-color: transparent;
   background: var(--dft-acid);
-  color: var(--cta-text, #0d1014);
+  color: var(--md-sys-color-on-primary, #00391d);
 }
 
 .dft-btn-primary:hover:not(:disabled) {
@@ -478,12 +478,12 @@
 
 .dft-root[data-phase="rest"] .dft-btn-primary {
   background: var(--dft-sky);
-  color: var(--cta-text, #0d1014);
+  color: var(--md-sys-color-on-tertiary, #023640);
 }
 
 .dft-root.is-running .dft-btn-primary {
   background: var(--dft-ember);
-  color: #ffffff;
+  color: var(--md-sys-color-on-error, #690005);
 }
 
 /* Mobile 375px compact bottom floating sheet */

@@ -20,7 +20,7 @@
     const theme = preference === "auto" ? (media.matches ? "dark" : "light") : preference;
     root.dataset.themePref = preference;
     root.dataset.theme = theme;
-    if (themeColor) themeColor.content = theme === "light" ? "#f4f7f2" : "#0e0f0c";
+    if (themeColor) themeColor.content = theme === "light" ? "#f4f7f2" : "#101411";
     buttons.forEach((button) => {
       button.setAttribute("aria-pressed", String(button.dataset.themeChoice === preference));
     });
