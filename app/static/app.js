@@ -955,6 +955,7 @@
       state.auth = await api("/api/auth/status");
       renderLoginProviders(state.auth);
       renderCredentials(state.auth);
+      $("#login-gate").classList.remove("pending");
       if (state.auth.authRequired && !state.auth.authenticated) {
         showLogin(true);
         return;

@@ -8,3 +8,14 @@
 
 - [产品介绍与常见问题](https://dailyfit.cc/about.html)：功能、使用流程与登录方式。
 - [DailyFit 首页](https://dailyfit.cc/)：登录、注册和训练看板入口。
+
+## 跟练指南
+
+- [B 站跟练视频怎么导入？分 P、合集与收藏夹](https://dailyfit.cc/bilibili.html)
+- [如何把 YouTube 播放列表排成跟练课表](https://dailyfit.cc/youtube.html)
+- [一周居家健身跟练计划表，附可调整的排课模板](https://dailyfit.cc/week.html)
+- [健身打卡怎么记？用时长、次数和体感做周回顾](https://dailyfit.cc/review.html)
+
+## 项目来源
+
+- [DailyFit 公开仓库](https://github.com/liangnuanhui/dailyfit)

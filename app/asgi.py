@@ -305,8 +305,8 @@ STATIC_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/static", ForgeBoardStatic(directory=STATIC_DIR), name="static")
 
 
-@app.get("/", include_in_schema=False)
-@app.get("/index.html", include_in_schema=False)
+@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+@app.api_route("/index.html", methods=["GET", "HEAD"], include_in_schema=False)
 @unlocked
 def index() -> Response:
     """spec §5 第 1/2 行：**无锁**。
@@ -319,6 +319,7 @@ def index() -> Response:
 
 
 @app.get("/{rel:path}", include_in_schema=False)
+@app.head("/{rel}", include_in_schema=False)
 @unlocked
 def bare_asset(rel: str) -> Response:
     """裸路径兜底（`/favicon.svg`、`/app.js`）—— **必须是最后注册的路由**。

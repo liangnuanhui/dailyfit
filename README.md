@@ -19,6 +19,8 @@ Organize YouTube and Bilibili workouts into a personal training plan, check off 
 
 </div>
 
+[Weekly planner (中文)](https://dailyfit.cc/week.html) · [Bilibili guide](https://dailyfit.cc/bilibili.html) · [YouTube guide](https://dailyfit.cc/youtube.html) · [Workout review](https://dailyfit.cc/review.html)
+
 ## Why DailyFit?
 
 You've saved dozens of workouts. When it's time to exercise, you still have to decide which video to open, whether it fits your schedule, and what you completed last week.

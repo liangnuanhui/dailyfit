@@ -19,6 +19,8 @@
 
 </div>
 
+[一周跟练课表模板](https://dailyfit.cc/week.html) · [B 站视频导入](https://dailyfit.cc/bilibili.html) · [YouTube 排课](https://dailyfit.cc/youtube.html) · [打卡与周回顾](https://dailyfit.cc/review.html)
+
 ## 为什么做 DailyFit？
 
 收藏了几十个跟练视频，真正准备运动时，却还是要重新想今天练哪个、练多久、上周到底完成了什么。

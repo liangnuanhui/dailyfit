@@ -9,13 +9,24 @@
   <meta name="theme-color" content="#101411" />
   <script src="/static/theme.js"></script>
   <link rel="stylesheet" href="/static/theme.css" />
-  <title>DailyFit · 健身跟练计划与训练记录</title>
+  <title>DailyFit · B 站和 YouTube 健身跟练排课、打卡与训练日历</title>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {"@type":"WebSite","@id":"https://dailyfit.cc/#site","name":"DailyFit","url":"https://dailyfit.cc/","inLanguage":"zh-CN"},
+      {"@type":"WebApplication","@id":"https://dailyfit.cc/#app","name":"DailyFit","url":"https://dailyfit.cc/",
+       "sameAs":"https://github.com/liangnuanhui/dailyfit","operatingSystem":"Web","applicationCategory":"HealthApplication",
+       "description":"整理 B 站和 YouTube 健身视频，安排跟练日历，记录打卡并回顾进度。","inLanguage":"zh-CN"}
+    ]
+  }
+  </script>
   <meta name="description" content="用 DailyFit 整理 B 站和 YouTube 健身跟练视频，安排训练计划、记录打卡并回顾训练进度。" />
   <link rel="canonical" href="https://dailyfit.cc/" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="DailyFit" />
   <meta property="og:locale" content="zh_CN" />
-  <meta property="og:title" content="DailyFit · 健身跟练计划与训练记录" />
+  <meta property="og:title" content="DailyFit · B 站和 YouTube 健身跟练排课、打卡与训练日历" />
   <meta property="og:description" content="整理 B 站和 YouTube 跟练视频，安排训练计划并记录每次完成的训练。" />
   <meta property="og:url" content="https://dailyfit.cc/" />
   <meta property="og:image" content="https://dailyfit.cc/static/dailyfit-share.png" />
@@ -35,7 +46,7 @@
   <link rel="stylesheet" href="/static/m3-components.css" />
 </head>
 <body>
-  <div class="login-gate" id="login-gate">
+  <div class="login-gate pending" id="login-gate">
     <main class="login-card" aria-labelledby="login-title">
       <div class="login-header">
         <p class="login-wordmark">DailyFit</p>
@@ -44,6 +55,11 @@
           <button type="button" data-theme-choice="light" aria-pressed="false">浅色</button>
           <button type="button" data-theme-choice="dark" aria-pressed="false">深色</button>
         </div>
+      </div>
+      <div class="login-guide">
+        <strong>把 B 站和 YouTube 健身视频排进日历</strong>
+        <a href="/week.html">一周跟练计划模板</a> · <a href="/about.html#guides">导入与打卡指南</a>
+        <noscript>登录和演示需要启用 JavaScript。你仍可以直接阅读指南。</noscript>
       </div>
       <h1 id="login-title" tabindex="-1">登录或注册</h1>
       <p class="login-intro">验证成功后将自动创建账号。<a href="/about.html">了解 DailyFit</a></p>

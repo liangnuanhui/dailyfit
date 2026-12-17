@@ -501,8 +501,14 @@ code {
   background: var(--md-sys-color-surface);
 }
 
+.login-gate.pending,
 .login-gate.show {
   display: grid;
+}
+
+.login-gate.pending .login-card > :not(.login-header, .login-guide),
+.login-gate.pending + .app {
+  display: none;
 }
 
 .login-card {
@@ -543,6 +549,15 @@ code {
 #login-title:focus {
   outline: none;
 }
+
+.login-guide {
+  margin-block: .75rem;
+  color: var(--muted);
+  font-size: .875rem;
+  line-height: 1.75;
+}
+.login-guide strong { display: block; color: var(--text); }
+.login-guide a { color: var(--acid); text-underline-offset: .2em; }
 
 .login-intro {
   color: var(--md-sys-color-on-surface-variant);
