@@ -323,7 +323,7 @@ ssh -i ~/fb-deploy-key -p 2222 root@203.0.113.10 "echo deploy-key-ok"
 
 - 成功后，`VPS_SSH_KEY` 填 `~/fb-deploy-key` 私钥全文
 
-> 注意：默认 22 端口会失败；你的端口是 **2222**，Secrets 里必须设 `VPS_PORT`。
+> 注意：如果 VPS 使用非 22 端口，Secrets 里必须设 `VPS_PORT`。以下以示例端口 **2222** 说明。
 
 #### C. 在 GitHub 填 Secrets（你这种环境要 4 个）
 

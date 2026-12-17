@@ -13,9 +13,8 @@
 [![GitHub issues](https://img.shields.io/github/issues/liangnuanhui/dailyfit?style=flat-square)](https://github.com/liangnuanhui/dailyfit/issues)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/dailyfit-desktop-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="assets/dailyfit-desktop-light.png">
-  <img src="assets/dailyfit-desktop-light.png" alt="DailyFit 桌面端首页，采用森林绿 Material Design 3 设计" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="public-docs/assets/dailyfit-desktop-dark.png">
+  <img src="public-docs/assets/dailyfit-desktop-light.png" alt="DailyFit 桌面端今日训练首页" width="100%">
 </picture>
 
 </div>
@@ -52,7 +51,7 @@ DailyFit 想做的事很简单：让你的收藏，变成今天可以直接开�
 4. **回顾坚持的成果。** 在回顾页查看训练时长和次数变化。
 
 <div align="center">
-  <img src="assets/dailyfit-mobile-light.png" alt="DailyFit 手机端首页，底部固定导航与悬浮计时器" width="320">
+  <img src="public-docs/assets/dailyfit-mobile-light.png" alt="DailyFit 手机端首页，底部固定导航与悬浮计时器" width="320">
   <p><em>手机端采用底部导航栏，训练计时器随手可用。</em></p>
 </div>
 
@@ -71,4 +70,14 @@ DailyFit 想做的事很简单：让你的收藏，变成今天可以直接开�
 
 ---
 
-本仓库是 DailyFit 的官方产品展示与用户反馈入口，应用源代码在私有仓库单独维护。
+## 本地运行
+
+想先看看示例计划，可以打开 [DailyFit](https://dailyfit.cc/) 选择「先逛逛，免登录体验」。要在本机运行，请安装 Python 3.14，在项目根目录执行以下命令。
+
+```bash
+python3.14 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m app
+```
+
+打开 <http://127.0.0.1:8765>。默认使用本地免登录模式。对外提供服务前，请先配置登录和 HTTPS。详见[开发与部署指南](DEVELOPMENT.md)。

@@ -2,7 +2,7 @@
 
 > 日期：2026-07-31  
 > 仓库：`liangnuanhui/dailyfit`  
-> 环境：GitHub Actions → 私有仓库 → rsync → VPS（Docker + Caddy）  
+> 环境：GitHub Actions → 仓库 → rsync → VPS（Docker + Caddy）
 > 状态：**已修复**；Actions 跑通（例：run `30599234334`）
 
 本文记录首次开通自动部署时的真实故障与修复，避免后人再踩同一类坑。
@@ -171,7 +171,7 @@ ssh -p ${PORT} -o BatchMode=yes -o StrictHostKeyChecking=accept-new
 
 ### 5.2 非 22 SSH 端口
 
-VPS：`Port 2222`。Secrets 必须有 **`VPS_PORT=2222`**。  
+VPS：`Port 2222`。Secrets 必须有 **`VPS_PORT=2222`**（示例端口，按实际配置填写）。
 缺端口时，行为是连默认 22 → 超时或拒绝，日志常被误判成密钥问题。
 
 ### 5.3 首次 vs 日常
