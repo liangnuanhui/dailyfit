@@ -265,7 +265,9 @@ docker compose up -d --build
 # 4. Caddy 反代 127.0.0.1:8765 → https://dailyfit.cc
 ```
 
-**持续部署**：推送到 GitHub `main` 后，Actions（`.github/workflows/deploy.yml`）先跑测试，再 rsync 到 VPS，然后 `docker compose build` + `up -d`。**VPS 不需要 git clone**。
+**持续部署**：推送到 GitHub `main` 后，Actions 的 `Deploy main`（`.github/workflows/main.yml`）调用 `.github/workflows/deploy.yml`。仅修改 `docs/**` 或 Markdown 的推送会留下检查记录并跳过生产部署。代码改动先跑测试，再 rsync 到 VPS，然后执行 `docker compose build` 和 `up -d`。**VPS 不需要 git clone**。
+
+核验自动部署时，在 Actions 中按提交 SHA 查找事件类型为 `push` 的运行，确认测试和部署都成功，再对照 `https://dailyfit.cc/static/build-info.json` 的 `fullSha` 和 `runId`。纯文档更新后，线上版本保留上次实际部署的提交。需要手动重跑时，选择 `Deploy to VPS` 的 `Run workflow`，分支选 `main`。手动运行的事件类型是 `workflow_dispatch`。
 
 每一步都有超时（job 25 分钟、rsync 10 分钟、ssh 12/5 分钟）。2026-08-26 有一次 run 因为 rsync 在弱网下没有超时，挂了 60 小时才被掐掉——而备份当时挂在部署脚本里，跟着停了 8 天。
 
