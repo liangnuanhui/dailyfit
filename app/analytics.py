@@ -41,6 +41,7 @@ def snapshot():
             continue
         rows.append({
             "date": day, "pages": data["pages"], "sources": data["sources"],
+            "utm": data.get("utm", {}),
             "demo": data["demo"], "accounts": accounts.get(day, 0),
             "crawlers": data.get("crawlers", {"未分类": data["bots"]}),
             "updated": data.get("updated"),

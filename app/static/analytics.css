@@ -73,6 +73,13 @@
 .df-chart { display: block; width: 100%; color: var(--acid); }
 .df-chart text { fill: var(--muted); font: 12px system-ui; }
 .df-panel summary { cursor: pointer; margin-top: 8px; }
+.df-promotion { display: grid; min-width: 0; grid-template-columns: minmax(0,1fr); }
+.df-builder { margin-top: 16px; border-top: 1px solid var(--line); }
+.df-builder summary { color: var(--text); font-weight: 600; padding: 6px 0; }
+.df-builder .df-tools { display: grid; grid-template-columns: minmax(0,1fr) auto; }
+.df-builder .df-tools > * { box-sizing: border-box; width: 100%; padding: 10px; }
+.df-builder input[readonly] { grid-column: 1 / -1; cursor: text; }
+.df-builder button { grid-column: 1 / -1; }
 .df-panel table { width: 100%; margin-top: 12px; text-align: right; font-size: 13px; }
 .df-panel td { padding-block: 5px; border-top: 1px solid var(--line); }
 .df-rank {

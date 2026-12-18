@@ -34,10 +34,11 @@ def test_analytics_requires_authenticated_owner():
             Path(folder, "current.json").write_text(json.dumps(dict(row, date=yesterday)))
             assert server.request("GET", endpoint, headers=headers)[1]["rows"] == []
             Path(folder, f"{yesterday}.json").write_text(json.dumps(dict(row, bots=4)))
-            Path(folder, "current.json").write_text(json.dumps(row))
+            Path(folder, "current.json").write_text(json.dumps(dict(row, utm={"微信": 1})))
             code, metadata, body = server.raw("GET", endpoint, headers=headers)
             assert code == 200 and metadata["cache-control"] == "no-store"
             old, current = json.loads(body)["rows"]
+            assert old["utm"] == {} and current["utm"] == {"微信": 1}
             assert old["crawlers"] == {"未分类": 4} and old["date"] == yesterday
             assert current["demo"] == 1 and current["date"] == today and b"private" not in body
             server.request("POST", "/api/auth/logout", {}, headers=headers)

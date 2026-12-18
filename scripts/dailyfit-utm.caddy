@@ -1,0 +1,50 @@
+    map {http.request.header.Referer} {df_source} {
+        "" 直接或未知
+        ~(?i)^https?://([a-z0-9-]+\.)*(dailyfit\.cc)([:/?#]|$) 本站
+        ~(?i)^https?://([a-z0-9-]+\.)*(chatgpt\.com|chat\.openai\.com)([:/?#]|$) ChatGPT
+        ~(?i)^https?://([a-z0-9-]+\.)*(gemini\.google\.com)([:/?#]|$) Gemini
+        ~(?i)^https?://([a-z0-9-]+\.)*(perplexity\.ai)([:/?#]|$) Perplexity
+        ~(?i)^https?://([a-z0-9-]+\.)*(claude\.ai)([:/?#]|$) Claude
+        ~(?i)^https?://([a-z0-9-]+\.)*(copilot\.microsoft\.com)([:/?#]|$) Copilot
+        ~(?i)^https?://([a-z0-9-]+\.)*(google\.com|google\.com\.hk|google\.com\.sg|google\.co\.jp|google\.co\.uk|google\.com\.tw|google\.cn)([:/?#]|$) Google
+        ~(?i)^https?://([a-z0-9-]+\.)*(bing\.com)([:/?#]|$) Bing
+        ~(?i)^https?://([a-z0-9-]+\.)*(baidu\.com)([:/?#]|$) 百度
+        ~(?i)^https?://([a-z0-9-]+\.)*(github\.com)([:/?#]|$) GitHub
+        ~(?i)^https?://([a-z0-9-]+\.)*(weixin\.qq\.com|wechat\.com)([:/?#]|$) 微信
+        ~(?i)^https?://([a-z0-9-]+\.)*(xiaohongshu\.com|xhslink\.com)([:/?#]|$) 小红书
+        ~(?i)^https?://([a-z0-9-]+\.)*(zhihu\.com)([:/?#]|$) 知乎
+        ~(?i)^https?://([a-z0-9-]+\.)*(youtube\.com)([:/?#]|$) YouTube
+        ~(?i)^https?://([a-z0-9-]+\.)*(bilibili\.com)([:/?#]|$) B站
+        ~(?i)^https?://([a-z0-9-]+\.)*(twitter\.com|x\.com|t\.co)([:/?#]|$) X
+        default 其他外链
+    }
+    log_append <channel {df_source}
+    map {http.request.uri.query.utm_source} {df_utm} {
+        ~(?i)^(xiaohongshu|xhs|rednote)$ 小红书
+        ~(?i)^(wechat|weixin|weixin_mp|wechat_mp|wx)$ 微信
+        ~(?i)^zhihu$ 知乎
+        ~(?i)^(x|twitter)$ X
+        ~(?i)^(bilibili|b23)$ B站
+        ~(?i)^youtube$ YouTube
+        ~(?i)^github$ GitHub
+        ~(?i)^google$ Google
+        ~(?i)^bing$ Bing
+        ~(?i)^baidu$ 百度
+        ~(?i)^(chatgpt|chatgpt\.com|openai)$ ChatGPT
+        ~(?i)^perplexity(\.ai)?$ Perplexity
+        ~(?i)^gemini$ Gemini
+        ~(?i)^claude$ Claude
+        ~(?i)^copilot$ Copilot
+        default none
+    }
+    @dfLanding path / /index.html /week.html /review.html /about.html /bilibili.html /youtube.html
+    route @dfLanding {
+        log_append <utm {df_utm}
+        uri query {
+            -utm_source
+            -utm_medium
+            -utm_campaign
+            -utm_content
+            -utm_term
+        }
+    }

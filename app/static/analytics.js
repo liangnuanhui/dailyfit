@@ -7,6 +7,48 @@ window.DailyFitStats = (() => {
   const short = day => day.slice(5).replace("-", "/");
   const metrics = ["访客人日", "页面浏览", "演示人日", "新增账号"];
   const ai = ["ChatGPT", "Perplexity", "Gemini", "Claude", "Copilot"];
+  const channels = {xiaohongshu:"小红书", wechat:"微信", zhihu:"知乎", x:"X", bilibili:"B站",
+    youtube:"YouTube", github:"GitHub", google:"Google", bing:"Bing", baidu:"百度",
+    chatgpt:"ChatGPT", perplexity:"Perplexity", gemini:"Gemini", claude:"Claude", copilot:"Copilot"};
+  const landings = {"/":"首页", "/week.html":"周计划", "/review.html":"回顾",
+    "/about.html":"介绍", "/bilibili.html":"B站指南", "/youtube.html":"YouTube 指南"};
+  const labels = new Map([["本站","站内跳转"], ["直接或未知","直接访问"], ["历史未知","历史数据"]]);
+  function group(name) {
+    if (ai.includes(name)) return "AI 搜索";
+    if (["Google","Bing","百度"].includes(name)) return "搜索引擎";
+    if (["微信","小红书","知乎","X","YouTube","B站"].includes(name)) return "社交媒体";
+    return labels.get(name) || "外部推荐";
+  }
+
+  function linkBuilder() {
+    const panel = document.createElement("details");
+    panel.className = "df-builder";
+    panel.innerHTML = `<summary>生成推广链接</summary>
+      <div class="df-tools"><select aria-label="推广渠道"></select><select aria-label="落地页"></select>
+      <input readonly aria-label="推广链接"><button type="button">复制链接</button></div>
+      <small role="status"></small>`;
+    const [channel, page] = panel.querySelectorAll("select");
+    for (const [value, label] of Object.entries(channels)) channel.add(new Option(label,value));
+    for (const [value, label] of Object.entries(landings)) page.add(new Option(label,value));
+    const input = panel.querySelector("input");
+    const status = panel.querySelector("small");
+    function update() {
+      input.value = `https://dailyfit.cc${page.value}?utm_source=${channel.value}`;
+      status.textContent = "";
+    }
+    channel.onchange = page.onchange = update;
+    update();
+    panel.querySelector("button").onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(input.value);
+        status.textContent = "已复制推广链接";
+      } catch {
+        input.select();
+        status.textContent = "请手动复制选中的链接";
+      }
+    };
+    return panel;
+  }
   let generation = 0;
   let previousSelection = null;
 
@@ -73,6 +115,7 @@ window.DailyFitStats = (() => {
     const range = root.querySelector(".df-range");
     const [from, to] = range.querySelectorAll("input");
     const download = root.querySelector("#df-download");
+    const builder = linkBuilder();
     const read = date => records.get(date) || {date};
     function draw() {
       previousSelection = {period: selector.value, begin, end, metric};
@@ -93,13 +136,15 @@ window.DailyFitStats = (() => {
       const previous = rows.map(row => read(shift(row.date, -length)));
       const complete = available.length === length && previous.every(row => row.values);
       const totals = (list, index) => list.reduce((total, row) => total + row.values[index], 0);
-      const collect = key => {
+      const collect = (key, label = name => name) => {
         const counts = new Map();
-        for (const row of available) for (const [name, count] of Object.entries(row[key]))
+        for (const row of available) for (const [raw, count] of Object.entries(row[key] || {})) {
+          const name = label(raw);
           counts.set(name, (counts.get(name) || 0) + count);
+        }
         return Object.fromEntries(counts);
       };
-      const sources = collect("sources");
+      const sources = collect("sources", name => labels.get(name) || name);
       const referrals = Object.fromEntries(ai.map(name => [name, sources[name] || 0]));
       result.innerHTML = `<div class="df-kpis">${metrics.map((label,index) => {
         const count = totals(available,index);
@@ -115,9 +160,14 @@ window.DailyFitStats = (() => {
           <table><thead><tr><th>日期</th><th>访客</th><th>浏览</th><th>演示</th><th>注册</th></tr></thead>
           <tbody>${rows.map(row => `<tr><td>${short(row.date)}</td>${metrics.map((_,index) => `<td>${row.values?.[index] ?? "—"}</td>`).join("")}</tr>`).join("")}</tbody></table>
         </details></section>
-      <div class="df-grid">${ranking("流量来源",sources,"人日")}${ranking("热门页面",collect("pages"),"次")}
+      <div class="df-grid">${ranking("流量来源",collect("sources",group),"人日")}${ranking("热门页面",collect("pages"),"次")}
+        ${ranking("来源明细",sources,"人日")}<div class="df-promotion">${ranking("UTM 推广渠道",collect("utm"),"人日")}</div>
         ${ranking("AI 引荐",referrals,"人日")}${ranking("爬虫请求",collect("crawlers"),"次")}</div>
-      <p>访客和演示按 IP 与浏览器标识每日估算去重，跨日累加为人日。来源按当天首次访问统计，AI 引荐已计入来源。爬虫按标识分类。缺失日期留空，今天的数据尚未完整。</p>`;
+      <p>访客和演示按 IP 与浏览器标识每日估算去重，跨日累加为人日。每天首次访问优先按有效 UTM 渠道归类，其次看来源网站。AI 引荐已计入来源。直接访问含来源被隐藏的访问，站内跳转来自本站页面，历史数据为早期未记录来源的访问。爬虫按标识分类。缺失日期留空，今天的数据尚未完整。</p>`;
+      const promotion = result.querySelector(".df-promotion section");
+      const note = document.createElement("p");
+      note.textContent = "按带标记链接的访问统计。同一访客每天在每个渠道计一次，跨渠道分别计数。";
+      promotion.append(note, builder);
       result.querySelectorAll(".df-kpis button").forEach((button,index) => {
         button.onclick = () => {
           metric = index;

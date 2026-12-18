@@ -23,6 +23,9 @@ PAGES = {
     "/bilibili.html": "B站指南", "/youtube.html": "YouTube指南",
 }
 DEMO = "/api/demo/state"
+UTM_CHANNELS = frozenset(("小红书", "微信", "知乎", "X", "B站", "YouTube", "GitHub",
+                          "Google", "Bing", "百度", "ChatGPT", "Perplexity", "Gemini",
+                          "Claude", "Copilot"))
 BOT = re.compile(r"bot|spider|crawl|preview|facebookexternalhit|headless|inspectiontool|"
                  r"fetcher|slurp|curl/|wget/|python-|httpclient|scanner|monitor|googleother|"
                  r"google-read-aloud|googleweblight|chatgpt-user|perplexity-user|claude-user", re.I)
@@ -41,6 +44,7 @@ def entries():
 
 def summarize(records, days):
     visitors = defaultdict(dict)
+    tagged = defaultdict(lambda: defaultdict(set))
     demos = defaultdict(set)
     pages = defaultdict(Counter)
     bots = Counter()
@@ -69,11 +73,17 @@ def summarize(records, days):
             demos[day].add(visitor)
             continue
         pages[day][PAGES[path]] += 1
+        channel = item.get("utm")
+        if channel in UTM_CHANNELS:
+            tagged[day][channel].add(visitor)
+        else:
+            channel = item.get("channel") or "历史未知"
         first = visitors[day].get(visitor)
         if not first or stamp < first[0]:
-            visitors[day][visitor] = (stamp, item.get("channel") or "历史未知")
+            visitors[day][visitor] = (stamp, channel)
     return {
         day: dict(pages=pages[day], sources=Counter(source for _, source in visitors[day].values()),
+                  utm={channel: len(group) for channel, group in tagged[day].items()},
                   demo=len(demos[day]), bots=bots[day], crawlers=crawlers[day])
         for day in days
     }
@@ -90,6 +100,7 @@ def accounts():
 def report(days, data, registrations):
     totals = Counter()
     sources = Counter()
+    tagged = Counter()
     print("DailyFit · UTC+8  日期     浏览量  估算访客  演示访客  新账号  爬虫请求")
     for day in days:
         key = day.isoformat()
@@ -99,9 +110,11 @@ def report(days, data, registrations):
             continue
         totals.update(row["pages"])
         sources.update(row["sources"])
+        tagged.update(row.get("utm", {}))
         print(f"{key}             {sum(row['pages'].values()):6} {sum(row['sources'].values()):9}"
               f" {row['demo']:9} {registrations.get(key, 0):7} {row['bots']:9}")
-    for label, counts in (("页面浏览量", totals), ("每日首次来源（访客人日）", sources)):
+    for label, counts in (("页面浏览量", totals), ("每日首次来源（访客人日）", sources),
+                          ("UTM 推广（渠道内每日去重）", tagged)):
         print(label, "  ".join(f"{name} {count}" for name, count in counts.most_common()) or "暂无")
 
 

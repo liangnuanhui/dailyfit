@@ -2,9 +2,9 @@
 
 在有 VPS 访问权限的终端运行 `ssh rn1 dailyfit-stats 7`，参数是含今天的天数（1–366）。时间按 UTC+8。2026-12-17 15:23 起有部分浏览数据，20:12 起有来源与演示数据。无统计的日期不会补零。
 
-页面浏览指六个公开页面成功的 GET（200 或 304），含刷新。按常见 User-Agent 排除部分自动访问。访客按当天 IP 和 User-Agent 组合在内存中去重，共用设备、网络变化及未识别爬虫会影响结果。来源取每日首次访问的来源域名分类，无来源可能是隐私设置或应用内跳转。演示访客是成功请求演示数据的去重访客。新账号从当前数据库按创建日汇总，排除站主。各项独立统计，无法把注册追溯到某个访客或来源。搜索词在 GSC 和 Bing 查看。
+页面浏览指六个公开页面成功的 GET（200 或 304），含刷新。按常见 User-Agent 排除部分自动访问。访客按当天 IP 和 User-Agent 组合在内存中去重，共用设备、网络变化及未识别爬虫会影响结果。来源取每日首次访问的有效 UTM 标记或来源域名分类，无来源可能是隐私设置或应用内跳转。演示访客是成功请求演示数据的去重访客。新账号从当前数据库按创建日汇总，排除站主。各项独立统计，无法把注册追溯到某个访客或来源。搜索词在 GSC 和 Bing 查看。
 
-仅 VPS 管理员可以读取报表。原始 Caddy 专项日志含 IP 和 User-Agent，按文件大小轮转，归档只保留每日计数。每日 00:05 归档前一天。若任务中断，在次日结束前可手动执行 `dailyfit-stats --archive`。网站部署不会更新这些主机配置。
+命令行报表仅供 VPS 管理员读取。原始 Caddy 专项日志含 IP 和 User-Agent，按文件大小轮转，归档只保留每日计数。每日 00:05 归档前一天。若任务中断，在次日结束前可手动执行 `dailyfit-stats --archive`。网站部署不会更新这些主机配置。
 
 ## 站主看板
 
@@ -14,6 +14,14 @@
 
 当日快照在 current.json，日期不符会被忽略。过去的归档缺少爬虫分类时显示为未分类。CSV 仅含每日四个汇总指标。
 
+## 推广渠道
+
+在站主看板「UTM 推广渠道」展开「生成推广链接」，选择渠道和落地页，复制推广链接。示例地址为 `https://dailyfit.cc/week.html?utm_source=xiaohongshu`。使用小写参数名，值忽略大小写。仅按 scripts/dailyfit-utm.caddy 中列出的来源分类，未知值回退至原始来源。utm_medium、utm_campaign、utm_content、utm_term 不进入统计。仅在公开落地页移除上述营销参数后向应用转发，浏览器地址不变。
+
+每天首次访问按有效 utm_source 优先、来源域名其次归类。UTM 排行独立计算，同一访客同一天重复打开同渠道算一次，不同渠道分别计入。来源标签由链接提供，反映标记链接访问，不能作为平台身份凭据。上线前的历史记录不补推渠道。
+
+更新主机时将 scripts/dailyfit-utm.caddy 安装为 /etc/caddy/dailyfit-utm.caddy，替换旧的来源 map 和 log_append <channel 两项，保留其他日志指令。验证 Caddyfile 后热加载。同步安装统计脚本并运行 --snapshot。
+
 ## VPS 重建
 
 安装 scripts/dailyfit_stats.py 到 /usr/local/bin/dailyfit-stats（root，0700），创建 /var/lib/dailyfit-stats（root，0700），并安装 scripts/dailyfit-traffic.cron 到 /etc/cron.d/dailyfit-traffic（root，0644）。服务器时区为 UTC+8。
@@ -21,26 +29,7 @@
 在 dailyfit.cc 站点的 reverse_proxy 前使用以下配置，确保 /var/log/caddy 可由 caddy 写入。先校验再热加载。
 
 ```caddyfile
-    map {http.request.header.Referer} {df_source} {
-        "" 直接或未知
-        ~(?i)^https?://([a-z0-9-]+\.)*(dailyfit\.cc)([:/?#]|$) 本站
-        ~(?i)^https?://([a-z0-9-]+\.)*(chatgpt\.com|chat\.openai\.com)([:/?#]|$) ChatGPT
-        ~(?i)^https?://([a-z0-9-]+\.)*(gemini\.google\.com)([:/?#]|$) Gemini
-        ~(?i)^https?://([a-z0-9-]+\.)*(perplexity\.ai)([:/?#]|$) Perplexity
-        ~(?i)^https?://([a-z0-9-]+\.)*(claude\.ai)([:/?#]|$) Claude
-        ~(?i)^https?://([a-z0-9-]+\.)*(copilot\.microsoft\.com)([:/?#]|$) Copilot
-        ~(?i)^https?://([a-z0-9-]+\.)*(google\.com|google\.com\.hk|google\.com\.sg|google\.co\.jp|google\.co\.uk|google\.com\.tw|google\.cn)([:/?#]|$) Google
-        ~(?i)^https?://([a-z0-9-]+\.)*(bing\.com)([:/?#]|$) Bing
-        ~(?i)^https?://([a-z0-9-]+\.)*(baidu\.com)([:/?#]|$) 百度
-        ~(?i)^https?://([a-z0-9-]+\.)*(github\.com)([:/?#]|$) GitHub
-        ~(?i)^https?://([a-z0-9-]+\.)*(weixin\.qq\.com|wechat\.com)([:/?#]|$) 微信
-        ~(?i)^https?://([a-z0-9-]+\.)*(xiaohongshu\.com|xhslink\.com)([:/?#]|$) 小红书
-        ~(?i)^https?://([a-z0-9-]+\.)*(zhihu\.com)([:/?#]|$) 知乎
-        ~(?i)^https?://([a-z0-9-]+\.)*(youtube\.com)([:/?#]|$) YouTube
-        ~(?i)^https?://([a-z0-9-]+\.)*(bilibili\.com)([:/?#]|$) B站
-        default 其他外链
-    }
-    log_append <channel {df_source}
+    import /etc/caddy/dailyfit-utm.caddy
     @outsideSeo not path / /about.html /week.html /bilibili.html /youtube.html /review.html /sitemap.xml /robots.txt /llms.txt /index.html /api/demo/state
     log_skip @outsideSeo
     log_append <source_ip {http.request.remote.host}
