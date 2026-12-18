@@ -19,6 +19,7 @@
   line-height: 1.6;
 }
 #view-analytics p { margin: 6px 0 0; }
+.df-refresh-status:empty { display: none; }
 .df-tools > *, .df-range input {
   font: inherit;
   font-size: 14px;

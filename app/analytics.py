@@ -1,4 +1,5 @@
 import json
+import socket
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -15,6 +16,14 @@ def is_owner(uid):
         return False
     with closing(db.connect(models.DB_PATH)) as conn:
         return uid == db.owner_id(conn)
+
+
+def refresh():
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.settimeout(12)
+        client.connect(str(ARCHIVE / "refresh.sock"))
+        if client.recv(1) != b"1":
+            raise OSError("Snapshot refresh failed")
 
 
 def snapshot():

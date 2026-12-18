@@ -14,6 +14,8 @@
 
 当日快照在 current.json，日期不符会被忽略。过去的归档缺少爬虫分类时显示为未分类。CSV 仅含每日四个汇总指标。
 
+打开看板或整页刷新只读取已有快照，不会重算来源与访问量。站主点击「刷新」会触发当天统计重算，并在完成后保留当前日期范围和指标。新增账号数每次读取时直接查询数据库。定时任务仍按原频率运行，完整重算受原始日志保留时间约束。
+
 ## 推广渠道
 
 在站主看板「UTM 推广渠道」展开「生成推广链接」，选择渠道和落地页，复制推广链接。示例地址为 `https://dailyfit.cc/week.html?utm_source=xiaohongshu`。使用小写参数名，值忽略大小写。仅按 scripts/dailyfit-utm.caddy 中列出的来源分类，未知值回退至原始来源。utm_medium、utm_campaign、utm_content、utm_term 不进入统计。仅在公开落地页移除上述营销参数后向应用转发，浏览器地址不变。
@@ -25,6 +27,8 @@
 ## VPS 重建
 
 安装 scripts/dailyfit_stats.py 到 /usr/local/bin/dailyfit-stats（root，0700），创建 /var/lib/dailyfit-stats（root，0700），并安装 scripts/dailyfit-traffic.cron 到 /etc/cron.d/dailyfit-traffic（root，0644）。服务器时区为 UTC+8。
+
+将 scripts/dailyfit-refresh.socket 与 scripts/dailyfit-refresh@.service 安装到 /etc/systemd/system（root，0644），执行 `systemctl daemon-reload && systemctl enable --now dailyfit-refresh.socket`。套接字文件位于已只读挂载给容器的 /var/lib/dailyfit-stats，仅宿主机 root 可访问。站主刷新时容器发送一次本地请求，由主机执行 `/usr/local/bin/dailyfit-stats --refresh`，与定时快照共用锁，避免并发覆盖。
 
 在 dailyfit.cc 站点的 reverse_proxy 前使用以下配置，确保 /var/log/caddy 可由 caddy 写入。先校验再热加载。
 

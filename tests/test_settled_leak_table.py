@@ -279,6 +279,7 @@ LEAK_TABLE: dict[tuple[str, str], list[Probe]] = {
     # --- 不写 store 的路由：登记它们，验的就是「不写」 ---
     ("GET", "/"): [Probe("首页", "GET", "/", status=None)],
     ("GET", "/api/owner/analytics"): [Probe("站点统计", "GET", "/api/owner/analytics", status=401)],
+    ("POST", "/api/owner/analytics"): [Probe("刷新站点统计", "POST", "/api/owner/analytics", status=401)],
     ("GET", "/index.html"): [Probe("index.html", "GET", "/index.html", status=None)],
     ("GET", "/{rel:path}"): [Probe("裸路径兜底", "GET", "/app.js", status=None)],
     ("GET", "/api/auth/status"): [Probe("登录状态", "GET", "/api/auth/status")],

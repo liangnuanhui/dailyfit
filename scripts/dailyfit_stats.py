@@ -2,6 +2,7 @@
 """DailyFit daily traffic report, run on the VPS with Python 3.11+."""
 
 import argparse
+import fcntl
 import gzip
 import json
 import os
@@ -121,25 +122,33 @@ def report(days, data, registrations):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("days", nargs="?", type=int, default=7)
-    parser.add_argument("--archive", action="store_true")
-    parser.add_argument("--snapshot", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--archive", action="store_true")
+    mode.add_argument("--snapshot", action="store_true")
+    mode.add_argument("--refresh", action="store_true")
     options = parser.parse_args()
     if not 1 <= options.days <= 366:
         parser.error("days must be 1–366")
     today = datetime.now(ZONE).date()
     days = [today - timedelta(days=offset) for offset in reversed(range(options.days))]
-    if options.archive or options.snapshot:
-        day = today if options.snapshot else today - timedelta(days=1)
+    if options.archive or options.snapshot or options.refresh:
         os.umask(0o077)
         ARCHIVE.mkdir(exist_ok=True)
-        target = ARCHIVE / ("current.json" if options.snapshot else f"{day}.json")
-        if options.snapshot or not target.exists():
+        with (ARCHIVE / ".stats.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            today = datetime.now(ZONE).date()
+            day = today - timedelta(days=1) if options.archive else today
+            target = ARCHIVE / (f"{day}.json" if options.archive else "current.json")
+            if options.archive and target.exists():
+                return
             result = summarize(entries(), {day})[day]
             result["date"] = day.isoformat()
-            result["updated"] = datetime.now(ZONE).isoformat(timespec="minutes")
+            result["updated"] = datetime.now(ZONE).isoformat(timespec="seconds")
             temporary = target.with_suffix(".tmp")
             temporary.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
             temporary.replace(target)
+        if options.refresh:
+            print("1", end="", flush=True)
         return
     data = {}
     for day in days:

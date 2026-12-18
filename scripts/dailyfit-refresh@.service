@@ -1,0 +1,14 @@
+[Unit]
+Description=Recalculate today's DailyFit traffic
+
+[Service]
+ExecStart=/usr/local/bin/dailyfit-stats --refresh
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=15
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/dailyfit-stats
+ProtectHome=yes
+PrivateNetwork=yes

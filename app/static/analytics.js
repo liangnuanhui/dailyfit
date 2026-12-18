@@ -5,6 +5,7 @@ window.DailyFitStats = (() => {
   const clean = name => name.replace(/[&<>]/g, char => ({"&":"&amp;", "<":"&lt;", ">":"&gt;"})[char]);
   const shift = (day, offset) => new Date(Date.parse(day) + offset * 86400000).toISOString().slice(0, 10);
   const short = day => day.slice(5).replace("-", "/");
+  const stamp = value => value.replace("T", " ").replace(/[+-]\d\d:\d\d$/, "");
   const metrics = ["访客人日", "页面浏览", "演示人日", "新增账号"];
   const ai = ["ChatGPT", "Perplexity", "Gemini", "Claude", "Copilot"];
   const channels = {xiaohongshu:"小红书", wechat:"微信", zhihu:"知乎", x:"X", bilibili:"B站",
@@ -51,6 +52,7 @@ window.DailyFitStats = (() => {
   }
   let generation = 0;
   let previousSelection = null;
+  let refreshing = false;
 
   function ranking(title, counts, unit) {
     const items = Object.entries(counts).filter(([, count]) => count > 0).sort((left, right) => right[1] - left[1]);
@@ -104,10 +106,12 @@ window.DailyFitStats = (() => {
     if (selection) metric = selection.metric;
     const latest = data.rows.at(-1);
     root.innerHTML = `<div class="df-heading"><div><h1>站点统计</h1>
-      <p>DailyFit · ${latest?.updated ? "更新于 " + latest.updated.slice(0,16).replace("T"," ") : "数据截至 " + latest.date} · UTC+8</p></div>
+      <p>DailyFit · ${latest?.updated ? "更新于 " + stamp(latest.updated) : "数据截至 " + latest.date} · UTC+8</p>
+      <p class="df-refresh-status" id="df-refresh-status" role="status" aria-live="polite"></p></div>
       <div class="df-tools"><select aria-label="统计时间">
         <option value="1">今天</option><option value="-1">昨天</option><option value="7" selected>近 7 天</option>
         <option value="30">近 30 天</option><option value="0">自定义</option></select>
+        <button type="button" id="df-refresh">刷新</button>
         <button type="button" id="df-download">导出 CSV</button></div></div>
       <div class="df-range" hidden>${["开始日期","结束日期"].map(label => `<input type="date" min="${first}" max="${today}" aria-label="${label}">`).join(" 至 ")}</div>
       <div id="df-results"></div>`;
@@ -214,22 +218,51 @@ window.DailyFitStats = (() => {
 
   function clear(keepSelection = false) {
     if (!keepSelection) previousSelection = null;
+    refreshing = false;
     generation++;
     root.replaceChildren();
   }
 
-  async function open(api) {
+  async function open(api, manual = false) {
+    if (manual && refreshing) return;
     const selection = previousSelection;
     previousSelection = null;
     const request = ++generation;
-    root.textContent = "正在加载站点统计…";
+    const button = manual ? root.querySelector("#df-refresh") : null;
+    const status = manual ? root.querySelector("#df-refresh-status") : null;
+    if (manual) {
+      refreshing = true;
+      if (button) {
+        button.disabled = true;
+        button.textContent = "刷新中…";
+        button.setAttribute("aria-busy", "true");
+      }
+      if (status) status.textContent = "正在重新统计当天流量…";
+    } else {
+      root.textContent = "正在加载站点统计…";
+    }
     try {
-      const data = await api("/api/owner/analytics");
+      const data = await api("/api/owner/analytics", manual ? {method: "POST"} : undefined);
       if (request !== generation) return;
-      if (data.rows.length) dashboard(data, selection);
-      else root.textContent = "站点统计 · 暂无汇总数据，请检查统计任务。";
+      refreshing = false;
+      if (data.rows.length) {
+        dashboard(data, previousSelection || selection);
+        root.querySelector("#df-refresh").onclick = () => open(api, true);
+      } else {
+        root.textContent = "站点统计 · 暂无汇总数据，请检查统计任务。";
+      }
     } catch (error) {
-      if (request === generation) root.textContent = error.message;
+      if (request !== generation) return;
+      refreshing = false;
+      if (manual && button && root.contains(button)) {
+        previousSelection = previousSelection || selection;
+        button.disabled = false;
+        button.textContent = "刷新";
+        button.removeAttribute("aria-busy");
+        if (status) status.textContent = `刷新失败：${error.message}`;
+      } else {
+        root.textContent = error.message;
+      }
     }
   }
   return {open, clear};

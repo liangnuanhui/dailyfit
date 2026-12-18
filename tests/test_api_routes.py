@@ -81,6 +81,7 @@ FREE = deps.UNLOCKED
 # 原编号保留，缺号处即删掉的那几条；P3-B 之后新增的用 `+n` 编号。
 SPEC_TABLE: dict[tuple[str, str], str] = {
     ("GET", "/api/owner/analytics"): FREE,
+    ("POST", "/api/owner/analytics"): FREE,
     # #   方法      路径                              鉴权  锁
     ("GET", "/"): FREE,                                 # 1  否  无锁   asgi
     ("GET", "/index.html"): FREE,                       # 2  否  无锁   asgi

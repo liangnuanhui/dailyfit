@@ -1,0 +1,13 @@
+[Unit]
+Description=DailyFit owner traffic refresh
+
+[Socket]
+ListenStream=/var/lib/dailyfit-stats/refresh.sock
+SocketMode=0600
+DirectoryMode=0700
+Accept=yes
+MaxConnections=2
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

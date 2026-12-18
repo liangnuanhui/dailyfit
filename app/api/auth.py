@@ -139,13 +139,19 @@ def auth_status(request: Request, token: str | None = Depends(token_from)):
 
 
 @router.get("/api/owner/analytics")
+@router.post("/api/owner/analytics")
 @unlocked
-def owner_analytics(token: str | None = Depends(token_from)):
+def owner_analytics(request: Request, token: str | None = Depends(token_from)):
     uid = auth.session_user(token) if token and auth.auth_required() else None
     if not uid:
         return JSONResponse({"error": "未登录", "authRequired": True}, status_code=401)
     if not analytics.is_owner(uid):
         return JSONResponse({"error": "仅站主可查看"}, status_code=403)
+    if request.method == "POST":
+        try:
+            analytics.refresh()
+        except OSError:
+            return JSONResponse({"error": "暂时无法刷新，请稍后重试或等待定时更新。"}, status_code=503)
     return analytics.snapshot()
 
 

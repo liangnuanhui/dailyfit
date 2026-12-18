@@ -1,6 +1,14 @@
 import json
+import sys
+import tempfile
+import time
+from contextlib import redirect_stdout
 from datetime import datetime, timedelta
+from io import StringIO
+from pathlib import Path
+from unittest.mock import patch
 
+from scripts import dailyfit_stats
 from scripts.dailyfit_stats import ZONE, summarize
 
 
@@ -41,3 +49,23 @@ def test_utm_first_source_and_daily_channel_reach():
     assert rows[day]["utm"] == {"微信": 1, "知乎": 2}
     assert rows[tomorrow]["utm"] == {"微信": 1}
     assert "private_marker" not in json.dumps(rows[day])
+
+
+def test_manual_refresh_writes_today_snapshot():
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        now = time.time()
+        event = dict(ts=now, method="GET", path="/", status=200,
+                     source_ip="192.0.2.1", user_agent="Browser", channel="Google")
+        (root / "dailyfit-seo.json").write_text(json.dumps(event), encoding="utf-8")
+        output = StringIO()
+        with patch.object(dailyfit_stats, "ARCHIVE", root), \
+                patch.object(dailyfit_stats, "LOGS", root), \
+                patch.object(sys, "argv", ["dailyfit-stats", "--refresh"]), \
+                redirect_stdout(output):
+            dailyfit_stats.main()
+        assert output.getvalue() == "1"
+        row = json.loads((root / "current.json").read_text(encoding="utf-8"))
+        assert row["date"] == datetime.fromtimestamp(now, ZONE).date().isoformat()
+        assert row["sources"] == {"Google": 1} and row["pages"] == {"首页": 1}
+        assert len(row["updated"]) >= 19
