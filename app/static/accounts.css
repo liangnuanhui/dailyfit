@@ -26,13 +26,44 @@
 .auth-links { margin-top: 13px; }
 .auth-links a, .auth-links button { text-decoration: none; }
 .auth-links :hover, .secret-row button:hover { color: var(--acid); }
-.auth-divider { display: flex; align-items: center; margin: 18px 0; gap: 14px; font-size: 12px; color: var(--faint); }
+.auth-divider { display: flex; align-items: center; margin: 16px 0; gap: 12px; font-size: 12px; color: var(--faint); }
 .auth-divider::before, .auth-divider::after { content: ""; height: 1px; flex: 1; background: var(--line); }
-#credential-panel + .login-providers.show { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(145px,100%),1fr)); gap: 10px; }
-#login-providers > :is(div,form,p) { grid-column: 1 / -1; }
-#login-providers .login-provider { margin: 0; padding-inline: 6px; }
-#login-providers .login-sms { margin-top: 4px; }
+.login-oauth-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 10px; }
+.login-oauth-grid .login-provider { margin: 0; padding-inline: 10px; min-height: 42px; }
+.login-oauth-grid .login-provider:only-child { grid-column: 1 / -1; }
+.sms-step-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.sms-step-head .auth-note { margin: 0; }
+.sms-step-head .auth-note b { color: var(--text); font-weight: 600; }
+.auth-secondary-entry { margin-top: 16px; text-align: center; }
+.auth-secondary-entry .linkish { font-size: 13px; color: var(--muted); text-decoration: none; min-height: 32px; }
+.auth-secondary-entry .linkish:hover { color: var(--acid); }
+.auth-back { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 14px; font-size: 13px; color: var(--muted); text-decoration: none; }
+.auth-back:hover { color: var(--acid); }
+.login-footer { margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--line); text-align: center; font-size: 12px; color: var(--faint); line-height: 1.6; }
+.login-footer a { color: var(--muted); text-decoration: none; }
+.login-footer a:hover { color: var(--acid); text-decoration: underline; text-underline-offset: 0.2em; }
+.owner-login { margin-top: 16px; border-top: 1px solid var(--line); }
+#login-providers .login-sms { margin-top: 0; }
 #cancel-signup { margin-top: 10px; }
+@media (pointer: coarse) {
+  .login-oauth-grid .login-provider { min-height: 44px; }
+}
+@media (max-width: 480px) {
+  .login-oauth-grid { grid-template-columns: 1fr; gap: 8px; }
+  .login-oauth-grid .login-provider { min-height: 44px; padding-inline: 16px; }
+  .auth-divider { margin: 14px 0; }
+  .sms-step-head { gap: 6px 10px; margin-bottom: 10px; }
+  .sms-step-head .linkish,
+  .auth-secondary-entry .linkish,
+  .auth-back,
+  .auth-links a,
+  .auth-links button { display: inline-flex; align-items: center; min-height: 40px; }
+  .auth-secondary-entry { margin-top: 12px; }
+  .auth-back { margin-bottom: 8px; }
+  .auth-links { margin-top: 8px; gap: 6px 12px; }
+  .login-footer { margin-top: 16px; padding-top: 12px; }
+  .login-footer a { display: inline-flex; align-items: center; min-height: 36px; padding-inline: 2px; }
+}
 #profile-edit {
   border-top: 1px solid var(--line); padding-top: 18px; margin-top: 18px;
 }
@@ -60,7 +91,6 @@
   .profile-row .top-actions { align-items: center; }
   .profile-row .btn { padding-inline: 12px; }
 }
-#login-providers .login-provider:first-child:not(:has(+ .login-provider)) { grid-column: 1 / -1; }
 #view-account a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 #nav [data-view="account"] .profile-avatar { width: 22px; height: 22px; }
 @media (max-width: 600px) {

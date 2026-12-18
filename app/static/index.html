@@ -59,19 +59,18 @@
       </div>
       <div class="login-guide">
         <strong>把 B 站和 YouTube 健身视频排进日历</strong>
-        <a href="/week.html">一周跟练计划模板</a> · <a href="/about.html#guides">导入与打卡指南</a>
         <noscript>登录和演示需要启用 JavaScript。你仍可以直接阅读指南。</noscript>
       </div>
-      <h1 id="login-title" tabindex="-1">登录或注册</h1>
-      <p class="login-intro">验证成功后将自动创建账号。<a href="/about.html">了解 DailyFit</a></p>
-      <div class="demo-entry">
+      <div class="demo-entry" id="demo-entry">
         <button class="btn ghost login-submit" type="button" id="enter-demo-btn">
           先逛逛，免登录体验 <span aria-hidden="true">→</span>
         </button>
-        <p class="demo-divider">或登录保存记录</p>
+        <p class="demo-divider" id="demo-divider">或登录保存记录</p>
       </div>
-      <div id="credential-panel"></div>
+      <h1 id="login-title" tabindex="-1">登录或注册</h1>
+      <p class="login-intro" id="login-intro" hidden></p>
       <div class="login-providers" id="login-providers"></div>
+      <div id="credential-panel"></div>
       <details class="owner-login" id="owner-login" hidden>
         <summary>站主登录</summary>
         <form id="password-login">
@@ -84,6 +83,9 @@
           <p class="login-feedback" id="login-error" role="alert"></p>
         </form>
       </details>
+      <footer class="login-footer" id="login-footer">
+        <a href="/week.html">一周跟练计划模板</a> · <a href="/about.html#guides">导入与打卡指南</a> · <a href="/about.html">了解 DailyFit</a>
+      </footer>
     </main>
   </div>
 

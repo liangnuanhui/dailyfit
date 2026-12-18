@@ -611,6 +611,7 @@ code {
 
 .login-card input {
   min-height: 44px;
+  font-size: 16px;
 }
 
 .login-submit {
@@ -934,5 +935,61 @@ code {
 
   .drawer.open {
     transform: translateY(0);
+  }
+}
+
+@media (max-width: 480px) {
+  .login-gate {
+    padding: max(16px, env(safe-area-inset-top, 0px)) 12px max(20px, env(safe-area-inset-bottom, 0px));
+  }
+
+  .login-card {
+    padding: 20px 16px;
+    border-radius: var(--md-sys-shape-corner-lg);
+  }
+
+  .login-header {
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .login-wordmark {
+    font-size: 30px;
+  }
+
+  .login-guide {
+    margin-block: 8px 12px;
+    font-size: 13px;
+    line-height: 1.6;
+  }
+
+  .demo-entry {
+    margin-bottom: 14px;
+  }
+
+  .demo-entry .btn {
+    min-height: 44px;
+    padding-inline: 16px;
+  }
+
+  .demo-divider {
+    margin-top: 12px;
+  }
+
+  .login-card h1 {
+    font-size: 21px;
+  }
+
+  .login-intro {
+    font-size: 13px;
+    margin-bottom: 16px;
+  }
+
+  .login-phone-row {
+    gap: 6px;
+  }
+
+  .login-phone-row .btn {
+    padding: 0 12px;
   }
 }

@@ -403,7 +403,6 @@
       $("#stats-nav").hidden = true;
       if (state.view === "analytics") showView("today");
       state.auth = { ...state.auth, authRequired: true, authenticated: false, identities: [], username: null };
-      renderLoginProviders(state.auth);
       renderCredentials(state.auth);
       showLogin(true);
       throw new Error(data.error || "未登录");
@@ -447,12 +446,175 @@
   };
 
   let _xhsPollTimer = null;
+  let _loginSmsTimer = null;
 
   function stopXhsPoll() {
     if (_xhsPollTimer) {
       clearTimeout(_xhsPollTimer);
       _xhsPollTimer = null;
     }
+  }
+
+  function stopLoginSmsTimer() {
+    if (_loginSmsTimer) {
+      clearInterval(_loginSmsTimer);
+      _loginSmsTimer = null;
+    }
+  }
+
+  function hasQuickAuth(info) {
+    return !!(
+      (Array.isArray(info?.providers) && info.providers.length) ||
+      info?.smsEnabled ||
+      info?.xhsEnabled
+    );
+  }
+
+  function bindProgressiveSmsLogin(slot, onSuccess) {
+    if (!slot) return;
+    let savedPhone = "";
+    let savedMask = "";
+    let challengeId = "";
+
+    function renderStep1(prefill = "") {
+      stopLoginSmsTimer();
+      slot.innerHTML = `<form class="login-sms" data-sms-step="1">
+        <div class="field">
+          <label for="login-sms-phone">手机号</label>
+          <input id="login-sms-phone" data-sms-phone type="tel" inputmode="tel"
+                 value="${escapeHtml(prefill)}" placeholder="输入 11 位大陆手机号" autocomplete="tel" required />
+        </div>
+        <button class="btn primary login-submit" type="submit" data-sms-next>继续</button>
+        <p class="login-feedback" data-sms-msg role="alert"></p>
+      </form>`;
+      const form = $('[data-sms-step="1"]', slot);
+      const phoneInput = $("[data-sms-phone]", form);
+      const nextBtn = $("[data-sms-next]", form);
+      const msgEl = $("[data-sms-msg]", form);
+      form.onsubmit = async (ev) => {
+        ev.preventDefault();
+        const phone = phoneInput.value.trim();
+        if (!phone) return phoneInput.focus();
+        nextBtn.disabled = true;
+        nextBtn.textContent = "发送验证码中…";
+        msgEl.textContent = "";
+        try {
+          const res = await api("/api/auth/sms/send", {
+            method: "POST",
+            body: JSON.stringify({ phone, purpose: "login" }),
+          });
+          if (!form.isConnected) return;
+          savedPhone = phone;
+          savedMask = res.phoneMask || phone;
+          challengeId = res.challengeId;
+          renderStep2(res.cooldownSec || 60);
+        } catch (err) {
+          nextBtn.disabled = false;
+          nextBtn.textContent = "继续";
+          msgEl.style.color = "var(--ember-text)";
+          msgEl.textContent = err.message || "发送失败，请重试";
+        }
+      };
+    }
+
+    function startCooldown(btn, seconds) {
+      stopLoginSmsTimer();
+      let left = Number(seconds) || 60;
+      btn.disabled = true;
+      btn.textContent = `${left}s 后重发`;
+      _loginSmsTimer = setInterval(() => {
+        left -= 1;
+        if (left <= 0) {
+          stopLoginSmsTimer();
+          btn.disabled = $("[data-sms-submit]", slot).disabled;
+          btn.textContent = "重新发送";
+        } else {
+          btn.textContent = `${left}s 后重发`;
+        }
+      }, 1000);
+    }
+
+    function renderStep2(cooldownSec) {
+      slot.innerHTML = `<form class="login-sms" data-sms-step="2">
+        <div class="sms-step-head">
+          <p class="auth-note">验证码已发送至 <b>${escapeHtml(savedMask)}</b></p>
+          <button class="linkish" type="button" data-sms-edit>修改手机号</button>
+        </div>
+        <div class="field">
+          <label for="login-sms-code">短信验证码</label>
+          <div class="login-phone-row">
+            <input id="login-sms-code" data-sms-code type="text" inputmode="numeric" maxlength="8"
+                   placeholder="输入 6 位验证码" autocomplete="one-time-code" required />
+            <button class="btn ghost" type="button" data-sms-resend disabled></button>
+          </div>
+        </div>
+        <button class="btn primary login-submit" type="submit" data-sms-submit>验证并继续</button>
+        <p class="login-feedback" data-sms-msg role="alert"></p>
+      </form>`;
+      const form = $('[data-sms-step="2"]', slot);
+      const codeInput = $("[data-sms-code]", form);
+      const resendBtn = $("[data-sms-resend]", form);
+      const submitBtn = $("[data-sms-submit]", form);
+      const msgEl = $("[data-sms-msg]", form);
+      startCooldown(resendBtn, cooldownSec);
+      codeInput.focus();
+
+      $("[data-sms-edit]", form).onclick = () => {
+        renderStep1(savedPhone);
+        $("#login-sms-phone", slot)?.focus();
+      };
+
+      resendBtn.onclick = async () => {
+        resendBtn.disabled = true;
+        codeInput.disabled = submitBtn.disabled = true;
+        msgEl.textContent = "";
+        try {
+          const res = await api("/api/auth/sms/send", {
+            method: "POST",
+            body: JSON.stringify({ phone: savedPhone, purpose: "login" }),
+          });
+          if (!form.isConnected) return;
+          challengeId = res.challengeId;
+          codeInput.value = "";
+          msgEl.style.color = "var(--ok)";
+          msgEl.textContent = "验证码已重新发送";
+          startCooldown(resendBtn, res.cooldownSec || 60);
+        } catch (err) {
+          resendBtn.disabled = false;
+          msgEl.style.color = "var(--ember-text)";
+          msgEl.textContent = err.message || "发送失败，请重试";
+        } finally {
+          codeInput.disabled = submitBtn.disabled = false;
+          if (form.isConnected) codeInput.focus();
+        }
+      };
+
+      form.onsubmit = async (ev) => {
+        ev.preventDefault();
+        const code = codeInput.value.trim();
+        if (submitBtn.disabled) return;
+        if (!code) return codeInput.focus();
+        submitBtn.disabled = true;
+        resendBtn.disabled = true;
+        msgEl.textContent = "";
+        try {
+          const res = await api("/api/auth/sms/verify", {
+            method: "POST",
+            body: JSON.stringify({ challengeId, phone: savedPhone, code, purpose: "login" }),
+          });
+          stopLoginSmsTimer();
+          await onSuccess(res);
+        } catch (err) {
+          msgEl.style.color = "var(--ember-text)";
+          msgEl.textContent = err.message || "验证失败";
+        } finally {
+          submitBtn.disabled = false;
+          if (!_loginSmsTimer) resendBtn.disabled = false;
+        }
+      };
+    }
+
+    renderStep1();
   }
 
   async function startXhsQrFlow(panel, purpose, onSuccess) {
@@ -679,21 +841,38 @@
       : '<svg viewBox="0 0 24 24"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>';
   }
 
-  function renderCredentials(info, register = false) {
+  function renderCredentials(info, mode = "primary") {
     renderProfileIcon(info);
     const root = $("#credential-panel");
+    const title = $("#login-title");
+    const intro = $("#login-intro");
+    const demoEntry = $("#demo-entry");
+    const footer = $("#login-footer");
+    const ownerLogin = $("#owner-login");
     const pending = info.pendingProvider;
     const open = info.registrationMode === "open";
-    const other = !!(info.providers?.length || info.smsEnabled || info.smsPaused || info.xhsEnabled);
-    $("#login-title").textContent = pending ? "创建新账号" : open ? "登录或注册" : "登录";
-    $("#login-title").classList.toggle("visually-hidden-auth", !!info.passwordEnabled && open && !pending);
-    $(".login-intro").hidden = info.passwordEnabled || !open;
-    $("#login-providers").hidden = !!pending;
-    $("#owner-login").hidden = !!pending || !info.ownerLoginEnabled;
+    const quick = hasQuickAuth(info);
+    const pwEnabled = !!info.passwordEnabled;
     root.replaceChildren();
-    if (!info.passwordEnabled || info.authenticated) return;
+
+    if (info.authenticated) {
+      stopXhsPoll();
+      stopLoginSmsTimer();
+      renderLoginProviders(info, false);
+      return;
+    }
+
     if (pending) {
-      root.innerHTML = `<p class="auth-note">这个${escapeHtml(IDENTITY_LABELS[pending])}身份还没有关联账号。已有账号？请返回登录，再从「账号」页绑定，以保留原来的训练记录。</p>
+      stopXhsPoll();
+      stopLoginSmsTimer();
+      title.textContent = "创建新账号";
+      title.classList.remove("visually-hidden-auth");
+      if (intro) intro.hidden = true;
+      if (demoEntry) demoEntry.hidden = true;
+      if (footer) footer.hidden = true;
+      if (ownerLogin) ownerLogin.hidden = true;
+      renderLoginProviders(info, false);
+      root.innerHTML = `<p class="auth-note">这个${escapeHtml(IDENTITY_LABELS[pending] || pending)}身份还没有关联账号。已有账号？请返回登录，再从「账号」页绑定，以保留原来的训练记录。</p>
         ${open ? accountForm(nameField("", true, true), "创建账号并登录") : '<p>当前暂未开放注册</p>'}
         <button type="button" class="btn ghost login-submit" id="cancel-signup">返回登录已有账号</button>`;
       if (open) wireForm(root, async data => {
@@ -706,27 +885,61 @@
       };
       return;
     }
-    root.innerHTML = `${open ? `<div class="auth-switch" role="group" aria-label="账号入口">
-        <button type="button" aria-pressed="${!register}">登录</button>
-        <button type="button" aria-pressed="${register}">注册</button>
-      </div>` : ""}
-      ${accountForm(nameField("", register) + (register ? newSecrets("密码") : secretField("password","密码",true)),
+
+    if (demoEntry) demoEntry.hidden = false;
+    if (footer) footer.hidden = false;
+    if (ownerLogin) ownerLogin.hidden = !info.ownerLoginEnabled;
+
+    const effectiveMode = mode === "primary" && !quick && pwEnabled ? "password-login" : mode;
+
+    if (effectiveMode === "primary") {
+      title.textContent = open ? "登录或注册" : "登录";
+      title.classList.remove("visually-hidden-auth");
+      if (intro) {
+        intro.hidden = !open;
+        intro.textContent = pwEnabled ? "新用户验证后，请确认创建账号" : "新用户验证后自动创建账号";
+      }
+      renderLoginProviders(info, true);
+      if (pwEnabled) {
+        root.innerHTML = `<div class="auth-secondary-entry">
+          <button class="linkish" type="button" id="use-password-login">使用用户名密码登录</button>
+        </div>`;
+        $("#use-password-login", root).onclick = () => {
+          renderCredentials(info, "password-login");
+          $(".account-form input", root)?.focus();
+        };
+      }
+      return;
+    }
+
+    if (!pwEnabled) {
+      renderLoginProviders(info, true);
+      return;
+    }
+
+    const register = effectiveMode === "password-register" && open;
+    title.textContent = register ? "用用户名注册" : "用户名密码登录";
+    title.classList.remove("visually-hidden-auth");
+    if (intro) intro.hidden = true;
+    renderLoginProviders(info, false);
+    root.innerHTML = `${quick ? '<button class="linkish auth-back" type="button" id="back-to-primary">← 返回其他登录方式</button>' : ""}
+      ${accountForm(nameField("", register) + (register ? newSecrets("密码") : secretField("password", "密码", true)),
                      register ? "注册并登录" : "登录")}
-      <div class="auth-links"><a href="/about.html">了解 DailyFit</a>
+      <div class="auth-links">
+        ${open ? `<button class="linkish" type="button" id="toggle-password-mode">${register ? "已有账号？返回登录" : "还没有账号？用用户名注册"}</button>` : "<span></span>"}
         ${register ? "" : '<button class="linkish" type="button" id="forgot-password">忘记密码？</button>'}
       </div>
-      <p class="auth-note" id="recover-help" hidden>请用已绑定的手机号或第三方账号登录，再到「账号」页重置密码。仅设置了密码的账号暂时无法自助找回。</p>
-      ${other ? '<div class="auth-divider">其他方式</div>' : ""}`;
-    $$(".auth-switch button", root).forEach((b, i) => b.onclick = () => {
-      if (register !== !!i) {
-        stopXhsPoll();
-        renderLoginProviders(info);
-        renderCredentials(info, !!i);
-        $(".account-form input", root).focus();
-      }
+      <p class="auth-note" id="recover-help" hidden>请用已绑定的手机号或第三方账号登录，再到「账号」页重置密码。仅设置了密码的账号暂时无法自助找回。</p>`;
+    $("#back-to-primary", root)?.addEventListener("click", () => {
+      renderCredentials(info, "primary");
+      $("#login-title")?.focus();
     });
-    $("#forgot-password")?.addEventListener("click", () => {
-      const p = $("#recover-help");
+    $("#toggle-password-mode", root)?.addEventListener("click", () => {
+      renderCredentials(info, register ? "password-login" : "password-register");
+      $(".account-form input", root)?.focus();
+    });
+    $("#forgot-password", root)?.addEventListener("click", () => {
+      const p = $("#recover-help", root);
       p.hidden = !p.hidden;
     });
     wireForm(root, async data => {
@@ -907,10 +1120,17 @@
   }
 
 
-  function renderLoginProviders(authInfo) {
-    $("#owner-login").hidden = !authInfo?.ownerLoginEnabled;
+  function renderLoginProviders(authInfo, show = true) {
+    stopXhsPoll();
+    stopLoginSmsTimer();
     const box = $("#login-providers");
     if (!box) return;
+    if (!show) {
+      box.hidden = true;
+      box.classList.remove("show");
+      box.replaceChildren();
+      return;
+    }
     const list = Array.isArray(authInfo?.providers) ? authInfo.providers : [];
     const xhs = !!authInfo?.xhsEnabled;
     const sms = !!authInfo?.smsEnabled;
@@ -918,9 +1138,10 @@
     if (!list.length && !xhs && !sms && !smsPaused) {
       box.innerHTML = "";
       box.classList.remove("show");
+      box.hidden = true;
       return;
     }
-    const parts = list.map((provider) => {
+    const oauthBtns = list.map((provider) => {
       const name = IDENTITY_LABELS[provider.id];
       const label = name
         ? `使用 ${name}${provider.id === "wechat" ? "扫码" : ""} 继续`
@@ -928,36 +1149,36 @@
       return `<a class="btn ghost login-provider" href="${escapeHtml(provider.href || "#")}">${escapeHtml(label)}</a>`;
     });
     if (xhs) {
-      parts.push(`<button class="btn ghost login-provider" type="button" id="login-xhs-btn">使用小红书扫码继续</button><div id="login-xhs-panel" hidden></div>`);
+      oauthBtns.push(`<button class="btn ghost login-provider" type="button" id="login-xhs-btn">使用小红书扫码继续</button>`);
     }
+    const parts = [];
     if (sms) {
-      parts.push(`<form class="login-sms" data-sms-form>
-        <div class="field"><label for="login-sms-phone">手机号验证码</label>
-          <div class="login-phone-row"><input id="login-sms-phone" data-sms-phone type="tel" inputmode="tel" placeholder="11 位大陆手机号" autocomplete="tel" />
-          <button class="btn ghost" type="button" data-sms-send>获取验证码</button></div>
-        </div>
-        <div class="field"><input data-sms-code type="text" inputmode="numeric" maxlength="8" aria-label="短信验证码" placeholder="输入短信验证码" autocomplete="one-time-code" /></div>
-        <button class="btn primary login-submit" type="submit" data-sms-submit>验证并继续</button>
-        <p class="login-feedback" data-sms-msg role="alert"></p>
-      </form>`);
+      parts.push(`<div id="login-sms-slot"></div>`);
     } else if (smsPaused) {
-      parts.push(`<p class="hint" style="margin:6px 0">短信验证码当前已暂停，请使用其他登录方式。</p>`);
+      parts.push(`<p class="auth-note">短信验证码当前已暂停，请使用其他登录方式。</p>`);
+    }
+    if ((sms || smsPaused) && oauthBtns.length) {
+      parts.push(`<div class="auth-divider">或</div>`);
+    }
+    if (oauthBtns.length) {
+      parts.push(`<div class="login-oauth-grid">${oauthBtns.join("")}</div>`);
+      if (xhs) parts.push(`<div id="login-xhs-panel" hidden></div>`);
     }
     box.innerHTML = parts.join("");
+    box.hidden = false;
     box.classList.add("show");
     if (xhs) {
       $("#login-xhs-btn", box).onclick = () =>
         startXhsQrFlow($("#login-xhs-panel", box), "login", checkAuthAndLoad);
     }
     if (sms) {
-      bindSmsWidget(box, "login", checkAuthAndLoad);
+      bindProgressiveSmsLogin($("#login-sms-slot", box), checkAuthAndLoad);
     }
   }
 
   async function checkAuthAndLoad() {
     try {
       state.auth = await api("/api/auth/status");
-      renderLoginProviders(state.auth);
       renderCredentials(state.auth);
       $("#login-gate").classList.remove("pending");
       if (state.auth.authRequired && !state.auth.authenticated) {
