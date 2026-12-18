@@ -6,9 +6,9 @@
 
 Organize YouTube and Bilibili workouts into a personal training plan, check off each session, and see your progress build over time.
 
-[**Try DailyFit online →**](https://dailyfit.cc) · [简体中文](README.zh-CN.md) · [Report an issue](https://github.com/liangnuanhui/dailyfit/issues)
+[**Try DailyFit online →**](https://dailyfit.cc/?utm_source=github) · [简体中文](README.zh-CN.md) · [Report an issue](https://github.com/liangnuanhui/dailyfit/issues)
 
-[![Live site](https://img.shields.io/badge/live-dailyfit.cc-235c3a?style=flat-square&logo=googlechrome&logoColor=white)](https://dailyfit.cc)
+[![Live site](https://img.shields.io/badge/live-dailyfit.cc-235c3a?style=flat-square&logo=googlechrome&logoColor=white)](https://dailyfit.cc/?utm_source=github)
 [![GitHub stars](https://img.shields.io/github/stars/liangnuanhui/dailyfit?style=flat-square)](https://github.com/liangnuanhui/dailyfit/stargazers)
 [![GitHub issues](https://img.shields.io/github/issues/liangnuanhui/dailyfit?style=flat-square)](https://github.com/liangnuanhui/dailyfit/issues)
 
@@ -19,7 +19,7 @@ Organize YouTube and Bilibili workouts into a personal training plan, check off 
 
 </div>
 
-[Weekly planner (中文)](https://dailyfit.cc/week.html) · [Bilibili guide](https://dailyfit.cc/bilibili.html) · [YouTube guide](https://dailyfit.cc/youtube.html) · [Workout review](https://dailyfit.cc/review.html)
+[Weekly planner (中文)](https://dailyfit.cc/week.html?utm_source=github) · [Bilibili guide](https://dailyfit.cc/bilibili.html?utm_source=github) · [YouTube guide](https://dailyfit.cc/youtube.html?utm_source=github) · [Workout review](https://dailyfit.cc/review.html?utm_source=github)
 
 ## Why DailyFit?
 
@@ -59,7 +59,7 @@ DailyFit turns that collection into a plan for today.
 
 ## A note on language
 
-The app currently uses Simplified Chinese. To explore a sample plan without signing in, open [DailyFit](https://dailyfit.cc/) and choose **先逛逛，免登录体验**. Use **片库** for your library, **计划** for your calendar, and **回顾** for progress.
+The app currently uses Simplified Chinese. To explore a sample plan without signing in, open [DailyFit](https://dailyfit.cc/?utm_source=github) and choose **先逛逛，免登录体验**. Use **片库** for your library, **计划** for your calendar, and **回顾** for progress.
 
 ## Run locally
 
@@ -90,7 +90,7 @@ Please keep personal account details and workout data out of public issues.
 
 ## Links
 
-- **Live app:** <https://dailyfit.cc>
+- **Live app:** <https://dailyfit.cc/?utm_source=github>
 - **中文说明:** [README.zh-CN.md](README.zh-CN.md)
 - **Issues and feature requests:** <https://github.com/liangnuanhui/dailyfit/issues>
 

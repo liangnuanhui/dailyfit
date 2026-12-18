@@ -6,9 +6,9 @@
 
 整理 YouTube 和 B 站的跟练视频，安排自己的训练计划，记录每次完成，慢慢看到坚持带来的变化。
 
-[**在线体验 DailyFit →**](https://dailyfit.cc) · [English](README.md) · [反馈问题](https://github.com/liangnuanhui/dailyfit/issues)
+[**在线体验 DailyFit →**](https://dailyfit.cc/?utm_source=github) · [English](README.md) · [反馈问题](https://github.com/liangnuanhui/dailyfit/issues)
 
-[![在线体验](https://img.shields.io/badge/在线体验-dailyfit.cc-235c3a?style=flat-square&logo=googlechrome&logoColor=white)](https://dailyfit.cc)
+[![在线体验](https://img.shields.io/badge/在线体验-dailyfit.cc-235c3a?style=flat-square&logo=googlechrome&logoColor=white)](https://dailyfit.cc/?utm_source=github)
 [![GitHub stars](https://img.shields.io/github/stars/liangnuanhui/dailyfit?style=flat-square)](https://github.com/liangnuanhui/dailyfit/stargazers)
 [![GitHub issues](https://img.shields.io/github/issues/liangnuanhui/dailyfit?style=flat-square)](https://github.com/liangnuanhui/dailyfit/issues)
 
@@ -19,7 +19,7 @@
 
 </div>
 
-[一周跟练课表模板](https://dailyfit.cc/week.html) · [B 站视频导入](https://dailyfit.cc/bilibili.html) · [YouTube 排课](https://dailyfit.cc/youtube.html) · [打卡与周回顾](https://dailyfit.cc/review.html)
+[一周跟练课表模板](https://dailyfit.cc/week.html?utm_source=github) · [B 站视频导入](https://dailyfit.cc/bilibili.html?utm_source=github) · [YouTube 排课](https://dailyfit.cc/youtube.html?utm_source=github) · [打卡与周回顾](https://dailyfit.cc/review.html?utm_source=github)
 
 ## 为什么做 DailyFit？
 
@@ -66,7 +66,7 @@ DailyFit 想做的事很简单：让你的收藏，变成今天可以直接开�
 
 ## 相关链接
 
-- **在线使用：** <https://dailyfit.cc>
+- **在线使用：** <https://dailyfit.cc/?utm_source=github>
 - **English:** [README.md](README.md)
 - **问题与功能建议：** <https://github.com/liangnuanhui/dailyfit/issues>
 
@@ -74,7 +74,7 @@ DailyFit 想做的事很简单：让你的收藏，变成今天可以直接开�
 
 ## 本地运行
 
-想先看看示例计划，可以打开 [DailyFit](https://dailyfit.cc/) 选择「先逛逛，免登录体验」。要在本机运行，请安装 Python 3.14，在项目根目录执行以下命令。
+想先看看示例计划，可以打开 [DailyFit](https://dailyfit.cc/?utm_source=github) 选择「先逛逛，免登录体验」。要在本机运行，请安装 Python 3.14，在项目根目录执行以下命令。
 
 ```bash
 python3.14 -m venv .venv
