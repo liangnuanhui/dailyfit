@@ -1,12 +1,12 @@
-/* DailyFit Share Card Modal — Desktop, iPad & Mobile Responsive Styles */
+/* DailyFit Share Card Modal — Light & Dark Theme Native + Desktop/iPad/Mobile Responsive */
 
 .dfs-overlay {
   position: fixed;
   inset: 0;
   z-index: 1200;
-  background: rgba(6, 10, 15, 0.78);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: rgba(8, 12, 16, 0.62);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -22,11 +22,11 @@
 .dfs-modal {
   width: min(1040px, 100%);
   max-height: min(880px, 92dvh);
-  background: var(--panel, #12171e);
-  color: var(--text, #f1f5f9);
-  border: 1px solid var(--line-strong, rgba(255, 255, 255, 0.12));
+  background: var(--bg-card);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
   border-radius: 22px;
-  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+  box-shadow: var(--shadow, 0 24px 72px rgba(0, 0, 0, 0.35));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -42,7 +42,8 @@
   justify-content: space-between;
   gap: 12px;
   padding: 16px 22px;
-  border-bottom: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+  background: var(--bg-card);
+  border-bottom: 1px solid var(--line);
   flex-shrink: 0;
 }
 
@@ -59,32 +60,33 @@
   font-size: 17px;
   font-weight: 700;
   letter-spacing: -0.01em;
+  color: var(--text);
 }
 
 .dfs-header-sub {
   font-size: 12px;
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
 }
 
 .dfs-close {
   width: 36px;
   height: 36px;
   border-radius: 10px;
-  border: 1px solid var(--line, rgba(255, 255, 255, 0.1));
-  background: transparent;
-  color: var(--muted, #94a3b8);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-elev);
+  color: var(--text);
   font-size: 16px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  transition: background 0.15s, color 0.15s;
+  transition: background 0.15s, border-color 0.15s;
 }
 
 .dfs-close:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text, #fff);
+  background: var(--bg-soft);
+  border-color: var(--muted);
 }
 
 /* Desktop & iPad Landscape: 2-column split */
@@ -97,7 +99,9 @@
 }
 
 .dfs-stage {
-  background: radial-gradient(circle at 50% 35%, rgba(198, 255, 61, 0.06), rgba(0, 0, 0, 0.35));
+  background:
+    radial-gradient(circle at 50% 35%, rgb(var(--accent-rgb) / 8%), transparent 70%),
+    var(--bg-elev);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -121,16 +125,16 @@
   width: auto;
   height: auto;
   border-radius: 14px;
-  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.24), 0 0 0 1px var(--line);
   display: block;
 }
 
 .dfs-panel {
-  border-left: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+  border-left: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: var(--bg-soft, rgba(255, 255, 255, 0.02));
+  background: var(--bg-soft);
 }
 
 .dfs-panel-scroll {
@@ -155,30 +159,46 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dfs-label-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .dfs-label {
   font-size: 12px;
   font-weight: 600;
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
   letter-spacing: 0.02em;
 }
 
 .dfs-mini-btn {
-  border: 1px solid var(--line, rgba(255, 255, 255, 0.12));
-  background: rgba(255, 255, 255, 0.04);
-  color: var(--acid, #c6ff3d);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-card);
+  color: var(--acid);
   font-size: 12px;
   font-weight: 600;
-  padding: 4px 10px;
+  padding: 5px 10px;
   border-radius: 999px;
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s;
 }
 
 .dfs-mini-btn:hover {
-  background: rgba(198, 255, 61, 0.12);
-  border-color: rgba(198, 255, 61, 0.35);
+  background: var(--acid-dim);
+  border-color: rgb(var(--accent-rgb) / 45%);
+}
+
+.dfs-mini-btn.is-active {
+  background: var(--acid);
+  color: var(--cta-text);
+  border-color: transparent;
 }
 
 /* Segmented Controls */
@@ -186,10 +206,10 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
-  background: rgba(0, 0, 0, 0.26);
+  background: var(--bg-elev);
   padding: 4px;
   border-radius: 12px;
-  border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+  border: 1px solid var(--line);
 }
 
 .dfs-seg--3 {
@@ -199,7 +219,7 @@
 .dfs-seg-btn {
   border: 0;
   background: transparent;
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
   padding: 9px 8px;
   min-height: 40px;
   border-radius: 9px;
@@ -213,19 +233,23 @@
   transition: background 0.15s, color 0.15s;
 }
 
+.dfs-seg-btn:hover:not(.is-active) {
+  color: var(--text);
+}
+
 .dfs-seg-btn small {
   font-size: 11px;
   font-weight: 500;
-  opacity: 0.72;
+  opacity: 0.78;
 }
 
 .dfs-seg-btn.is-active {
-  background: var(--acid, #c6ff3d);
-  color: #0b1015;
+  background: var(--acid);
+  color: var(--cta-text);
 }
 
 .dfs-seg-btn.is-active small {
-  opacity: 0.8;
+  opacity: 0.88;
 }
 
 /* Photo Background Picker Strip */
@@ -243,7 +267,6 @@
   scrollbar-width: thin;
 }
 
-.dfs-bg-upload,
 .dfs-bg-thumb {
   flex: 0 0 66px;
   height: 86px;
@@ -254,32 +277,13 @@
   scroll-snap-align: start;
   border: 2px solid transparent;
   padding: 0;
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--bg-elev);
   transition: transform 0.15s, border-color 0.15s;
 }
 
-.dfs-bg-upload {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  border: 1.5px dashed rgba(255, 255, 255, 0.25);
-  color: var(--text, #e2e8f0);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.dfs-bg-upload-ico {
-  font-size: 20px;
-  line-height: 1;
-  color: var(--acid, #c6ff3d);
-}
-
-.dfs-bg-upload.is-active,
 .dfs-bg-thumb.is-active {
-  border-color: var(--acid, #c6ff3d);
-  box-shadow: 0 0 0 2px rgba(198, 255, 61, 0.22);
+  border-color: var(--acid);
+  box-shadow: 0 0 0 2px rgb(var(--accent-rgb) / 25%);
 }
 
 .dfs-bg-thumb img {
@@ -312,8 +316,8 @@
   gap: 8px;
   padding: 8px 10px;
   border-radius: 10px;
-  background: rgba(198, 255, 61, 0.09);
-  border: 1px solid rgba(198, 255, 61, 0.25);
+  background: var(--acid-dim);
+  border: 1px solid rgb(var(--accent-rgb) / 35%);
 }
 
 .dfs-custom-bar[hidden] {
@@ -322,7 +326,8 @@
 
 .dfs-custom-tag {
   font-size: 11px;
-  color: var(--acid, #c6ff3d);
+  color: var(--acid);
+  font-weight: 500;
   line-height: 1.35;
 }
 
@@ -335,13 +340,13 @@
 
 .dfs-slider-label {
   font-size: 12px;
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
   white-space: nowrap;
 }
 
 .dfs-slider-row input[type="range"] {
   flex: 1;
-  accent-color: var(--acid, #c6ff3d);
+  accent-color: var(--acid);
   height: 24px;
   cursor: pointer;
 }
@@ -349,7 +354,7 @@
 .dfs-slider-val {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-  color: var(--text, #e2e8f0);
+  color: var(--text);
   min-width: 34px;
   text-align: right;
 }
@@ -360,16 +365,16 @@
   min-height: 42px;
   padding: 9px 12px;
   border-radius: 10px;
-  border: 1px solid var(--line-strong, rgba(255, 255, 255, 0.14));
-  background: rgba(0, 0, 0, 0.25);
-  color: var(--text, #f8fafc);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-card);
+  color: var(--text);
   font-size: 14px;
   outline: none;
   transition: border-color 0.15s;
 }
 
 .dfs-input:focus {
-  border-color: var(--acid, #c6ff3d);
+  border-color: var(--acid);
 }
 
 /* Element Toggle Chips */
@@ -383,9 +388,9 @@
   min-height: 36px;
   padding: 6px 12px;
   border-radius: 999px;
-  border: 1px solid var(--line, rgba(255, 255, 255, 0.12));
-  background: rgba(255, 255, 255, 0.04);
-  color: var(--muted, #94a3b8);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-card);
+  color: var(--muted);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
@@ -393,9 +398,9 @@
 }
 
 .dfs-chip.is-on {
-  background: rgba(198, 255, 61, 0.14);
-  border-color: rgba(198, 255, 61, 0.42);
-  color: var(--acid, #c6ff3d);
+  background: var(--acid-dim);
+  border-color: rgb(var(--accent-rgb) / 45%);
+  color: var(--acid);
 }
 
 /* Pinned Bottom Action Bar */
@@ -403,8 +408,8 @@
   display: flex;
   gap: 8px;
   padding: 14px 20px;
-  border-top: 1px solid var(--line, rgba(255, 255, 255, 0.08));
-  background: var(--panel, #12171e);
+  border-top: 1px solid var(--line);
+  background: var(--bg-card);
   flex-shrink: 0;
 }
 
@@ -413,10 +418,10 @@
   padding: 10px 14px;
   border-radius: 12px;
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
   border: 1px solid transparent;
-  transition: transform 0.1s, opacity 0.15s, background 0.15s;
+  transition: transform 0.1s, opacity 0.15s, background 0.15s, border-color 0.15s;
   white-space: nowrap;
 }
 
@@ -426,19 +431,24 @@
 
 .dfs-btn--primary {
   flex: 1.4;
-  background: var(--acid, #c6ff3d);
-  color: #0b1015;
+  background: var(--acid);
+  color: var(--cta-text);
+}
+
+.dfs-btn--primary:hover {
+  filter: brightness(1.05);
 }
 
 .dfs-btn--ghost {
   flex: 1;
-  background: rgba(255, 255, 255, 0.06);
-  border-color: var(--line-strong, rgba(255, 255, 255, 0.14));
-  color: var(--text, #f8fafc);
+  background: var(--bg-elev);
+  border-color: var(--line-strong);
+  color: var(--text);
 }
 
 .dfs-btn--ghost:hover {
-  background: rgba(255, 255, 255, 0.11);
+  background: var(--bg-soft);
+  border-color: var(--muted);
 }
 
 /* =====================================================================
@@ -492,6 +502,7 @@
     display: flex;
     justify-content: center;
     padding: 8px 0 2px;
+    background: var(--bg-card);
     flex-shrink: 0;
   }
 
@@ -499,7 +510,7 @@
     width: 38px;
     height: 4px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.22);
+    background: var(--line-strong);
   }
 
   .dfs-header {
@@ -522,7 +533,7 @@
     min-height: 220px;
     max-height: 340px;
     padding: 12px 16px;
-    border-bottom: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+    border-bottom: 1px solid var(--line);
   }
 
   .dfs-panel {
@@ -541,7 +552,6 @@
     font-size: 13px;
   }
 
-  .dfs-bg-upload,
   .dfs-bg-thumb {
     flex: 0 0 64px;
     height: 82px;

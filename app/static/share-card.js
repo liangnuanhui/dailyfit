@@ -836,7 +836,7 @@
     ctx.fillStyle = P.muted;
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
-    ctx.fillText('dailyfit.cc  ·  ' + W + '×' + H, W - padX, centerY + 1);
+    ctx.fillText('dailyfit.cc', W - padX, centerY + 1);
     ctx.restore();
   }
 
@@ -943,15 +943,16 @@
 
               '<div class="dfs-group dfs-photo-box" id="dfs-photo-box">' +
                 '<div class="dfs-label-row">' +
-                  '<span class="dfs-label">背景图（10 张精选 / 本地上传）</span>' +
-                  '<button type="button" class="dfs-mini-btn" id="dfs-bg-random">🎲 随机换一张</button>' +
+                  '<span class="dfs-label">背景图（10 张精选）</span>' +
+                  '<div class="dfs-label-actions">' +
+                    '<label class="dfs-mini-btn" id="dfs-bg-upload-label" title="上传本地照片作为背景">' +
+                      '<input type="file" id="dfs-photo-input" accept="image/*" hidden />' +
+                      '<span>📷 上传照片</span>' +
+                    '</label>' +
+                    '<button type="button" class="dfs-mini-btn" id="dfs-bg-random">🎲 随机</button>' +
+                  '</div>' +
                 '</div>' +
                 '<div class="dfs-bg-strip" id="dfs-bg-strip">' +
-                  '<label class="dfs-bg-upload" id="dfs-bg-upload-label" title="上传本地照片作为背景">' +
-                    '<input type="file" id="dfs-photo-input" accept="image/*" hidden />' +
-                    '<span class="dfs-bg-upload-ico">＋</span>' +
-                    '<span>上传照片</span>' +
-                  '</label>' +
                   presetsHtml +
                 '</div>' +
                 '<div class="dfs-custom-bar" id="dfs-custom-bar" hidden>' +
