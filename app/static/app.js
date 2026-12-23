@@ -952,7 +952,11 @@
   }
 
   function avatarImage(info) {
-    if (info.avatar) return `<img class="profile-avatar" src="data:image/jpeg;base64,${info.avatar}" alt="个人头像">`;
+    return `<img class="profile-avatar" src="${avatarSource(info)}" alt="${info.avatar ? "个人头像" : "默认杠铃头像"}">`;
+  }
+
+  function avatarSource(info) {
+    if (info.avatar) return `data:image/jpeg;base64,${info.avatar}`;
     // 每种配色搭配不同的运动轨迹。杠铃沿用侧栏的矢量标志。
     const designs = [
       ["#d6f34a", "#1b2513", -23, '<path d="M6 14h4m-3-3h5M20 23h5m-3-3h4"/>'],
@@ -963,11 +967,12 @@
       ["#ffca49", "#392913", -15, '<path d="M5 12l3-4 1 2 4-5m6 22 4-5 1 2 3-4"/>'],
     ];
     const [bg, ink, angle, marks] = designs[info.avatarStyle] || designs[0];
-    return `<svg class="profile-avatar" viewBox="0 0 32 32" role="img" aria-label="默认杠铃头像" style="color:${ink}">
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 32 32" color="${ink}">
       <circle cx="16" cy="16" r="16" fill="${bg}"/>
       <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" opacity=".7">${marks}</g>
-      <use href="#dailyfit-bar" transform="rotate(${angle} 16 16)"/>
+      <g fill="currentColor" transform="rotate(${angle} 16 16)">${$("#dailyfit-bar").innerHTML}</g>
     </svg>`;
+    return `data:image/svg+xml,${encodeURIComponent(svg)}`;
   }
 
   function wireAvatar(root, refreshAccount) {
@@ -2419,6 +2424,7 @@
       streakDays,
       muscles,
       nickname: state.auth?.username || "",
+      avatarSrc: state.auth?.authenticated && state.auth.username ? avatarSource(state.auth) : "",
     };
   }
 
@@ -4912,7 +4918,7 @@
 
   function renderAccount() {
     renderProfileIcon(state.auth);
-    const authInfo = { ...state.auth, ...(state.data?.auth || {}) };
+    const authInfo = { ...state.data?.auth, ...state.auth };
     const identities = Array.isArray(state.auth?.identities) ? state.auth.identities : [];
     const boundProviders = new Set(identities.map((i) => i.provider));
     const bindableOauth = (state.auth?.providers || []).filter((p) => !boundProviders.has(p.id));

@@ -481,10 +481,21 @@
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
       var nickText = "@" + data.nickname;
+      var centerY = cursorY + (isSquare ? 26 : 30);
+      var label = truncateWithEllipsis(ctx, nickText, contentW * 0.3 - (opts.avatar ? 60 : 0));
+      if (opts.avatar) {
+        var centerX = W - padX - ctx.measureText(label).width - 36;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(centerX, centerY, 24, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.drawImage(opts.avatar, centerX - 24, centerY - 24, 48, 48);
+        ctx.restore();
+      }
       ctx.fillText(
-        truncateWithEllipsis(ctx, nickText, contentW * 0.3),
+        label,
         W - padX,
-        cursorY + (isSquare ? 26 : 30)
+        centerY
       );
     }
     ctx.restore();
@@ -964,7 +975,7 @@
     }
 
     var nickToggle = createToggle(
-      "显示昵称",
+      payload?.avatarSrc ? "显示头像和昵称" : "显示昵称",
       data.nickname ? "@" + data.nickname : "未设置昵称",
       state.showNickname,
       !data.nickname,
@@ -1057,6 +1068,7 @@
 
       renderShareCanvas(data, {
         canvas: previewCanvas,
+        avatar: avatar,
         aspect: state.aspect,
         theme: state.theme,
         showNickname: state.showNickname,
@@ -1180,6 +1192,19 @@
     });
     document.addEventListener("keydown", onKeyDown);
 
+    var avatar = null;
+    if (data.nickname && payload?.avatarSrc) {
+      var picture = new Image();
+      var exportButtons = [saveBtn, copyBtn, shareBtn].filter(Boolean);
+      exportButtons.forEach(function (button) { button.disabled = true; });
+      picture.onload = picture.onerror = function () {
+        if (!backdrop.parentNode) return;
+        if (picture.naturalWidth) avatar = picture;
+        exportButtons.forEach(function (button) { button.disabled = false; });
+        syncControlsAndRender();
+      };
+      picture.src = payload.avatarSrc;
+    }
     document.body.appendChild(backdrop);
     document.body.style.overflow = "hidden";
     syncControlsAndRender();
