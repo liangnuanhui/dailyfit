@@ -973,23 +973,28 @@
   function wireAvatar(root, refreshAccount) {
     const file = $("#avatar-file", root);
     const preview = $("#avatar-preview", root);
-    const save = $("#avatar-save", root);
-    const cancel = $("#avatar-cancel", root);
     const reset = $("#avatar-reset", root);
     const pick = $("#avatar-pick", root);
     const error = $("#avatar-error", root);
+    const idleLabel = pick.textContent;
+    let uploading = false;
+    function setBusy(busy) {
+      uploading = busy;
+      file.disabled = pick.disabled = busy;
+      if (reset) reset.disabled = busy;
+      pick.textContent = busy ? "正在保存…" : idleLabel;
+    }
     function clear() {
       file.value = "";
       preview.replaceChildren();
       preview.hidden = true;
       $("#avatar-current", root).hidden = false;
-      save.hidden = cancel.hidden = true;
       if (reset) reset.hidden = false;
       error.textContent = "";
     }
-    pick.onclick = () => file.click();
-    cancel.onclick = clear;
+    pick.onclick = () => { if (!uploading) file.click(); };
     file.onchange = () => {
+      if (uploading) return;
       const picture = file.files[0];
       if (!picture) return;
       error.textContent = "";
@@ -1004,7 +1009,7 @@
       const url = URL.createObjectURL(picture);
       img.onload = img.onerror = () => {
         URL.revokeObjectURL(url);
-        if (file.files[0] !== picture) return;
+        if (file.files[0] !== picture || uploading) return;
         if (!img.naturalWidth) {
           clear();
           error.textContent = "无法读取这张图片，请换一张";
@@ -1012,28 +1017,39 @@
         }
         preview.replaceChildren(img);
         $("#avatar-current", root).hidden = true;
-        preview.hidden = save.hidden = cancel.hidden = false;
+        preview.hidden = false;
         if (reset) reset.hidden = true;
+        update(picture);
       };
       img.src = url;
     };
     async function update(picture) {
-      const buttons = $$("button", $(".avatar-tools", root));
-      buttons.forEach(b => b.disabled = true);
+      setBusy(true);
       try {
-        if (picture) await api("/api/auth/avatar", {
+        await api("/api/auth/avatar", {
           method:"POST", body:picture, headers:{"Content-Type":"application/octet-stream"},
         });
-        else await authPost("avatar/reset");
-        await refreshAccount(picture ? "头像已更新" : "已恢复默认头像");
+        await refreshAccount("头像已更新");
+      } catch (e) {
+        clear();
+        error.textContent = e.message;
+      } finally {
+        setBusy(false);
+      }
+    }
+    if (reset) reset.onclick = async () => {
+      if (uploading) return;
+      error.textContent = "";
+      setBusy(true);
+      try {
+        await authPost("avatar/reset");
+        await refreshAccount("已恢复默认头像");
       } catch (e) {
         error.textContent = e.message;
       } finally {
-        buttons.forEach(b => b.disabled = false);
+        setBusy(false);
       }
-    }
-    save.onclick = () => { if (file.files[0]) update(file.files[0]); };
-    if (reset) reset.onclick = () => update(null);
+    };
   }
 
 
@@ -1049,9 +1065,7 @@
             <strong class="profile-name">${escapeHtml(name)}</strong>
             <div class="avatar-tools">
               <input hidden type="file" id="avatar-file" accept="image/jpeg,image/png,image/webp">
-              <button class="linkish" id="avatar-pick">更换头像</button>
-              <button class="linkish" id="avatar-save" hidden>保存头像</button>
-              <button class="linkish" id="avatar-cancel" hidden>取消</button>
+              <button class="linkish" id="avatar-pick">${info.avatar ? "更换头像" : "上传头像"}</button>
               ${info.avatar ? '<button class="linkish" id="avatar-reset">恢复默认</button>' : ""}
             </div>
             <small>JPG、PNG 或 WebP，最大 5 MB</small>

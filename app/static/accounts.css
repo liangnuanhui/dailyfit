@@ -81,7 +81,7 @@
 .profile-info small { color: var(--faint); font-size: 12px; }
 .avatar-tools { display: flex; flex-wrap: wrap; column-gap: 14px; }
 .avatar-tools .linkish { color: var(--acid); text-decoration: none; min-height: 32px; font-size: 14px; }
-#avatar-cancel, #avatar-reset { color: var(--muted); }
+#avatar-reset { color: var(--muted); }
 #avatar-current[hidden], #avatar-preview[hidden] { display: none; }
 .account-profile .profile-header + p + p { margin: 16px 0 0; }
 .account-profile .profile-header ~ .profile-row { border-top: 1px solid var(--line); padding-top: 18px; margin-top: 18px; }
