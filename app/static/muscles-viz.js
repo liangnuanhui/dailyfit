@@ -855,10 +855,177 @@
     return card;
   }
 
+  function drawMuscleCanvas(ctx, opts) {
+    if (!ctx) return false;
+    var o = opts || {};
+    var x = Number(o.x) || 0;
+    var y = Number(o.y) || 0;
+    var w = Number(o.width) || 210;
+    var h = Number(o.height) || 198;
+    var theme = o.theme === 'light' ? 'light' : (o.theme === 'photo' ? 'photo' : 'dark');
+    var showLabels = Boolean(o.showLabels);
+    var fullBodyFallback = o.fullBodyFallback !== false;
+
+    var weights = normalizeMuscleWeights(o.muscles);
+    var hasActive = false;
+    for (var k in weights) {
+      if (Object.prototype.hasOwnProperty.call(weights, k) && weights[k] > 0) {
+        hasActive = true;
+        break;
+      }
+    }
+    if (!hasActive && fullBodyFallback) {
+      for (var m = 0; m < MUSCLE_IDS.length; m++) {
+        weights[MUSCLE_IDS[m]] = 0.56;
+      }
+    }
+
+    var palette = theme === 'light'
+      ? {
+          outlineFill: 'rgba(15, 23, 42, 0.045)',
+          outlineStroke: 'rgba(15, 23, 42, 0.24)',
+          detailStroke: 'rgba(15, 23, 42, 0.14)',
+          inactiveFill: 'rgba(15, 23, 42, 0.06)',
+          activeRgb: [13, 148, 136],
+          activeStroke: 'rgba(15, 118, 110, 0.78)',
+          cardioRing: 'rgba(13, 148, 136, 0.9)',
+          cardioPulse: '#ffffff',
+          label: 'rgba(15, 23, 42, 0.56)'
+        }
+      : theme === 'photo'
+        ? {
+            outlineFill: 'rgba(255, 255, 255, 0.07)',
+            outlineStroke: 'rgba(255, 255, 255, 0.34)',
+            detailStroke: 'rgba(255, 255, 255, 0.18)',
+            inactiveFill: 'rgba(255, 255, 255, 0.09)',
+            activeRgb: [198, 255, 61],
+            activeStroke: 'rgba(218, 255, 118, 0.85)',
+            cardioRing: 'rgba(198, 255, 61, 0.95)',
+            cardioPulse: '#0b1016',
+            label: 'rgba(255, 255, 255, 0.72)'
+          }
+        : {
+            outlineFill: 'rgba(255, 255, 255, 0.045)',
+            outlineStroke: 'rgba(255, 255, 255, 0.26)',
+            detailStroke: 'rgba(255, 255, 255, 0.14)',
+            inactiveFill: 'rgba(255, 255, 255, 0.065)',
+            activeRgb: [198, 255, 61],
+            activeStroke: 'rgba(198, 255, 61, 0.8)',
+            cardioRing: 'rgba(198, 255, 61, 0.92)',
+            cardioPulse: '#0b1016',
+            label: 'rgba(255, 255, 255, 0.58)'
+          };
+
+    var vbW = 210;
+    var vbH = showLabels ? 212 : 198;
+    var scale = Math.min(w / vbW, h / vbH);
+    var offsetX = x + (w - vbW * scale) / 2;
+    var offsetY = y + (h - vbH * scale) / 2;
+
+    if (typeof Path2D !== 'function') return false;
+
+    var silhouettePath = new Path2D(SILHOUETTE);
+    var frontDetailsPath = new Path2D(
+      HAND_LINES +
+      ' M44 27 Q48 31 50 30 M44 29 L49 39 L34 37 M34 83 Q45 90 50 103 M35 134 Q38 131 41 136 L39 141 L36 141 Z M34 182 L40 185 M32 190 L30 193 M35 190 L34 194'
+    );
+    var backDetailsPath = new Path2D(
+      HAND_LINES +
+      ' M42 22 Q45 26 50 26 M34 136 L41 143 M43 136 L37 144 M34 184 Q37 181 40 184'
+    );
+
+    function drawHalf(groups, detailPath) {
+      ctx.fillStyle = palette.outlineFill;
+      ctx.strokeStyle = palette.outlineStroke;
+      ctx.lineWidth = 1.4;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.fill(silhouettePath);
+      ctx.stroke(silhouettePath);
+
+      var keys = Object.keys(groups);
+      for (var i = 0; i < keys.length; i++) {
+        var mKey = keys[i];
+        var mWeight = weights[mKey] || 0;
+        var mPath = new Path2D(groups[mKey]);
+        if (mWeight > 0) {
+          var alpha = 0.34 + 0.58 * clamp01(mWeight);
+          ctx.fillStyle = 'rgba(' + palette.activeRgb[0] + ',' + palette.activeRgb[1] + ',' + palette.activeRgb[2] + ',' + alpha.toFixed(2) + ')';
+          ctx.fill(mPath);
+          ctx.strokeStyle = palette.activeStroke;
+          ctx.lineWidth = 0.85;
+          ctx.stroke(mPath);
+        } else {
+          ctx.fillStyle = palette.inactiveFill;
+          ctx.fill(mPath);
+        }
+      }
+
+      ctx.strokeStyle = palette.detailStroke;
+      ctx.lineWidth = 0.9;
+      ctx.stroke(detailPath);
+    }
+
+    function drawFigure(rear, tx) {
+      var groups = rear ? BACK : FRONT;
+      var detailPath = rear ? backDetailsPath : frontDetailsPath;
+      ctx.save();
+      ctx.translate(tx, 0);
+      drawHalf(groups, detailPath);
+      ctx.save();
+      ctx.translate(100, 0);
+      ctx.scale(-1, 1);
+      drawHalf(groups, detailPath);
+      ctx.restore();
+      ctx.restore();
+    }
+
+    ctx.save();
+    ctx.translate(offsetX, offsetY);
+    ctx.scale(scale, scale);
+
+    drawFigure(false, 0);
+    drawFigure(true, 110);
+
+    var cardioW = weights.cardio || 0;
+    ctx.save();
+    ctx.translate(31.5, 6);
+    ctx.scale(0.7, 0.7);
+    var cardioCircle = new Path2D('M93 20 A12 12 0 1 1 117 20 A12 12 0 1 1 93 20 Z');
+    var cardioPulse = new Path2D('M97 20 H101 L103.5 15 L106.5 25 L109 18.5 L110.5 20 H113');
+    if (cardioW > 0) {
+      ctx.fillStyle = palette.cardioRing;
+      ctx.fill(cardioCircle);
+      ctx.strokeStyle = palette.cardioPulse;
+    } else {
+      ctx.fillStyle = palette.inactiveFill;
+      ctx.fill(cardioCircle);
+      ctx.strokeStyle = palette.outlineStroke;
+    }
+    ctx.lineWidth = 1.6;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.stroke(cardioPulse);
+    ctx.restore();
+
+    if (showLabels) {
+      ctx.fillStyle = palette.label;
+      ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText('正面', 50, 208);
+      ctx.fillText('背面', 160, 208);
+    }
+
+    ctx.restore();
+    return true;
+  }
+
   global.DailyFitViz = {
     MUSCLE_LABELS: MUSCLE_LABELS,
     renderMiniBodySvg: renderMiniBodySvg,
     renderMuscleCard: renderMuscleCard,
-    renderHeatmapCard: renderHeatmapCard
+    renderHeatmapCard: renderHeatmapCard,
+    drawMuscleCanvas: drawMuscleCanvas
   };
 })(typeof window !== 'undefined' ? window : globalThis);

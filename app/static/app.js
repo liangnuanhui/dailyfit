@@ -2400,7 +2400,8 @@
   function buildSharePayload(row) {
     if (!row) return null;
     const dateStr = row.date || todayDateStr();
-    const wd = dateStr.length >= 10 ? "周" + "日一二三四五六"[new Date(dateStr + "T00:00:00").getDay()] : "";
+    const baseDate = dateStr.length >= 10 ? new Date(dateStr + "T00:00:00") : new Date();
+    const wd = dateStr.length >= 10 ? "周" + "日一二三四五六"[baseDate.getDay()] : "";
     const mains = mainsOf(row);
     const mainTitles = mains.map((m) => mainEntryLabel(m, row)).filter(Boolean);
     const extraTitles = (row.extras || []).map((ex) => ex.title || ex.url || "加练").filter(Boolean);
@@ -2409,11 +2410,31 @@
     const progCard = (state.data?.playlistProgress || []).find((c) => c.id === firstPid);
     const progressLabel = progCard ? `${progCard.name} · ${roundText(progCard)}` : "";
     const streakDays = Number(state.data?.reviewStats?.streaks?.current?.days || 0);
+    const totalPracticeDays = Number(state.data?.reviewStats?.streaks?.practiceDays || 0);
     const labels = window.DailyFitViz?.MUSCLE_LABELS || {};
-    const muscles = Object.entries(row.muscles || {})
+    const muscleWeights = row.muscles && typeof row.muscles === "object" ? { ...row.muscles } : {};
+    const muscles = Object.entries(muscleWeights)
       .filter(([, w]) => Number(w) > 0)
       .sort((a, b) => Number(b[1]) - Number(a[1]))
       .map(([k]) => labels[k] || k);
+
+    const byDate = dayMap();
+    const dow = (baseDate.getDay() + 6) % 7;
+    const monday = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate() - dow);
+    const weekDays = [];
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
+      const iso = localDateStr(d);
+      const r = byDate[iso];
+      if (iso === dateStr) {
+        weekDays.push("today");
+      } else if (r && (r.completed || r.extrasOnly)) {
+        weekDays.push("done");
+      } else {
+        weekDays.push("idle");
+      }
+    }
+
     return {
       date: dateStr,
       weekday: wd,
@@ -2421,8 +2442,19 @@
       extraTitles,
       totalMinutes,
       progressLabel,
+      programName: progCard ? progCard.name : "",
+      round: progCard ? progCard.round : null,
+      done: progCard ? progCard.done : null,
+      total: progCard ? progCard.total : null,
+      percent: progCard ? progCard.percent : null,
       streakDays,
+      totalPracticeDays,
+      videoSubtitle: mains[0]?.video?.title || "",
+      keywords: mainsKeywords(row).slice(0, 3),
+      rpe: Number(state.data?.store?.days?.[dateStr]?.rpe || 0),
+      weekDays,
       muscles,
+      muscleWeights,
       nickname: state.auth?.username || "",
       avatarSrc: state.auth?.authenticated && state.auth.username ? avatarSource(state.auth) : "",
     };
