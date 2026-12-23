@@ -947,9 +947,9 @@
                   '<div class="dfs-label-actions">' +
                     '<label class="dfs-mini-btn" id="dfs-bg-upload-label" title="上传本地照片作为背景">' +
                       '<input type="file" id="dfs-photo-input" accept="image/*" hidden />' +
-                      '<span>📷 上传照片</span>' +
+                      '<span>上传照片</span>' +
                     '</label>' +
-                    '<button type="button" class="dfs-mini-btn" id="dfs-bg-random">🎲 随机</button>' +
+                    '<button type="button" class="dfs-mini-btn" id="dfs-bg-random">随机</button>' +
                   '</div>' +
                 '</div>' +
                 '<div class="dfs-bg-strip" id="dfs-bg-strip">' +
