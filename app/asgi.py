@@ -380,7 +380,8 @@ def index_zh(request: Request) -> Response:
 @unlocked
 def demo_index(request: Request) -> Response:
     """Direct interactive demo route (/demo)."""
-    return serve_html_page("index.html", request=request, path_locale=None)
+    locale = i18n.extract_headers_locale(request.headers, request.cookies)
+    return serve_html_page("index.html", request=request, path_locale=locale)
 
 
 @app.api_route("/en/demo", methods=["GET", "HEAD"], include_in_schema=False)

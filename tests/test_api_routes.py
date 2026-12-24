@@ -85,6 +85,12 @@ SPEC_TABLE: dict[tuple[str, str], str] = {
     # #   方法      路径                              鉴权  锁
     ("GET", "/"): FREE,                                 # 1  否  无锁   asgi
     ("GET", "/index.html"): FREE,                       # 2  否  无锁   asgi
+    ("GET", "/demo"): FREE,
+    ("GET", "/demo/"): FREE,
+    ("GET", "/en/demo"): FREE,
+    ("GET", "/en/demo/"): FREE,
+    ("GET", "/zh/demo"): FREE,
+    ("GET", "/zh/demo/"): FREE,
     ("GET", "/en"): FREE,                               # i18n 否 无锁 asgi
     ("GET", "/en/"): FREE,                              # i18n 否 无锁 asgi
     ("GET", "/en/{page}"): FREE,                        # i18n 否 无锁 asgi

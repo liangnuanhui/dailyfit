@@ -5,8 +5,8 @@
 这个文件是那次裁定的另一半：不还债，但**不许再让两张表默默漂开**。
 
 为什么用正则啃 `app.js` 而不是引一个 JS 引擎：这一批的硬约束是
-「不加任何依赖、页面行为一个字不变」。要比的只有名字、域名、播放链接模板三样，
-它们在 `app.js` 里都是字面量。**真正比不了的那一样恰好是重点**：
+「不加任何依赖、页面行为一个字不变」。要比的是中文名字、域名和播放链接模板，
+其中本地化名字从中文词典读取。**真正比不了的那一样恰好是重点**：
 `nativeIdFromUrl` 是一段带正则的函数，`GET /api/providers` 也送不过去它——
 这正是「还了债，加新来源还是要改两处」的原因。
 """
@@ -19,6 +19,7 @@ from pathlib import Path
 from app.providers import DEFAULT_PROVIDER, PROVIDERS, bilibili, youtube
 
 APP_JS = Path(__file__).resolve().parent.parent / "app" / "static" / "app.js"
+ZH_LOCALE_JS = APP_JS.parent / "locales" / "zh.js"
 
 
 def _providers_block() -> str:
@@ -43,12 +44,17 @@ def _frontend_table() -> dict[str, dict]:
     # 每个来源都是 `  <id>: {` 起头，缩进两格——嵌套的 `{` 都比它深
     starts = [(m.group(1), m.end()) for m in re.finditer(r"\n    (\w+): \{", block)]
     assert starts, "app.js 的 PROVIDERS 里一条来源都没认出来"
+    zh_locale = ZH_LOCALE_JS.read_text(encoding="utf-8")
 
     out: dict[str, dict] = {}
     for idx, (pid, pos) in enumerate(starts):
         end = starts[idx + 1][1] if idx + 1 < len(starts) else len(block)
         body = block[pos:end]
         name = re.search(r'name:\s*"([^"]*)"', body)
+        if not name:
+            key = re.search(r'get name\(\)\s*\{\s*return t\("([^"]+)"\);\s*\}', body)
+            if key:
+                name = re.search(rf'"{re.escape(key.group(1))}":\s*"([^"]+)"', zh_locale)
         hosts = re.search(r"hosts:\s*\[([^\]]*)\]", body)
         watch = re.search(r"watchUrl:\s*\(native\)\s*=>\s*`([^`]*)`", body)
         assert name and hosts and watch, f"{pid} 少了 name / hosts / watchUrl"
@@ -70,7 +76,7 @@ def test_frontend_knows_exactly_the_same_source_ids():
 
 
 def test_frontend_source_names_are_byte_identical():
-    """名字是页面上印出来的字，服务端 `provider_name()` 也回同一份。"""
+    """中文来源名与服务端 `provider_name()` 的返回值一致。"""
     front = _frontend_table()
     for pid, mod in PROVIDERS.items():
         assert front[pid]["name"] == mod.PROVIDER_NAME, (pid, front[pid]["name"])

@@ -29,15 +29,17 @@ def test_public_discovery():
         assert json.loads(schema[1])["@context"] == "https://schema.org"
         for link in re.findall(r'<a href="(/[^"]*)"', page):
             path = urlsplit(link).path
-            assert path in expected, link
-            linked.add(path)
+            assert path in expected or path == "/privacy.html", link
+            if path in expected:
+                linked.add(path)
     assert linked == expected
 
 
 def test_search_http_headers():
     with Boot() as server:
         for path in ("/", "/about.html", "/week.html", "/youtube.html", "/bilibili.html",
-                     "/review.html", "/robots.txt", "/sitemap.xml", "/llms.txt"):
+                     "/review.html", "/privacy.html", "/en/privacy.html", "/zh/privacy.html",
+                     "/robots.txt", "/sitemap.xml", "/llms.txt"):
             status, headers, body = server.raw("GET", path)
             assert status == 200 and body, path
             status, metadata, empty = server.raw("HEAD", path)
