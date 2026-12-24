@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
-from app import auth
+from app import auth, i18n
 from app.api.deps import require_auth, store_guard, token_from, unlocked
 from app.demo import (
     build_demo_state,
@@ -22,9 +22,12 @@ authed_router = APIRouter(tags=["demo-starters"], dependencies=[Depends(require_
 
 @public_router.get("/api/demo/state")
 @unlocked
-def get_demo_state() -> dict[str, Any]:
+def get_demo_state(request: Request, lang: str | None = None) -> dict[str, Any]:
     """免登录只读交互式演示数据（纯内存生成，绝不写盘/查库）。"""
-    return build_demo_state()
+    active = i18n.normalize_locale(lang) or i18n.extract_headers_locale(
+        request.headers, request.cookies
+    )
+    return build_demo_state(lang=active)
 
 
 @public_router.get("/api/library/starters")

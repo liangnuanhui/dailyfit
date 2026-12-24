@@ -893,6 +893,25 @@
     "int.whSecretTitle": "Webhook 签名密钥 (HMAC-SHA256)",
     "int.tokReadTitle": "只读 API Token ({name})",
     "lib.rowActionsAria": "第 {n} 节操作",
-    "lib.rowNth": "第 {n} 节"
+    "lib.rowNth": "第 {n} 节",
+    "lib.linksPh": "https://www.bilibili.com/video/BV…",
+    "meta.privacy.title": "隐私政策与使用条款 · DailyFit",
+    "meta.privacy.desc": "了解 DailyFit 存储哪些数据、如何使用，以及如何导出数据或删除账号。",
+    "login.freeOpenSource": "免费开源 · <a href=\"https://github.com/liangnuanhui/dailyfit\" target=\"_blank\" rel=\"noopener\">GitHub</a>",
+    "login.footerPrivacy": "隐私与条款",
+    "about.openSource": "免费开源 · <a href=\"https://github.com/liangnuanhui/dailyfit\" target=\"_blank\" rel=\"noopener\">GitHub · liangnuanhui/dailyfit</a>",
+    "privacy.h1": "隐私政策与使用条款",
+    "privacy.updated": "最后更新：2026 年 12 月 · DailyFit (dailyfit.cc)",
+    "privacy.h2Privacy": "隐私政策",
+    "privacy.intro": "DailyFit 是一款免费、开源的居家健身跟练排课与打卡工具。我们仅收集运行训练日历所必需的最少数据，绝不出售或向广告商共享您的个人数据。",
+    "privacy.itemAccount": "<strong>账号与登录信息：</strong>您设置的用户名、加盐哈希后的密码（若设置密码），以及第三方登录（如 Google、GitHub、微信或手机验证码）返回的必要身份标识与已验证邮箱。",
+    "privacy.itemWorkout": "<strong>训练数据：</strong>您主动导入的健身视频链接与片单、训练日历安排、打卡记录、体感评分（RPE）、备注及可选的身体指标记录。演示模式（Demo）为纯内存只读，不会写入服务器。",
+    "privacy.itemCookies": "<strong>Cookie 与本地存储：</strong>用于保持登录状态的会话 Cookie、语言与主题偏好，以及用于汇总来源统计的首次访问来源标记（如 <code>utm_source</code>）。",
+    "privacy.itemDelete": "<strong>数据导出与账号删除：</strong>您可随时在「账号」页导出完整 JSON 训练数据，或解绑登录方式。如需永久删除账号及所有服务器存储数据，请在 <a href=\"https://github.com/liangnuanhui/dailyfit/issues\" target=\"_blank\" rel=\"noopener\">GitHub Issues</a> 提交删除请求，站长将在 7 天内彻底清除。",
+    "privacy.h2Terms": "使用条款",
+    "privacy.termService": "<strong>免费开源服务：</strong>DailyFit 按现状免费提供，不保证 100% 不间断运行；如训练记录对您很重要，建议定期在「账号」页导出备份。",
+    "privacy.termHealth": "<strong>非医疗建议：</strong>排课建议、热身/拉伸参考与训练总结仅用于个人健身规划，不构成医疗或康复建议，请结合自身体能安全锻炼。",
+    "privacy.termContent": "<strong>第三方视频内容：</strong>DailyFit 仅保存您导入的视频链接与元数据，所有视频均托管于 YouTube、B 站等原平台，版权及服务条款归原平台与创作者所有。",
+    "privacy.backHome": "返回 DailyFit"
   };
 })(typeof window !== "undefined" ? window : globalThis);

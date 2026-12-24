@@ -273,8 +273,18 @@
   }
 
   function formatMonthLong(year, monthIndex) {
-    if (currentLang === "en") return (MONTH_EN[monthIndex] || (monthIndex + 1)) + " " + year;
-    return year + "年" + (monthIndex + 1) + "月";
+    var y = year;
+    var m = monthIndex;
+    if (typeof year === "string" && monthIndex === undefined) {
+      var parts = year.split("-");
+      if (parts.length >= 2) {
+        y = Number(parts[0]);
+        m = Number(parts[1]) - 1;
+      }
+    }
+    if (!Number.isFinite(Number(m)) || m < 0 || m > 11) return String(year || "");
+    if (currentLang === "en") return (MONTH_EN[m] || (m + 1)) + " " + y;
+    return y + "年" + (m + 1) + "月";
   }
 
   function formatNumber(n) {
@@ -285,8 +295,21 @@
     }
   }
 
+  function captureUtmSource() {
+    try {
+      if (!global.location || !global.document) return;
+      var search = global.location.search || "";
+      if (!search) return;
+      var params = new URLSearchParams(search);
+      var raw = (params.get("utm_source") || "").trim().toLowerCase();
+      if (!raw || !/^[a-z0-9_-]{1,32}$/.test(raw)) return;
+      global.document.cookie = "dailyfit_utm=" + encodeURIComponent(raw) + "; path=/; max-age=2592000; SameSite=Lax";
+    } catch (_) {}
+  }
+
   // Apply root attributes immediately in <head> to prevent FOUC
   syncDocumentMeta();
+  captureUtmSource();
 
   if (global.addEventListener) {
     global.addEventListener("storage", function (event) {

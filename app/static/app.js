@@ -1143,13 +1143,13 @@
         <div><h2>${escapeHtml(t("acc.pwLoginTitle"))}</h2><span class="auth-note">${escapeHtml(info.hasPassword ? t("acc.pwSet") : t("acc.pwUnset"))}</span></div>
         <div class="top-actions">
           ${info.hasPassword ? `<button class="btn ghost" data-edit="change">${escapeHtml(t("acc.pwChange"))}</button>
-            ${info.canReset ? '<button class="btn ghost" data-edit="reset">${escapeHtml(t("acc.pwReset"))}</button>' : ""}
+            ${info.canReset ? `<button class="btn ghost" data-edit="reset">${escapeHtml(t("acc.pwReset"))}</button>` : ""}
             <button class="linkish" data-unlink="password">${escapeHtml(t("acc.pwUnlink"))}</button>`
-          : '<button class="btn ghost" data-edit="bind">${escapeHtml(t("acc.pwBind"))}</button>'}
+          : `<button class="btn ghost" data-edit="bind">${escapeHtml(t("acc.pwBind"))}</button>`}
         </div>
       </div>
-      ${info.hasPassword && !info.identities.length ? '<p class="auth-note">${escapeHtml(t("acc.pwBackupHint"))}</p>' : ""}
-      ${!info.recentLogin ? '<p class="auth-note">${escapeHtml(t("acc.recentLoginNote"))}</p>' : ""}
+      ${info.hasPassword && !info.identities.length ? `<p class="auth-note">${escapeHtml(t("acc.pwBackupHint"))}</p>` : ""}
+      ${!info.recentLogin ? `<p class="auth-note">${escapeHtml(t("acc.recentLoginNote"))}</p>` : ""}
       <div id="profile-edit" hidden></div>
     </div>`;
   }
@@ -1321,10 +1321,10 @@
     }
   }
 
-  async function enterDemoMode() {
+  async function enterDemoMode(opts = {}) {
     $("#app").classList.add("loading");
     try {
-      const res = await fetch("/api/demo/state", { credentials: "same-origin" });
+      const res = await fetch(`/api/demo/state?lang=${encodeURIComponent(currentLang())}`, { credentials: "same-origin" });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || t("demo.loadFailed"));
       state.demoMode = true;
@@ -1338,7 +1338,7 @@
       showLogin(false);
       syncCalToToday();
       render();
-      toast(t("demo.enteredToast"));
+      if (!opts.silent) toast(t("demo.enteredToast"));
     } catch (e) {
       toast(t("demo.enterFailed", { msg: e.message }));
       if (state.auth?.authRequired && !state.auth?.authenticated) {
@@ -1465,7 +1465,7 @@
       watchUrl: (native) => `https://www.youtube.com/watch?v=${native}`,
     },
     bili: {
-      name: "哔哩哔哩",
+      get name() { return t("provider.bili"); },
       hosts: ["bilibili.com", "b23.tv", "bili2233.cn"],
       nativeIdFromUrl(u) {
         const m = (u.pathname || "").match(/\/(BV[A-Za-z0-9]+|av\d+)/i);
@@ -4657,7 +4657,7 @@
       </div>
       ${d.manual ? `<form id="li-add">
         <label>${escapeHtml(d.rows.length ? t("lib.pasteMoreBiliLabel") : t("lib.pasteBiliLabel"))}
-          <textarea id="li-links" rows="3" placeholder="https://www.bilibili.com/video/BV…">${escapeHtml(d.links)}</textarea>
+          <textarea id="li-links" rows="3" placeholder="${escapeHtml(t("lib.linksPh"))}">${escapeHtml(d.links)}</textarea>
         </label>
         <p class="note">${escapeHtml(t("lib.pasteBiliNote"))}</p>
         <button class="btn ghost" type="submit">${escapeHtml(t("lib.addToQueue"))}</button>
@@ -4952,6 +4952,12 @@
   async function renderStartersCard() {
     const mount = $("#library-starters");
     if (!mount) return;
+    if (isEn()) {
+      mount.hidden = true;
+      mount.replaceChildren();
+      return;
+    }
+    mount.hidden = false;
     if (!state.starters) {
       mount.innerHTML = `<h2>${escapeHtml(t("lib.startersTitle"))}</h2><p class="review-empty">${escapeHtml(t("common.loading"))}</p>`;
       try {
@@ -4977,7 +4983,7 @@
             <div class="starter-meta">
               <span class="pill acid">${escapeHtml(s.level || t("lib.starterLevelDefault"))}</span>
               <span class="pill sky">${escapeHtml(s.equipment || t("lib.starterEquipDefault"))}</span>
-              <span class="pill">${escapeHtml(t("lib.startersMeta", { count: Number(s.videoCount || 0), min: Number(s.avgMinutes || 20) }))}</span>
+              <span class="pill">${escapeHtml(t("lib.startersMeta", { count: Number(s.videoCount ?? (Array.isArray(s.videos) ? s.videos.length : 0)), min: Number(s.avgMinutes || 20) }))}</span>
             </div>
             <p class="starter-desc">${escapeHtml(s.description || "")}</p>
             <button class="btn ${imported ? "ghost" : "primary"}" type="button" data-import-starter="${escapeHtml(s.id)}">${escapeHtml(imported ? t("lib.startersImported") : t("lib.startersImport"))}</button>
@@ -5218,7 +5224,8 @@
       (items || [])
         .map((ex) => {
           const dose = ex.reps ? escapeHtml(String(ex.reps)) : ex.durationSec ? escapeHtml(t("today.warmupSec", { n: Number(ex.durationSec) })) : "";
-          const cue = Array.isArray(ex.cues) && ex.cues.length ? ex.cues[0] : "";
+          const cuesList = isEn() && Array.isArray(ex.cuesEn) && ex.cuesEn.length ? ex.cuesEn : ex.cues;
+          const cue = Array.isArray(cuesList) && cuesList.length ? cuesList[0] : "";
           return `<div class="fact-row" style="align-items:flex-start;gap:10px">
             <div style="min-width:0">
               <strong class="fact-name">${escapeHtml(isEn() ? (ex.nameEn || ex.nameZh || "") : (ex.nameZh || ex.nameEn || ""))}</strong>
@@ -5636,7 +5643,11 @@
   });
 
   window.addEventListener("dailyfit:langchange", () => {
-    if (state.auth && !state.auth.authenticated && !state.demoMode) {
+    if (state.demoMode) {
+      enterDemoMode({ silent: true });
+      return;
+    }
+    if (state.auth && !state.auth.authenticated) {
       renderCredentials(state.auth);
     }
     if (state.data) {

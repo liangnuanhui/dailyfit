@@ -491,7 +491,8 @@ def match_email(conn, email, verified):
 def resolve_identity(conn: sqlite3.Connection, sub: str, email: str | None,
                      email_verified: bool, name: str | None = None,
                      provider: str = PROVIDER,
-                     allow_create: bool | None = None) -> str:
+                     allow_create: bool | None = None,
+                     utm_source: str | None = None) -> str:
     """把一个 provider 身份落到本站的某个 `user_id` 上。返回那个 id。
 
     三步，顺序不能换：
@@ -519,7 +520,7 @@ def resolve_identity(conn: sqlite3.Connection, sub: str, email: str | None,
         if not can_create:
             raise RegistrationClosedError("当前暂未开放新用户注册")
         user_id = db.new_user_id()
-        db.create_user(conn, user_id, name or key or provider, signup_method=provider)
+        db.create_user(conn, user_id, name or key or provider, signup_method=provider, utm_source=utm_source)
         if email_verified and key is not None and db.user_by_email(conn, key) is None:
             db.set_user_email(conn, user_id, key)
 

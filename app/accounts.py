@@ -163,11 +163,12 @@ def bind(conn, uid, digest, provider, sub, email=None):
     db.bind_identity(conn, provider, sub, uid, email)
 
 
-def external_login(conn, provider, sub, email=None, verified=False, name=None):
+def external_login(conn, provider, sub, email=None, verified=False, name=None, utm_source=None):
     """返回 (session, pending)。已验证的新身份在确认前不创建用户。"""
     try:
         uid = oauth.resolve_identity(conn, sub, email, verified, name, provider=provider,
-                                     allow_create=False if auth.password_login_enabled() else None)
+                                     allow_create=False if auth.password_login_enabled() else None,
+                                     utm_source=utm_source)
     except oauth.RegistrationClosedError:
         if auth.registration_mode() != "open":
             raise
@@ -183,7 +184,7 @@ def external_login(conn, provider, sub, email=None, verified=False, name=None):
     return auth.issue_session(conn, uid, provider), None
 
 
-def confirm_signup(conn, ticket, raw):
+def confirm_signup(conn, ticket, raw, utm_source=None):
     if auth.registration_mode() != "open":
         raise ValueError("当前暂未开放新用户注册")
     digest = auth._token_hash(ticket)
@@ -194,7 +195,7 @@ def confirm_signup(conn, ticket, raw):
     provider, sub, email, verified = row
     if db.identity_user(conn, provider, sub) or oauth.match_email(conn, email, verified):
         raise ValueError("该身份已关联账号，请返回重新登录")
-    uid = oauth.resolve_identity(conn, sub, email, verified, provider=provider)
+    uid = oauth.resolve_identity(conn, sub, email, verified, provider=provider, utm_source=utm_source)
     if raw.strip():
         set_name(conn, uid, raw)
     else:

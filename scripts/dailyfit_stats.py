@@ -19,12 +19,16 @@ LOGS = Path("/var/log/caddy")
 ARCHIVE = Path("/var/lib/dailyfit-stats")
 DATABASE = Path("/opt/forgeboard/data/forgeboard.db")
 PAGES = {
-    "/": "首页", "/index.html": "首页", "/about.html": "介绍",
+    "/": "首页", "/index.html": "首页", "/zh": "首页", "/zh/": "首页",
+    "/en": "英文首页", "/en/": "英文首页",
+    "/demo": "演示", "/zh/demo": "演示", "/en/demo": "英文演示",
+    "/about.html": "介绍", "/en/about.html": "英文介绍",
+    "/privacy.html": "隐私条款", "/en/privacy.html": "隐私条款", "/zh/privacy.html": "隐私条款",
     "/week.html": "周计划", "/review.html": "回顾",
     "/bilibili.html": "B站指南", "/youtube.html": "YouTube指南",
 }
 DEMO = "/api/demo/state"
-UTM_CHANNELS = frozenset(("小红书", "微信", "知乎", "X", "B站", "YouTube", "GitHub",
+UTM_CHANNELS = frozenset(("Reddit", "小红书", "微信", "知乎", "X", "B站", "YouTube", "GitHub",
                           "Google", "Bing", "百度", "ChatGPT", "Perplexity", "Gemini",
                           "Claude", "Copilot"))
 BOT = re.compile(r"bot|spider|crawl|preview|facebookexternalhit|headless|inspectiontool|"

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from starlette.responses import JSONResponse
 
 from app import accounts, auth, avatars, db, models
-from app.api.auth import PENDING_COOKIE, _bind_context, _client_ip, _set_cookie_header
+from app.api.auth import PENDING_COOKIE, _bind_context, _client_ip, _set_cookie_header, _utm_from_request
 from app.api.deps import unlocked, token_from
 from app.api.schemas import AccountInput, CredentialsIn, UsernameIn, PasswordIn, ChangePasswordIn, UnlinkIn
 
@@ -58,7 +58,7 @@ def register(request: Request, body: CredentialsIn):
         accounts.normalize_name(body.username)
         hashed = accounts.password_hash(body.password)
         conn.execute("BEGIN IMMEDIATE")
-        uid = db.create_user(conn, db.new_user_id(), signup_method="password")
+        uid = db.create_user(conn, db.new_user_id(), signup_method="password", utm_source=_utm_from_request(request))
         accounts.set_name(conn, uid, body.username)
         conn.execute("UPDATE account_names SET password_hash=? WHERE user_id=?", (hashed, uid))
         token = auth.issue_session(conn, uid, "password")
@@ -93,7 +93,7 @@ def confirm(request: Request, body: UsernameIn):
     open_registration()
     with closing(db.connect(models.DB_PATH)) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
-        token = accounts.confirm_signup(conn, request.cookies.get(PENDING_COOKIE, ""), body.username)
+        token = accounts.confirm_signup(conn, request.cookies.get(PENDING_COOKIE, ""), body.username, utm_source=_utm_from_request(request))
     return signed_in(token)
 
 

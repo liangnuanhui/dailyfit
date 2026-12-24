@@ -44,6 +44,7 @@ sub**，认不出来才轮到邮箱。sub 不变而邮箱会变，反过来做�
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import uuid
 from datetime import datetime
@@ -57,7 +58,8 @@ from pathlib import Path
 #   5 = body_metrics 身体指标表（Phase 4）
 #   6 = user_webhooks 与 api_tokens 表（Phase 6）
 #   7 = 首次注册方式
-SCHEMA_VERSION = 7
+#   8 = 首次访问来源标记 (utm_source)
+SCHEMA_VERSION = 8
 
 # 用户表。**`email` 不写在这里**，由 `migrate_schema_v3` 的 `ALTER TABLE` 补上——
 # 一个列只能有一个出处，两处写就会有一天对不上。新库照样走一遍那段迁移（列不在
@@ -119,6 +121,7 @@ def connect(path: Path) -> sqlite3.Connection:
     migrate_schema_v5(conn)               # Phase 4：body_metrics 表
     migrate_schema_v6(conn)               # Phase 6：user_webhooks / api_tokens 表
     migrate_schema_v7(conn)
+    migrate_schema_v8(conn)
     conn.executescript(_SCHEMA)           # 新库：直接建成多用户形状
     (version,) = conn.execute("PRAGMA user_version").fetchone()
     if version < SCHEMA_VERSION:
@@ -137,16 +140,41 @@ def new_user_id() -> str:
     return uuid.uuid4().hex
 
 
+_UTM_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+
+
+def normalize_utm_source(value: str | None) -> str | None:
+    if not value or not isinstance(value, str):
+        return None
+    cleaned = value.strip().lower()
+    return cleaned if _UTM_RE.fullmatch(cleaned) else None
+
+
+def set_user_utm_source(conn: sqlite3.Connection, user_id: str, utm_source: str | None) -> None:
+    """记录首次访问来源（仅当尚未记录时写入）。调用方负责事务。"""
+    cleaned = normalize_utm_source(utm_source)
+    if cleaned:
+        conn.execute(
+            "UPDATE users SET utm_source=? WHERE id=? AND utm_source IS NULL",
+            (cleaned, user_id),
+        )
+
+
 def create_user(conn: sqlite3.Connection, user_id: str,
-                display_name: str | None = None, *, signup_method: str | None = None) -> str:
+                display_name: str | None = None, *, signup_method: str | None = None,
+                utm_source: str | None = None) -> str:
     """建一个用户，已存在就什么都不做。调用方负责事务（或用 autocommit）。"""
     inserted = conn.execute(
         "INSERT OR IGNORE INTO users(id, display_name, created_at) VALUES(?,?,?)",
         (user_id, display_name, datetime.now().isoformat(timespec="seconds")),
     )
     # 旧库升级时会在 v7 之前创建站主。
-    if inserted.rowcount and signup_method:
-        conn.execute("UPDATE users SET signup_method=? WHERE id=?", (signup_method, user_id))
+    if inserted.rowcount:
+        if signup_method:
+            conn.execute("UPDATE users SET signup_method=? WHERE id=?", (signup_method, user_id))
+        cleaned_utm = normalize_utm_source(utm_source)
+        if cleaned_utm:
+            conn.execute("UPDATE users SET utm_source=? WHERE id=?", (cleaned_utm, user_id))
     return user_id
 
 
@@ -507,6 +535,19 @@ def migrate_schema_v7(conn: sqlite3.Connection) -> None:
         """)
         if conn.execute("PRAGMA user_version").fetchone()[0] < 7:
             conn.execute("PRAGMA user_version=7")
+
+
+def migrate_schema_v8(conn: sqlite3.Connection) -> None:
+    """为 users 表添加 utm_source 列，用于记录首次访问来源转化。"""
+    if "utm_source" in _table_columns(conn, "users"):
+        return
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if "utm_source" in _table_columns(conn, "users"):
+            return
+        conn.execute("ALTER TABLE users ADD COLUMN utm_source TEXT")
+        if conn.execute("PRAGMA user_version").fetchone()[0] < 8:
+            conn.execute("PRAGMA user_version=8")
 
 
 def normalize_email(value: str | None) -> str | None:

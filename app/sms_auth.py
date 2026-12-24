@@ -355,6 +355,7 @@ def verify_code(
     user_id: str | None = None,
     session_hash: str | None = None,
     now: float | None = None,
+    utm_source: str | None = None,
 ) -> tuple[str | None, str | None]:
     """一次性消费挑战并绑定或签发会话、待确认凭证。"""
     if purpose not in ("login", "bind"):
@@ -431,7 +432,7 @@ def verify_code(
             accounts.bind(conn, user_id, session_hash, PROVIDER, phone)
             result = (None, None)
         else:
-            result = accounts.external_login(conn, PROVIDER, phone, name=mask_phone(phone))
+            result = accounts.external_login(conn, PROVIDER, phone, name=mask_phone(phone), utm_source=utm_source)
         conn.execute("COMMIT")
         return result
     except BaseException:

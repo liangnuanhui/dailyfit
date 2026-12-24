@@ -22,6 +22,8 @@ def _copy_exercise(item: dict[str, Any]) -> dict[str, Any]:
     copied = dict(item)
     copied["muscles"] = list(item.get("muscles", ()))
     copied["cues"] = list(item.get("cues", ()))
+    if "cuesEn" in item:
+        copied["cuesEn"] = list(item.get("cuesEn", ()))
     return copied
 
 

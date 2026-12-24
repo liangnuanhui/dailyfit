@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN" data-page-key="privacy">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101411">
+  <script src="/static/theme.js"></script>
+  <script src="/static/locales/zh.js"></script>
+  <script src="/static/locales/en.js"></script>
+  <script src="/static/i18n.js"></script>
+  <link rel="stylesheet" href="/static/theme.css">
+  <title>隐私政策与使用条款 · DailyFit</title>
+  <meta name="description" content="了解 DailyFit 存储哪些数据、如何使用您的数据，以及如何导出或删除账号。">
+  <link rel="canonical" href="https://dailyfit.cc/">
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="DailyFit">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:title" content="隐私政策与使用条款 · DailyFit">
+  <meta property="og:description" content="了解 DailyFit 存储哪些数据以及如何导出或删除账号。">
+  <meta property="og:url" content="https://dailyfit.cc/">
+  <meta property="og:image" content="https://dailyfit.cc/static/dailyfit-share.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <style>
+    html { color: var(--text); }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: auto; max-width: 48rem; padding: 2rem clamp(1.25rem, 5vw, 3rem) 4rem; font: 1rem/1.75 system-ui, sans-serif; }
+    a { color: var(--acid); text-underline-offset: .22em; }
+    header, .about-actions { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .75rem; }
+    header { border-bottom: 1px solid var(--line-strong); padding-bottom: 1rem; }
+    header > a { font-size: 1.5rem; font-weight: 800; text-decoration: none; }
+    h1 { font-size: clamp(1.85rem, 5vw, 2.75rem); line-height: 1.2; margin: 2.25rem 0 .75rem; }
+    h2 { margin-top: 2rem; }
+    .meta-note { color: var(--muted); font-size: .92rem; }
+    li + li { margin-top: .45rem; }
+    footer { margin-top: 2.5rem; padding-top: 1.25rem; border-top: 1px solid var(--line-strong); color: var(--muted); font-size: .92rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <a href="/" data-i18n-href="/">DailyFit</a>
+    <div class="about-actions">
+      <div class="lang-switch" role="group" aria-label="Language" data-i18n-aria="lang.group">
+        <button type="button" data-lang-choice="zh" aria-pressed="false">中文</button>
+        <button type="button" data-lang-choice="en" aria-pressed="false">English</button>
+      </div>
+      <div class="theme-switch" role="group" aria-label="主题" data-i18n-aria="theme.group">
+        <button type="button" data-theme-choice="auto" aria-label="跟随系统" data-i18n-aria="theme.autoAria" data-i18n="theme.auto" aria-pressed="true">自动</button>
+        <button type="button" data-theme-choice="light" data-i18n="theme.light" aria-pressed="false">浅色</button>
+        <button type="button" data-theme-choice="dark" data-i18n="theme.dark" aria-pressed="false">深色</button>
+      </div>
+      <a href="/" data-i18n-href="/" data-i18n="about.signIn">登录或注册</a>
+    </div>
+  </header>
+  <main>
+    <h1 data-i18n="privacy.h1">隐私政策与使用条款</h1>
+    <p class="meta-note" data-i18n="privacy.updated">最后更新：2026-12-24 · DailyFit 是免费开源项目。</p>
+
+    <section id="privacy" aria-labelledby="privacy-heading">
+      <h2 id="privacy-heading" data-i18n="privacy.h2Privacy">隐私政策</h2>
+      <p data-i18n="privacy.intro">DailyFit 仅收集运行训练计划与打卡记录所需的最少数据，不投放广告、不出售用户数据。</p>
+      <ul>
+        <li data-i18n-html="privacy.itemAccount"><strong>账号信息：</strong>您设置的用户名与加密存储的密码哈希，或您选择绑定登录的 Google / GitHub / 手机号等第三方账号标识与已验证邮箱。</li>
+        <li data-i18n-html="privacy.itemWorkout"><strong>训练数据：</strong>您主动导入的健身视频链接与片单、训练日历安排、打卡记录、体感评分（RPE）、备注及可选的身体指标记录。演示模式（Demo）为纯内存只读，不会写入服务器。</li>
+        <li data-i18n-html="privacy.itemCookies"><strong>Cookie 与统计：</strong>仅使用必要的会话 Cookie（维持登录）、语言/主题偏好，以及聚合访问统计与来源标记（如 utm_source），不含第三方广告追踪器。</li>
+        <li data-i18n-html="privacy.itemDelete"><strong>数据导出与账号删除：</strong>您可随时在应用内导出全部训练数据（JSON），或在账号页解绑登录方式。如需永久删除账号及全部服务器数据，请通过 <a href="https://github.com/liangnuanhui/dailyfit" target="_blank" rel="noopener">GitHub 仓库</a> 联系站主，我们将在 7 个工作日内核验并彻底清除。</li>
+      </ul>
+    </section>
+
+    <section id="terms" aria-labelledby="terms-heading">
+      <h2 id="terms-heading" data-i18n="privacy.h2Terms">使用条款</h2>
+      <ul>
+        <li data-i18n-html="privacy.termService"><strong>免费开源服务：</strong>DailyFit 按「现状」免费提供，源代码公开于 <a href="https://github.com/liangnuanhui/dailyfit" target="_blank" rel="noopener">GitHub · liangnuanhui/dailyfit</a>，支持自托管。</li>
+        <li data-i18n-html="privacy.termHealth"><strong>健康免责声明：</strong>DailyFit 仅为训练排期与记录工具，不构成医疗或专业运动处方。请根据自身身体状况量力而行。</li>
+        <li data-i18n-html="privacy.termContent"><strong>外部视频内容：</strong>您导入的 YouTube、B 站等视频链接归原平台及创作者所有，DailyFit 仅保存链接与基础元数据以便跳转播放。</li>
+      </ul>
+    </section>
+
+    <footer>
+      <a href="/" data-i18n-href="/" data-i18n="privacy.backHome">返回首页</a> ·
+      <a href="/about.html" data-i18n-href="/about.html" data-i18n="login.footerAbout">了解 DailyFit</a> ·
+      <a href="https://github.com/liangnuanhui/dailyfit" target="_blank" rel="noopener">GitHub</a>
+    </footer>
+  </main>
+</body>
+</html>

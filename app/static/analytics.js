@@ -8,16 +8,16 @@ window.DailyFitStats = (() => {
   const stamp = value => value.replace("T", " ").replace(/[+-]\d\d:\d\d$/, "");
   const metrics = ["访客人日", "页面浏览", "演示人日", "新增注册"];
   const ai = ["ChatGPT", "Perplexity", "Gemini", "Claude", "Copilot"];
-  const channels = {xiaohongshu:"小红书", wechat:"微信", zhihu:"知乎", x:"X", bilibili:"B站",
+  const channels = {reddit:"Reddit", xiaohongshu:"小红书", wechat:"微信", zhihu:"知乎", x:"X", bilibili:"B站",
     youtube:"YouTube", github:"GitHub", google:"Google", bing:"Bing", baidu:"百度",
     chatgpt:"ChatGPT", perplexity:"Perplexity", gemini:"Gemini", claude:"Claude", copilot:"Copilot"};
-  const landings = {"/":"首页", "/week.html":"周计划", "/review.html":"回顾",
+  const landings = {"/":"首页", "/en":"英文首页", "/en/demo":"英文演示", "/week.html":"周计划", "/review.html":"回顾",
     "/about.html":"介绍", "/bilibili.html":"B站指南", "/youtube.html":"YouTube 指南"};
   const labels = new Map([["本站","站内跳转"], ["直接或未知","直接访问"], ["历史未知","历史数据"]]);
   function group(name) {
     if (ai.includes(name)) return "AI 搜索";
     if (["Google","Bing","百度"].includes(name)) return "搜索引擎";
-    if (["微信","小红书","知乎","X","YouTube","B站"].includes(name)) return "社交媒体";
+    if (["Reddit","微信","小红书","知乎","X","YouTube","B站"].includes(name)) return "社交媒体";
     return labels.get(name) || "外部推荐";
   }
 
@@ -161,7 +161,16 @@ window.DailyFitStats = (() => {
         return Object.fromEntries(counts);
       };
       const sources = collect("sources", name => labels.get(name) || name);
+      const utmVisits = collect("utm");
       const referrals = Object.fromEntries(ai.map(name => [name, sources[name] || 0]));
+      const funnelRows = Array.isArray(data.utmFunnel) ? data.utmFunnel : [];
+      const funnelHtml = `<section class="df-panel"><h2>UTM 渠道转化漏斗<small>累计注册 → 导入 → 打卡</small></h2>
+        ${funnelRows.length ? `<table><thead><tr><th>渠道</th><th>所选时段访客</th><th>注册</th><th>已导入</th><th>已打卡</th></tr></thead>
+          <tbody>${funnelRows.map(item => {
+            const labelName = channels[item.source] || item.source;
+            const visits = utmVisits[labelName] ?? "—";
+            return `<tr><td>${clean(labelName)}</td><td>${visits === "—" ? "—" : format(visits)}</td><td>${format(item.signups)}</td><td>${format(item.imported)}</td><td>${format(item.checkedIn)}</td></tr>`;
+          }).join("")}</tbody></table>` : "<p>暂无带 UTM 来源标记的注册用户</p>"}</section>`;
       result.innerHTML = `<div class="df-kpis">${metrics.map((label,index) => {
         const count = totals(rows,index);
         const complete = coverage(index) === length && previous.every(row => row.values[index] != null);
@@ -175,6 +184,7 @@ window.DailyFitStats = (() => {
         ${ranking("全部注册用户", breakdown(methods), "人")}
         ${ranking("所选时段新增注册", breakdown(collect("signups")), "人")}
       </div>
+      ${funnelHtml}
       <p>按首次注册方式统计，每个账号计一次，不含站主。早期账号根据建号时的绑定和密码记录推断，无法确认的归入「历史未知」。</p>
       <section class="df-panel"><h2>${metrics[metric]}趋势<small>${short(begin)} – ${short(end)} · ${coverage(metric)}/${length} 天</small></h2>
         ${coverage(metric) ? chart(rows,metric) : "<p>所选时段暂无流量日报</p>"}

@@ -24,6 +24,7 @@ HTML_PAGES: frozenset[str] = frozenset({
     "review.html",
     "youtube.html",
     "bilibili.html",
+    "privacy.html",
 })
 
 _HREFLANG_MAP: dict[str, str] = {
@@ -39,16 +40,16 @@ _OG_LOCALE_MAP: dict[str, str] = {
 # English SEO metadata overrides for public pages when served under /en/...
 _EN_PAGE_META: dict[str, dict[str, str]] = {
     "index.html": {
-        "title": "DailyFit · YouTube & Bilibili Workout Planner, Calendar & Log",
-        "description": "Organize YouTube and Bilibili workout videos, schedule your training calendar, log sessions, and review progress with DailyFit.",
-        "og_title": "DailyFit · YouTube & Bilibili Workout Planner, Calendar & Log",
-        "og_description": "Organize workout videos into playlists, plan your training calendar, and track every completed session.",
+        "title": "DailyFit · Free & Open-Source YouTube Workout Planner & Calendar",
+        "description": "Free & open-source workout planner. Organize YouTube workout playlists (plus Bilibili bonus), schedule your training calendar, log sessions, and review progress.",
+        "og_title": "DailyFit · Free & Open-Source YouTube Workout Planner & Calendar",
+        "og_description": "Organize YouTube workout playlists into a daily training calendar and track every completed session.",
     },
     "about.html": {
-        "title": "About DailyFit · Home Workout Planner & Training Log",
-        "description": "DailyFit helps you organize YouTube and Bilibili follow-along workout videos into a training calendar, log workouts, and review your progress.",
-        "og_title": "About DailyFit · Home Workout Planner & Training Log",
-        "og_description": "Turn saved workout videos into an actionable training calendar and track every session.",
+        "title": "About DailyFit · Free & Open-Source Home Workout Planner",
+        "description": "DailyFit is a free, open-source workout planner and training log. Organize YouTube workout playlists (plus Bilibili bonus) into a daily calendar and track your progress.",
+        "og_title": "About DailyFit · Free & Open-Source Home Workout Planner",
+        "og_description": "Turn saved YouTube workout videos into an actionable training calendar and track every session.",
     },
     "week.html": {
         "title": "Weekly Home Workout Schedule Template | DailyFit",
@@ -73,6 +74,12 @@ _EN_PAGE_META: dict[str, dict[str, str]] = {
         "description": "Learn the difference between multi-part BV videos, creator collections, and favorites when importing Bilibili workouts into DailyFit.",
         "og_title": "How to Import Bilibili Workout Videos, Collections & Favorites",
         "og_description": "Import multi-part BV videos, collections, and favorites from Bilibili into your DailyFit library.",
+    },
+    "privacy.html": {
+        "title": "Privacy Policy & Terms of Use | DailyFit",
+        "description": "Learn what data DailyFit stores, how it is used, and how to export your data or delete your account.",
+        "og_title": "Privacy Policy & Terms of Use | DailyFit",
+        "og_description": "What data DailyFit stores and how to export or delete your account.",
     },
 }
 

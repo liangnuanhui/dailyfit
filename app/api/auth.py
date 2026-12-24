@@ -24,6 +24,11 @@ from app.api.schemas import LoginIn, SmsSendIn, SmsVerifyIn, XhsStartIn
 router = APIRouter(tags=["auth"])
 
 PENDING_COOKIE = "fb_signup"
+UTM_COOKIE = "dailyfit_utm"
+
+
+def _utm_from_request(request: Request) -> str | None:
+    return db.normalize_utm_source(request.cookies.get(UTM_COOKIE))
 _XHS_NONCE_COOKIE = "fb_xhs_nonce"
 
 
@@ -214,7 +219,7 @@ def _external_response(session, pending, *, redirect=False):
 
 def _finish_oauth(
     provider: str, ident: dict, *, bind_user_id=None, expected_session_hash=None,
-    current_token=None, redirect=True,
+    current_token=None, redirect=True, utm_source=None,
 ) -> Response:
     conn = db.connect(models.DB_PATH)
     try:
@@ -236,7 +241,8 @@ def _finish_oauth(
         with conn:
             conn.execute("BEGIN IMMEDIATE")
             result = accounts.external_login(conn, provider, ident["sub"], ident.get("email"),
-                                             ident.get("email_verified", False), ident.get("name"))
+                                             ident.get("email_verified", False), ident.get("name"),
+                                             utm_source=utm_source)
     finally:
         conn.close()
     return _external_response(*result, redirect=redirect)
@@ -283,6 +289,7 @@ def oauth_google_callback(
     return _finish_oauth(
         oauth.PROVIDER, ident,
         bind_user_id=bind_uid, expected_session_hash=shash, current_token=current_token,
+        utm_source=_utm_from_request(request),
     )
 
 
@@ -327,6 +334,7 @@ def oauth_github_callback(
     return _finish_oauth(
         oauth_github.PROVIDER, ident,
         bind_user_id=bind_uid, expected_session_hash=shash, current_token=current_token,
+        utm_source=_utm_from_request(request),
     )
 
 
@@ -368,6 +376,7 @@ def oauth_wechat_callback(
     return _finish_oauth(
         oauth_wechat.PROVIDER, ident,
         bind_user_id=bind_uid, expected_session_hash=shash, current_token=current_token,
+        utm_source=_utm_from_request(request),
     )
 
 
@@ -420,6 +429,7 @@ def oauth_xhs_poll(
         oauth_xiaohongshu.PROVIDER, result["identity"], redirect=False,
         bind_user_id=result["bindUserId"] if result["purpose"] == "bind" else None,
         expected_session_hash=shash, current_token=token,
+        utm_source=_utm_from_request(request),
     )
 
 
@@ -458,6 +468,7 @@ def sms_send(
 @router.post("/api/auth/sms/verify")
 @unlocked
 def sms_verify(
+    request: Request,
     body: SmsVerifyIn,
     token: str | None = Depends(token_from),
 ) -> Response:
@@ -474,6 +485,7 @@ def sms_verify(
             purpose=body.purpose,
             user_id=bind_uid,
             session_hash=shash,
+            utm_source=_utm_from_request(request),
         )
     except sms_auth.SmsAuthError as exc:
         return JSONResponse({"error": str(exc)}, status_code=exc.status_code)
