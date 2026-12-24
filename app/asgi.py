@@ -375,6 +375,30 @@ def index_zh(request: Request) -> Response:
     return serve_html_page("index.html", request=request, path_locale="zh")
 
 
+@app.api_route("/demo", methods=["GET", "HEAD"], include_in_schema=False)
+@app.api_route("/demo/", methods=["GET", "HEAD"], include_in_schema=False)
+@unlocked
+def demo_index(request: Request) -> Response:
+    """Direct interactive demo route (/demo)."""
+    return serve_html_page("index.html", request=request, path_locale=None)
+
+
+@app.api_route("/en/demo", methods=["GET", "HEAD"], include_in_schema=False)
+@app.api_route("/en/demo/", methods=["GET", "HEAD"], include_in_schema=False)
+@unlocked
+def demo_en(request: Request) -> Response:
+    """Localized English interactive demo route (/en/demo)."""
+    return serve_html_page("index.html", request=request, path_locale="en")
+
+
+@app.api_route("/zh/demo", methods=["GET", "HEAD"], include_in_schema=False)
+@app.api_route("/zh/demo/", methods=["GET", "HEAD"], include_in_schema=False)
+@unlocked
+def demo_zh(request: Request) -> Response:
+    """Localized Chinese interactive demo route (/zh/demo)."""
+    return serve_html_page("index.html", request=request, path_locale="zh")
+
+
 @app.api_route("/en/{page}", methods=["GET", "HEAD"], include_in_schema=False)
 @unlocked
 def page_en(page: str, request: Request) -> Response:

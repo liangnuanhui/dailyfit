@@ -160,8 +160,24 @@ class TestLocaleParityAndStaticInvariants(unittest.TestCase):
         route_paths = re.findall(r'@app\.(?:get|post|put|patch|delete|api_route)\(\s*"([^"]+)"', asgi_src)
         self.assertTrue(route_paths)
         self.assertEqual(route_paths[-1], "/{rel:path}")
-        for expected in ("/en", "/en/", "/zh", "/zh/", "/en/{page}", "/zh/{page}"):
+        for expected in (
+            "/en",
+            "/en/",
+            "/zh",
+            "/zh/",
+            "/demo",
+            "/demo/",
+            "/en/demo",
+            "/en/demo/",
+            "/zh/demo",
+            "/zh/demo/",
+            "/en/{page}",
+            "/zh/{page}",
+        ):
             self.assertIn(expected, route_paths)
+        # /en/demo and /zh/demo must be registered before /en/{page} and /zh/{page}
+        self.assertLess(route_paths.index("/en/demo"), route_paths.index("/en/{page}"))
+        self.assertLess(route_paths.index("/zh/demo"), route_paths.index("/zh/{page}"))
 
 
 if __name__ == "__main__":

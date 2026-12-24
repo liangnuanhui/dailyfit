@@ -304,6 +304,31 @@ def test_index_is_served_at_both_paths():
             assert got.get("cache-control") == "no-store", (path, got)
 
 
+def test_demo_routes_serve_localized_html():
+    with Boot() as srv:
+        for path in ("/en/demo", "/en/demo/"):
+            status, headers, raw = srv.raw("GET", path)
+            assert status == 200, (path, status)
+            assert b'<html lang="en"' in raw, (path, raw[:200])
+            got = {k.lower(): v for k, v in headers.items()}
+            assert "text/html" in got.get("content-type", ""), (path, got)
+            assert got.get("cache-control") == "no-store", (path, got)
+
+        for path in ("/zh/demo", "/zh/demo/"):
+            status, headers, raw = srv.raw("GET", path)
+            assert status == 200, (path, status)
+            assert b'<html lang="zh-CN"' in raw, (path, raw[:200])
+
+        for path in ("/demo", "/demo/"):
+            status, _, raw = srv.raw("GET", path, headers={"Accept-Language": "en-US,en;q=0.9"})
+            assert status == 200, (path, status)
+            assert b'<html lang="en"' in raw, (path, raw[:200])
+
+        status, body = srv.request("GET", "/en/nonexistent")
+        assert status == 404, (status, body)
+        assert body == {"error": "not found"}, body
+
+
 def test_traversal_is_forbidden_not_leaked():
     """逃逸判断做在**解析后的路径**上，不是字符串前缀比较——前缀比较会放过
     `static-evil/` 这种同级目录（`app/server.py:609-618` 的注释）。"""
