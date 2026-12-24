@@ -15,6 +15,9 @@
   <meta property="og:image" content="https://dailyfit.cc/static/dailyfit-share.png">
   <meta name="twitter:card" content="summary_large_image">
   <script src="/static/theme.js"></script>
+  <script src="/static/locales/zh.js"></script>
+  <script src="/static/locales/en.js"></script>
+  <script src="/static/i18n.js"></script>
   <link rel="stylesheet" href="/static/theme.css">
   <link rel="stylesheet" href="/static/guide.css">
   <script type="application/ld+json">
@@ -30,7 +33,7 @@
   </script>
 </head>
 <body>
-  <header><a href="/">DailyFit</a><a href="/about.html#guides">全部跟练指南</a></header>
+  <header><a href="/" data-i18n-href="/">DailyFit</a><div class="header-controls"><a href="/about.html#guides" data-i18n="week.allGuides" data-i18n-href="/about.html#guides">全部跟练指南</a><div class="lang-switch" role="group" aria-label="Language" data-i18n-aria="lang.group"><button type="button" data-lang-choice="zh" aria-pressed="true">中文</button><button type="button" data-lang-choice="en" aria-pressed="false">English</button></div></div></header>
   <main>
     <article>
       <h1>如何把 YouTube 播放列表排成跟练课表</h1>
@@ -45,9 +48,9 @@
       <h2>预览数量和预期不一样？</h2>
       <p>先检查链接里的列表编号，再用未登录窗口查看哪些视频仍可播放。若只需要保留几条公开课程，也可以逐条复制视频链接，避免把无法播放的内容排到日历里。</p>
     </article>
-    <aside><strong>在 DailyFit 看看实际课表</strong>
-      <p>首页点「先逛逛」即可浏览只读示例。登录后可以保存个人计划和打卡记录。</p>
-      <a href="/">打开 DailyFit →</a>
+    <aside><strong data-i18n="week.asideTitle">在 DailyFit 看看实际课表</strong>
+      <p data-i18n="week.asideDesc">首页点「先逛逛」即可浏览只读示例。登录后可以保存个人计划和打卡记录。</p>
+      <a href="/" data-i18n="week.asideCta" data-i18n-href="/">打开 DailyFit →</a>
     </aside>
     <nav aria-label="相关指南">
       <a href="/bilibili.html">B 站跟练导入</a>

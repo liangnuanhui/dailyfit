@@ -1,6 +1,15 @@
 (function (global) {
   'use strict';
 
+  function t(key, vars, fallback) {
+    var i18n = global.DailyFitI18n;
+    if (i18n && typeof i18n.t === 'function') {
+      var out = i18n.t(key, vars);
+      if (out !== key) return out;
+    }
+    return fallback != null ? fallback : key;
+  }
+
   var MODES = {
     COUNTDOWN: 'countdown',
     HIIT: 'hiit',
@@ -410,15 +419,15 @@
 
   function buildDOM() {
     var root = el('aside', 'dft-root');
-    root.setAttribute('aria-label', 'DailyFit 跟练计时器');
+    root.setAttribute('aria-label', t('timer.aria', null, 'DailyFit 跟练计时器'));
     root.dataset.phase = state.phase;
 
     var pill = el('button', 'dft-pill');
     pill.type = 'button';
-    pill.setAttribute('aria-label', '展开计时器');
+    pill.setAttribute('aria-label', t('timer.openAria', null, '展开计时器'));
     var pillDot = el('span', 'dft-dot');
     var pillTime = el('span', 'dft-pill-time', '01:00');
-    var pillMeta = el('span', 'dft-pill-meta', '计时器');
+    var pillMeta = el('span', 'dft-pill-meta', t('timer.pill', null, '计时器'));
     pill.append(pillDot, pillTime, pillMeta);
     pill.addEventListener('click', open);
 
@@ -426,15 +435,15 @@
 
     var head = el('div', 'dft-head');
     var headLeft = el('div', 'dft-head-left');
-    var title = el('span', 'dft-title', '跟练计时器');
-    var badge = el('span', 'dft-badge', '就绪');
+    var title = el('span', 'dft-title', t('timer.title', null, '跟练计时器'));
+    var badge = el('span', 'dft-badge', t('timer.ready', null, '就绪'));
     headLeft.append(title, badge);
 
     var headActions = el('div', 'dft-head-actions');
     var muteBtn = el('button', 'dft-icon-btn', '🔊');
     muteBtn.type = 'button';
-    muteBtn.title = '切换提示音';
-    muteBtn.setAttribute('aria-label', '切换提示音');
+    muteBtn.title = t('timer.muteTitle', null, '切换提示音');
+    muteBtn.setAttribute('aria-label', t('timer.muteTitle', null, '切换提示音'));
     muteBtn.setAttribute('aria-pressed', 'false');
     muteBtn.addEventListener('click', function () {
       state.muted = !state.muted;
@@ -445,8 +454,8 @@
 
     var closeBtn = el('button', 'dft-icon-btn', '—');
     closeBtn.type = 'button';
-    closeBtn.title = '收起计时器';
-    closeBtn.setAttribute('aria-label', '收起计时器');
+    closeBtn.title = t('timer.closeTitle', null, '收起计时器');
+    closeBtn.setAttribute('aria-label', t('timer.closeTitle', null, '收起计时器'));
     closeBtn.addEventListener('click', close);
 
     headActions.append(muteBtn, closeBtn);
@@ -457,13 +466,13 @@
     var tabs = el('div', 'dft-tabs');
     tabs.setAttribute('role', 'tablist');
     var tabDefs = [
-      { id: MODES.COUNTDOWN, label: '倒计时' },
-      { id: MODES.HIIT, label: '间歇 HIIT' },
-      { id: MODES.STOPWATCH, label: '正计时' }
+      { id: MODES.COUNTDOWN, key: 'timer.tabCountdown', fallback: '倒计时' },
+      { id: MODES.HIIT, key: 'timer.tabHiit', fallback: '间歇 HIIT' },
+      { id: MODES.STOPWATCH, key: 'timer.tabStopwatch', fallback: '正计时' }
     ];
     var tabBtns = {};
     tabDefs.forEach(function (item) {
-      var btn = el('button', 'dft-tab', item.label);
+      var btn = el('button', 'dft-tab', t(item.key, null, item.fallback));
       btn.type = 'button';
       btn.setAttribute('role', 'tab');
       btn.addEventListener('click', function () { selectMode(item.id); });
@@ -473,7 +482,7 @@
 
     var display = el('div', 'dft-display');
     var timeEl = el('div', 'dft-time', '01:00');
-    var subEl = el('div', 'dft-sub', '准备就绪');
+    var subEl = el('div', 'dft-sub', t('timer.subReady', null, '准备就绪'));
     var prog = el('div', 'dft-progress');
     var progBar = el('div', 'dft-progress-bar');
     prog.appendChild(progBar);
@@ -517,20 +526,20 @@
         onChange(v);
       });
       wrap.append(lbl, input);
-      return { wrap: wrap, input: input };
+      return { wrap: wrap, label: lbl, input: input };
     }
 
-    var workField = makeHiitField('运动(秒)', state.hiitWorkSec, 5, 600, function (v) {
+    var workField = makeHiitField(t('timer.workSec', null, '运动(秒)'), state.hiitWorkSec, 5, 600, function (v) {
       state.hiitWorkSec = v;
       if (!state.running) resetHiitState();
       render();
     });
-    var restField = makeHiitField('休息(秒)', state.hiitRestSec, 0, 300, function (v) {
+    var restField = makeHiitField(t('timer.restSec', null, '休息(秒)'), state.hiitRestSec, 0, 300, function (v) {
       state.hiitRestSec = v;
       if (!state.running) resetHiitState();
       render();
     });
-    var roundField = makeHiitField('轮数', state.hiitRounds, 1, 50, function (v) {
+    var roundField = makeHiitField(t('timer.rounds', null, '轮数'), state.hiitRounds, 1, 50, function (v) {
       state.hiitRounds = v;
       if (!state.running) resetHiitState();
       render();
@@ -543,29 +552,30 @@
     swSection.appendChild(lapsList);
 
     var actions = el('div', 'dft-actions');
-    var startBtn = el('button', 'dft-btn dft-btn-primary', '开始');
+    var startBtn = el('button', 'dft-btn dft-btn-primary', t('timer.start', null, '开始'));
     startBtn.type = 'button';
     startBtn.addEventListener('click', toggleRun);
 
-    var lapBtn = el('button', 'dft-btn', '计次');
+    var lapBtn = el('button', 'dft-btn', t('timer.lap', null, '计次'));
     lapBtn.type = 'button';
     lapBtn.addEventListener('click', recordLap);
 
-    var resetBtn = el('button', 'dft-btn', '重置');
+    var resetBtn = el('button', 'dft-btn', t('timer.reset', null, '重置'));
     resetBtn.type = 'button';
     resetBtn.addEventListener('click', resetTimer);
 
     actions.append(startBtn, lapBtn, resetBtn);
 
     var sound = el('div', 'dft-sound');
+    var volumeLabel = el('span', '', t('timer.volume', null, '提示音量'));
     var slider = el('input', 'dft-volume');
     slider.type = 'range';
     slider.min = '1';
     slider.max = '100';
     slider.value = String(volume);
-    slider.setAttribute('aria-label', '提示音量');
+    slider.setAttribute('aria-label', t('timer.volume', null, '提示音量'));
     var level = el('span', 'dft-level', volume + '%');
-    var preview = el('button', 'dft-preview', '试听');
+    var preview = el('button', 'dft-preview', t('timer.preview', null, '试听'));
     preview.type = 'button';
     slider.addEventListener('input', function () {
       volume = Number(slider.value);
@@ -581,17 +591,22 @@
       beepComplete();
       global.setTimeout(function () { preview.disabled = false; }, 600);
     });
-    sound.append(el('span', '', '提示音量'), slider, level, preview);
+    sound.append(volumeLabel, slider, level, preview);
     body.append(tabs, display, cdSection, hiitSection, swSection, actions, sound);
     panel.append(head, body);
     root.append(pill, panel);
 
     dom = {
       root: root,
+      pill: pill,
       pillTime: pillTime,
       pillMeta: pillMeta,
+      title: title,
       badge: badge,
       muteBtn: muteBtn,
+      closeBtn: closeBtn,
+      volumeLabel: volumeLabel,
+      slider: slider,
       level: level,
       preview: preview,
       tabBtns: tabBtns,
@@ -602,6 +617,9 @@
       cdSection: cdSection,
       presetBtns: presetBtns,
       hiitSection: hiitSection,
+      workLabel: workField.label,
+      restLabel: restField.label,
+      roundLabel: roundField.label,
       workInput: workField.input,
       restInput: restField.input,
       roundInput: roundField.input,
@@ -613,6 +631,28 @@
     };
   }
 
+  function syncStaticLabels() {
+    if (!dom.root) return;
+    dom.root.setAttribute('aria-label', t('timer.aria', null, 'DailyFit 跟练计时器'));
+    dom.pill.setAttribute('aria-label', t('timer.openAria', null, '展开计时器'));
+    dom.title.textContent = t('timer.title', null, '跟练计时器');
+    dom.muteBtn.title = t('timer.muteTitle', null, '切换提示音');
+    dom.muteBtn.setAttribute('aria-label', t('timer.muteTitle', null, '切换提示音'));
+    dom.closeBtn.title = t('timer.closeTitle', null, '收起计时器');
+    dom.closeBtn.setAttribute('aria-label', t('timer.closeTitle', null, '收起计时器'));
+    dom.tabBtns[MODES.COUNTDOWN].textContent = t('timer.tabCountdown', null, '倒计时');
+    dom.tabBtns[MODES.HIIT].textContent = t('timer.tabHiit', null, '间歇 HIIT');
+    dom.tabBtns[MODES.STOPWATCH].textContent = t('timer.tabStopwatch', null, '正计时');
+    dom.workLabel.textContent = t('timer.workSec', null, '运动(秒)');
+    dom.restLabel.textContent = t('timer.restSec', null, '休息(秒)');
+    dom.roundLabel.textContent = t('timer.rounds', null, '轮数');
+    dom.lapBtn.textContent = t('timer.lap', null, '计次');
+    dom.resetBtn.textContent = t('timer.reset', null, '重置');
+    dom.volumeLabel.textContent = t('timer.volume', null, '提示音量');
+    dom.slider.setAttribute('aria-label', t('timer.volume', null, '提示音量'));
+    dom.preview.textContent = t('timer.preview', null, '试听');
+  }
+
   function render() {
     if (!state.mounted || !dom.root) return;
 
@@ -621,7 +661,7 @@
     dom.root.classList.toggle('is-running', state.running);
     dom.root.classList.toggle('is-paused', !state.running && state.phase !== 'done');
 
-    dom.level.textContent = state.muted ? '静音' : volume + '%';
+    dom.level.textContent = state.muted ? t('timer.muted', null, '静音') : volume + '%';
     dom.preview.hidden = state.muted || state.running;
     dom.muteBtn.textContent = state.muted ? '🔇' : '🔊';
     dom.muteBtn.setAttribute('aria-pressed', state.muted ? 'true' : 'false');
@@ -638,8 +678,8 @@
     dom.lapBtn.hidden = state.mode !== MODES.STOPWATCH;
 
     var mainTimeText = '00:00';
-    var pillMetaText = '计时器';
-    var badgeText = '就绪';
+    var pillMetaText = t('timer.pill', null, '计时器');
+    var badgeText = t('timer.ready', null, '就绪');
     var subText = '';
     var progressPct = 0;
 
@@ -649,17 +689,17 @@
         ? Math.min(100, Math.max(0, (1 - state.cdRemainMs / state.cdTotalMs) * 100))
         : 0;
       if (state.phase === 'done') {
-        badgeText = '完成';
-        pillMetaText = '已结束';
-        subText = '倒计时结束';
+        badgeText = t('timer.done', null, '完成');
+        pillMetaText = t('timer.ended', null, '已结束');
+        subText = t('timer.cdDone', null, '倒计时结束');
       } else if (state.running) {
-        badgeText = '进行中';
-        pillMetaText = '倒计时';
-        subText = '防息屏已开启';
+        badgeText = t('timer.running', null, '进行中');
+        pillMetaText = t('timer.tabCountdown', null, '倒计时');
+        subText = t('timer.wakeLock', null, '防息屏已开启');
       } else {
-        badgeText = state.cdRemainMs < state.cdTotalMs ? '已暂停' : '就绪';
-        pillMetaText = '倒计时';
-        subText = '总计 ' + formatClock(state.cdTotalMs, false);
+        badgeText = state.cdRemainMs < state.cdTotalMs ? t('timer.paused', null, '已暂停') : t('timer.ready', null, '就绪');
+        pillMetaText = t('timer.tabCountdown', null, '倒计时');
+        subText = t('timer.total', { time: formatClock(state.cdTotalMs, false) }, '总计 ' + formatClock(state.cdTotalMs, false));
       }
 
       var curTotalSec = Math.round(state.cdTotalMs / 1000);
@@ -672,17 +712,17 @@
         ? Math.min(100, Math.max(0, (1 - state.hiitRemainMs / state.hiitPhaseTotalMs) * 100))
         : 0;
       if (state.phase === 'done') {
-        badgeText = '全部完成';
-        pillMetaText = 'HIIT 完成';
-        subText = '已完成全部 ' + state.hiitRounds + ' 轮';
+        badgeText = t('timer.hiitDone', null, '全部完成');
+        pillMetaText = t('timer.hiitDonePill', null, 'HIIT 完成');
+        subText = t('timer.hiitDoneSub', { n: state.hiitRounds }, '已完成全部 ' + state.hiitRounds + ' 轮');
       } else if (state.phase === 'rest') {
-        badgeText = '休息中';
-        pillMetaText = '休息 ' + state.hiitRound + '/' + state.hiitRounds;
-        subText = '第 ' + state.hiitRound + ' / ' + state.hiitRounds + ' 轮 · 调整呼吸';
+        badgeText = t('timer.resting', null, '休息中');
+        pillMetaText = t('timer.restPill', { cur: state.hiitRound, total: state.hiitRounds }, '休息 ' + state.hiitRound + '/' + state.hiitRounds);
+        subText = t('timer.restSub', { cur: state.hiitRound, total: state.hiitRounds }, '第 ' + state.hiitRound + ' / ' + state.hiitRounds + ' 轮 · 调整呼吸');
       } else {
-        badgeText = state.running ? '运动中' : '就绪';
-        pillMetaText = '运动 ' + state.hiitRound + '/' + state.hiitRounds;
-        subText = '第 ' + state.hiitRound + ' / ' + state.hiitRounds + ' 轮 · 全力跟练';
+        badgeText = state.running ? t('timer.working', null, '运动中') : t('timer.ready', null, '就绪');
+        pillMetaText = t('timer.workPill', { cur: state.hiitRound, total: state.hiitRounds }, '运动 ' + state.hiitRound + '/' + state.hiitRounds);
+        subText = t('timer.workSub', { cur: state.hiitRound, total: state.hiitRounds }, '第 ' + state.hiitRound + ' / ' + state.hiitRounds + ' 轮 · 全力跟练');
       }
       dom.workInput.disabled = state.running;
       dom.restInput.disabled = state.running;
@@ -690,13 +730,13 @@
     } else {
       mainTimeText = formatClock(state.swElapsedMs, true);
       progressPct = ((state.swElapsedMs % 60000) / 60000) * 100;
-      badgeText = state.running ? '计时中' : (state.swElapsedMs > 0 ? '已暂停' : '就绪');
-      pillMetaText = '正计时';
-      subText = state.swLapCount > 0 ? '已计次 ' + state.swLapCount + ' 次' : '点击「计次」记录分段';
+      badgeText = state.running ? t('timer.timing', null, '计时中') : (state.swElapsedMs > 0 ? t('timer.paused', null, '已暂停') : t('timer.ready', null, '就绪'));
+      pillMetaText = t('timer.tabStopwatch', null, '正计时');
+      subText = state.swLapCount > 0 ? t('timer.lapsCount', { n: state.swLapCount }, '已计次 ' + state.swLapCount + ' 次') : t('timer.lapsHint', null, '点击「计次」记录分段');
 
       dom.lapsList.textContent = '';
       if (!state.swLaps.length) {
-        dom.lapsList.appendChild(el('li', 'dft-laps-empty', '暂无计次记录'));
+        dom.lapsList.appendChild(el('li', 'dft-laps-empty', t('timer.lapsEmpty', null, '暂无计次记录')));
       } else {
         state.swLaps.forEach(function (lap) {
           var li = el('li', 'dft-lap-item');
@@ -719,7 +759,9 @@
     dom.subEl.textContent = subText;
     dom.progBar.style.width = progressPct.toFixed(1) + '%';
 
-    dom.startBtn.textContent = state.running ? '暂停' : (state.phase === 'done' ? '再来一次' : '开始');
+    dom.startBtn.textContent = state.running
+      ? t('timer.pause', null, '暂停')
+      : (state.phase === 'done' ? t('timer.again', null, '再来一次') : t('timer.start', null, '开始'));
     dom.lapBtn.disabled = !state.running && state.swElapsedMs <= 0;
   }
 
@@ -730,6 +772,12 @@
     var target = container || document.body;
     target.appendChild(dom.root);
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    if (global.addEventListener) {
+      global.addEventListener('dailyfit:langchange', function () {
+        syncStaticLabels();
+        render();
+      });
+    }
     state.mounted = true;
     render();
   }

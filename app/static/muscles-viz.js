@@ -18,7 +18,21 @@
     'cardio'
   ];
 
-  var MUSCLE_LABELS = Object.freeze({
+  function t(key, vars, fallback) {
+    var i18n = global.DailyFitI18n;
+    if (i18n && typeof i18n.t === 'function') {
+      var out = i18n.t(key, vars);
+      if (out !== key) return out;
+    }
+    return fallback != null ? fallback : key;
+  }
+
+  function getLang() {
+    var i18n = global.DailyFitI18n;
+    return i18n && typeof i18n.getLang === 'function' ? i18n.getLang() : 'zh';
+  }
+
+  var MUSCLE_LABELS_FALLBACK = {
     chest: '胸部',
     back: '背部',
     shoulders: '肩部',
@@ -29,9 +43,23 @@
     hamstrings: '腘绳肌',
     calves: '小腿',
     cardio: '心肺'
+  };
+
+  function muscleLabel(id) {
+    return t('muscle.' + id, null, MUSCLE_LABELS_FALLBACK[id] || id);
+  }
+
+  var MUSCLE_LABELS = {};
+  MUSCLE_IDS.forEach(function (id) {
+    Object.defineProperty(MUSCLE_LABELS, id, {
+      enumerable: true,
+      get: function () { return muscleLabel(id); }
+    });
   });
 
   var WEEKDAY_CN = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+  var WEEKDAY_EN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  var MONTH_SHORT_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
   function escapeHtml(str) {
     return String(str == null ? '' : str)
@@ -181,7 +209,7 @@
     var w = weights[item.muscle] || 0;
     var level = weightToLevel(w);
     var active = level > 0 ? 'true' : 'false';
-    var label = MUSCLE_LABELS[item.muscle] || item.muscle;
+    var label = muscleLabel(item.muscle);
     return (
       '<path class="dfv-muscle-path" data-muscle="' + item.muscle + '"' +
       ' data-level="' + level + '" data-active="' + active + '"' +
@@ -197,7 +225,7 @@
     var mode = (options.mode === 'recovery' || options.mode === 'untrained') ? options.mode : 'volume';
     var showLabels = typeof options.showLabels === 'boolean' ? options.showLabels : (size === 'full');
     var extraClass = options.className ? ' ' + escapeHtml(options.className) : '';
-    var ariaLabel = options.title || '肌群分布人体图';
+    var ariaLabel = options.title || t('viz.bodyAria', null, '肌群分布人体图');
 
     var weights = normalizeMuscleWeights(muscles);
     var cardioW = weights.cardio || 0;
@@ -218,13 +246,13 @@
             ' data-level="' + cardioLevel + '" data-active="' + cardioActive + '"' +
             ' data-weight="' + cardioW.toFixed(2) + '"' +
             ' d="M93 20 A12 12 0 1 1 117 20 A12 12 0 1 1 93 20 Z">' +
-            '<title>' + escapeHtml(MUSCLE_LABELS.cardio) + '</title>' +
+            '<title>' + escapeHtml(muscleLabel('cardio')) + '</title>' +
           '</path>' +
           '<path class="dfv-cardio-pulse" d="M97 20 H101 L103.5 15 L106.5 25 L109 18.5 L110.5 20 H113" />' +
         '</g>' +
         (showLabels
-          ? '<text class="dfv-body-view-label" x="50" y="207">正面</text>' +
-            '<text class="dfv-body-view-label" x="160" y="207">背面</text>'
+          ? '<text class="dfv-body-view-label" x="50" y="207">' + escapeHtml(t('viz.front', null, '正面')) + '</text>' +
+            '<text class="dfv-body-view-label" x="160" y="207">' + escapeHtml(t('viz.back', null, '背面')) + '</text>'
           : '') +
       '</svg>'
     );
@@ -236,16 +264,16 @@
     var minutes = typeof entry.minutes === 'number' ? entry.minutes : null;
     var value = extractNumericMetric(entry, 0);
     var parts = [];
-    if (sessions != null && sessions > 0) parts.push(sessions + ' 节');
-    if (sets != null && sets > 0) parts.push(sets + ' 组');
-    if (minutes != null && minutes > 0) parts.push(Math.round(minutes) + ' 分钟');
+    if (sessions != null && sessions > 0) parts.push(t('viz.sessionsUnit', { n: sessions }, sessions + ' 节'));
+    if (sets != null && sets > 0) parts.push(t('viz.setsUnit', { n: sets }, sets + ' 组'));
+    if (minutes != null && minutes > 0) parts.push(t('viz.minUnit', { n: Math.round(minutes) }, Math.round(minutes) + ' 分钟'));
     if (!parts.length && value > 0) {
       parts.push(value <= 1 && value % 1 !== 0 ? Math.round(value * 100) + '%' : String(value));
     }
     return {
       muscle: key,
       value: value,
-      label: parts.join(' · ') || '已练'
+      label: parts.join(' · ') || t('viz.trained', null, '已练')
     };
   }
 
@@ -259,7 +287,7 @@
       for (i = 0; i < raw.length; i++) {
         entry = raw[i];
         if (typeof entry === 'string' && isValidMuscle(entry)) {
-          list.push({ muscle: entry, value: 1, label: '已练' });
+          list.push({ muscle: entry, value: 1, label: t('viz.trained', null, '已练') });
         } else if (entry && typeof entry === 'object') {
           key = entry.muscle || entry.id || entry.key;
           if (!isValidMuscle(key)) continue;
@@ -275,7 +303,7 @@
           list.push({
             muscle: key,
             value: entry,
-            label: entry.toFixed(entry % 1 === 0 ? 0 : 1) + ' 刺激分'
+            label: t('viz.scoreUnit', { n: entry.toFixed(entry % 1 === 0 ? 0 : 1) }, entry.toFixed(entry % 1 === 0 ? 0 : 1) + ' 刺激分')
           });
         } else if (entry && typeof entry === 'object') {
           var built = buildVolumeEntry(key, entry);
@@ -306,22 +334,23 @@
         : (typeof entry.hours_since === 'number' ? entry.hours_since
           : (typeof entry.hours_ago === 'number' ? entry.hours_ago : null));
       if (typeof entry.remaining_hours === 'number') {
-        note = '约 ' + Math.max(1, Math.round(entry.remaining_hours)) + 'h 恢复';
+        var rem = Math.max(1, Math.round(entry.remaining_hours));
+        note = t('viz.recoverHours', { n: rem }, '约 ' + rem + 'h 恢复');
       } else if (hrs !== null) {
-        note = hrs === 0 ? '今日已练' : Math.round(hrs) + 'h 前训练';
+        note = hrs === 0 ? t('viz.trainedToday', null, '今日已练') : t('viz.hoursAgo', { n: Math.round(hrs) }, Math.round(hrs) + 'h 前训练');
       } else {
-        note = '恢复中';
+        note = t('viz.recovering', null, '恢复中');
       }
     } else {
       var days = typeof entry.daysSince === 'number' ? entry.daysSince
         : (typeof entry.days_since === 'number' ? entry.days_since
           : (typeof entry.days_ago === 'number' ? entry.days_ago : null));
       if (days !== null) {
-        note = Math.round(days) + ' 天未练';
+        note = t('viz.daysUntrained', { n: Math.round(days) }, Math.round(days) + ' 天未练');
       } else if (entry.daysSince === null) {
-        note = '尚未练过';
+        note = t('viz.neverTrained', null, '尚未练过');
       } else {
-        note = '待唤醒';
+        note = t('viz.toWake', null, '待唤醒');
       }
     }
     var w = typeof entry.weight === 'number' ? clamp01(entry.weight) : 0.85;
@@ -338,7 +367,7 @@
       for (i = 0; i < raw.length; i++) {
         entry = raw[i];
         if (typeof entry === 'string' && isValidMuscle(entry)) {
-          list.push({ muscle: entry, weight: 0.85, note: mode === 'recovery' ? '恢复中' : '近期未练' });
+          list.push({ muscle: entry, weight: 0.85, note: mode === 'recovery' ? t('viz.recovering', null, '恢复中') : t('viz.recentUntrained', null, '近期未练') });
         } else if (entry && typeof entry === 'object') {
           key = entry.muscle || entry.id || entry.key;
           if (!isValidMuscle(key)) continue;
@@ -356,7 +385,7 @@
           list.push({
             muscle: key,
             weight: typeof entry === 'number' ? clamp01(entry > 1 ? 0.85 : entry) : 0.85,
-            note: mode === 'recovery' ? '恢复中' : (typeof entry === 'number' && entry > 1 ? entry + ' 天未练' : '近期未练')
+            note: mode === 'recovery' ? t('viz.recovering', null, '恢复中') : (typeof entry === 'number' && entry > 1 ? t('viz.daysUntrained', { n: entry }, entry + ' 天未练') : t('viz.recentUntrained', null, '近期未练'))
           });
         }
       }
@@ -385,7 +414,7 @@
       }
       for (var j = 0; j < MUSCLE_IDS.length; j++) {
         if (!activeSet[MUSCLE_IDS[j]]) {
-          itemsUntrained.push({ muscle: MUSCLE_IDS[j], weight: 0.85, note: '近 30 天未练' });
+          itemsUntrained.push({ muscle: MUSCLE_IDS[j], weight: 0.85, note: t('viz.untrained30d', null, '近 30 天未练') });
         }
       }
     }
@@ -401,10 +430,10 @@
   function renderMuscleCard(reviewMuscles) {
     var tabsData = extractMuscleTabsData(reviewMuscles);
     var tabDefs = [
-      { id: '7d', label: '近 7 天' },
-      { id: '30d', label: '近 30 天' },
-      { id: 'recovery', label: '恢复中' },
-      { id: 'untrained', label: '待唤醒' }
+      { id: '7d', label: t('viz.tab7d', null, '近 7 天') },
+      { id: '30d', label: t('viz.tab30d', null, '近 30 天') },
+      { id: 'recovery', label: t('viz.tabRecovery', null, '恢复中') },
+      { id: 'untrained', label: t('viz.tabUntrained', null, '待唤醒') }
     ];
 
     var activeTab = '7d';
@@ -418,8 +447,8 @@
     var titleGroup = document.createElement('div');
     titleGroup.className = 'dfv-card-title-group';
     titleGroup.innerHTML =
-      '<h3 class="dfv-card-title">肌群训练分布</h3>' +
-      '<p class="dfv-card-subtitle">覆盖频次、48h 恢复窗口与待唤醒提示</p>';
+      '<h3 class="dfv-card-title">' + escapeHtml(t('viz.muscleTitle', null, '肌群训练分布')) + '</h3>' +
+      '<p class="dfv-card-subtitle">' + escapeHtml(t('viz.muscleSub', null, '覆盖频次、48h 恢复窗口与待唤醒提示')) + '</p>';
 
     var tabsEl = document.createElement('div');
     tabsEl.className = 'dfv-tabs';
@@ -496,9 +525,9 @@
 
       if (!current.items.length) {
         var emptyText =
-          activeTab === 'recovery' ? '当前没有处于恢复期的肌群，状态充沛。'
-            : activeTab === 'untrained' ? '全部主要肌群均已覆盖，保持均衡！'
-              : '该时间窗口暂无训练记录。';
+          activeTab === 'recovery' ? t('viz.emptyRecovery', null, '当前没有处于恢复期的肌群，状态充沛。')
+            : activeTab === 'untrained' ? t('viz.emptyUntrained', null, '全部主要肌群均已覆盖，保持均衡！')
+              : t('viz.emptyVolume', null, '该时间窗口暂无训练记录。');
         panelEl.innerHTML = '<div class="dfv-empty">' + escapeHtml(emptyText) + '</div>';
         return;
       }
@@ -677,13 +706,13 @@
     header.className = 'dfv-card-header';
     header.innerHTML =
       '<div class="dfv-card-title-group">' +
-        '<h3 class="dfv-card-title">年度打卡热力图</h3>' +
-        '<p class="dfv-card-subtitle">近 365 天训练节奏与强度</p>' +
+        '<h3 class="dfv-card-title">' + escapeHtml(t('viz.heatmapTitle', null, '年度打卡热力图')) + '</h3>' +
+        '<p class="dfv-card-subtitle">' + escapeHtml(t('viz.heatmapSub', null, '近 365 天训练节奏与强度')) + '</p>' +
       '</div>' +
       '<div class="dfv-heatmap-stats">' +
-        '<span class="dfv-heatmap-stat">打卡 <strong>' + totalActiveDays + '</strong> 天</span>' +
-        '<span class="dfv-heatmap-stat">累计 <strong>' + totalSessions + '</strong> 节</span>' +
-        '<span class="dfv-heatmap-stat">共 <strong>' + totalMinutes + '</strong> 分钟</span>' +
+        '<span class="dfv-heatmap-stat">' + t('viz.heatmapDays', { n: totalActiveDays }, '打卡 <strong>' + totalActiveDays + '</strong> 天') + '</span>' +
+        '<span class="dfv-heatmap-stat">' + t('viz.heatmapSessions', { n: totalSessions }, '累计 <strong>' + totalSessions + '</strong> 节') + '</span>' +
+        '<span class="dfv-heatmap-stat">' + t('viz.heatmapMinutes', { n: totalMinutes }, '共 <strong>' + totalMinutes + '</strong> 分钟') + '</span>' +
       '</div>';
 
     var scrollWrap = document.createElement('div');
@@ -711,7 +740,7 @@
           var mLabel = document.createElement('span');
           mLabel.className = 'dfv-heatmap-month-label';
           mLabel.style.left = (w * colStride) + 'px';
-          mLabel.textContent = firstValid.month + '月';
+          mLabel.textContent = getLang() !== 'zh' ? MONTH_SHORT_EN[firstValid.month - 1] : (firstValid.month + '月');
           monthsRow.appendChild(mLabel);
           lastLabelCol = w;
         }
@@ -725,13 +754,14 @@
     var weekdaysEl = document.createElement('div');
     weekdaysEl.className = 'dfv-heatmap-weekdays';
     weekdaysEl.setAttribute('aria-hidden', 'true');
+    var wdLabels = t('viz.weekdaysShort', null, '一,三,五').split(',');
     weekdaysEl.innerHTML =
-      '<span>一</span><span></span><span>三</span><span></span><span>五</span><span></span><span></span>';
+      '<span>' + escapeHtml(wdLabels[0] || '') + '</span><span></span><span>' + escapeHtml(wdLabels[1] || '') + '</span><span></span><span>' + escapeHtml(wdLabels[2] || '') + '</span><span></span><span></span>';
 
     var weeksEl = document.createElement('div');
     weeksEl.className = 'dfv-heatmap-weeks';
     weeksEl.setAttribute('role', 'grid');
-    weeksEl.setAttribute('aria-label', '近 365 天打卡热力图');
+    weeksEl.setAttribute('aria-label', t('viz.heatmapAria', null, '近 365 天打卡热力图'));
 
     var tooltip = document.createElement('div');
     tooltip.className = 'dfv-tooltip';
@@ -739,12 +769,13 @@
 
     var selectedDate = opts.selectedDate || null;
 
+    var weekdayNames = getLang() !== 'zh' ? WEEKDAY_EN : WEEKDAY_CN;
     function showTooltip(cellEl, day) {
       var detailText = day.sessions > 0 || day.minutes > 0
-        ? day.sessions + ' 节 · ' + day.minutes + ' 分钟'
-        : '休息日 · 0 节';
+        ? t('viz.heatmapDetail', { s: day.sessions, m: day.minutes }, day.sessions + ' 节 · ' + day.minutes + ' 分钟')
+        : t('viz.heatmapRest', null, '休息日 · 0 节');
       tooltip.innerHTML =
-        '<div class="dfv-tooltip-date">' + escapeHtml(day.date + ' ' + WEEKDAY_CN[day.weekdayIndex]) + '</div>' +
+        '<div class="dfv-tooltip-date">' + escapeHtml(day.date + ' ' + weekdayNames[day.weekdayIndex]) + '</div>' +
         '<div class="dfv-tooltip-detail">' + escapeHtml(detailText) + '</div>';
       tooltip.classList.add('is-visible');
 
@@ -828,15 +859,15 @@
     var footer = document.createElement('div');
     footer.className = 'dfv-heatmap-footer';
     footer.innerHTML =
-      '<span>点击任意日期查看当日训练</span>' +
-      '<div class="dfv-heatmap-legend" aria-label="强度图例 0 到 4">' +
-        '<span>少</span>' +
-        '<span class="dfv-heatmap-legend-cell" data-level="0" title="0 级（休息）"></span>' +
-        '<span class="dfv-heatmap-legend-cell" data-level="1" title="1 级（轻度）"></span>' +
-        '<span class="dfv-heatmap-legend-cell" data-level="2" title="2 级（中等）"></span>' +
-        '<span class="dfv-heatmap-legend-cell" data-level="3" title="3 级（较高）"></span>' +
-        '<span class="dfv-heatmap-legend-cell" data-level="4" title="4 级（高强度）"></span>' +
-        '<span>多</span>' +
+      '<span>' + escapeHtml(t('viz.heatmapHint', null, '点击任意日期查看当日训练')) + '</span>' +
+      '<div class="dfv-heatmap-legend">' +
+        '<span>' + escapeHtml(t('viz.heatmapLess', null, '少')) + '</span>' +
+        '<span class="dfv-heatmap-legend-cell" data-level="0"></span>' +
+        '<span class="dfv-heatmap-legend-cell" data-level="1"></span>' +
+        '<span class="dfv-heatmap-legend-cell" data-level="2"></span>' +
+        '<span class="dfv-heatmap-legend-cell" data-level="3"></span>' +
+        '<span class="dfv-heatmap-legend-cell" data-level="4"></span>' +
+        '<span>' + escapeHtml(t('viz.heatmapMore', null, '多')) + '</span>' +
       '</div>';
 
     card.appendChild(header);
@@ -1013,8 +1044,8 @@
       ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'alphabetic';
-      ctx.fillText('正面', 50, 208);
-      ctx.fillText('背面', 160, 208);
+      ctx.fillText(t('viz.front', null, '正面'), 50, 208);
+      ctx.fillText(t('viz.back', null, '背面'), 160, 208);
     }
 
     ctx.restore();

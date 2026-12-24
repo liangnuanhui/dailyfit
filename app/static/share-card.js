@@ -5,6 +5,20 @@
 (function (global) {
   'use strict';
 
+  function t(key, vars, fallback) {
+    var i18n = global.DailyFitI18n;
+    if (i18n && typeof i18n.t === 'function') {
+      var out = i18n.t(key, vars);
+      if (out !== key) return out;
+    }
+    return fallback != null ? fallback : key;
+  }
+
+  function isEn() {
+    var i18n = global.DailyFitI18n;
+    return Boolean(i18n && typeof i18n.getLang === 'function' && i18n.getLang() !== 'zh');
+  }
+
   var FONT_SANS =
     '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif';
   var FONT_DISPLAY =
@@ -53,7 +67,8 @@
     ]
   };
 
-  var WEEKDAY_SHORT = ['一', '二', '三', '四', '五', '六', '日'];
+  var WEEKDAY_SHORT_ZH = ['一', '二', '三', '四', '五', '六', '日'];
+  var WEEKDAY_SHORT_EN = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
   var IMAGE_CACHE = Object.create(null);
 
   function getSloganPool(data) {
@@ -373,10 +388,11 @@
     var bgImage = o.bgImage || null;
     var avatarImage = o.avatarImage || null;
 
+    var en = isEn();
     var pool = getSloganPool(data);
     var defaultSlogan = pool[pickDefaultSloganIndex(data, pool)] || SLOGAN_POOLS.general[0];
-    var sloganZh = (o.slogan && String(o.slogan).trim()) ? String(o.slogan).trim() : defaultSlogan.zh;
-    var sloganEn = o.sloganEn || defaultSlogan.en;
+    var sloganPrimary = (o.slogan && String(o.slogan).trim()) ? String(o.slogan).trim() : (en ? defaultSlogan.en : defaultSlogan.zh);
+    var sloganSub = en ? 'DAILYFIT · SHOW UP STRONG' : (o.sloganEn || defaultSlogan.en);
 
     var P = getThemePalette(theme);
     drawBackground(ctx, W, H, theme, P, bgImage, overlayStrength);
@@ -406,7 +422,7 @@
 
     var streakDays = Number(data.streakDays) || 0;
     if (showStreak && streakDays > 0) {
-      var streakText = '🔥 连续打卡 ' + streakDays + ' 天';
+      var streakText = t('share.streakBadge', { n: streakDays }, '🔥 连续打卡 ' + streakDays + ' 天');
       ctx.font = '700 23px ' + FONT_SANS;
       var sw = ctx.measureText(streakText).width + 40;
       drawPill(ctx, W - padX - sw, cursorY + 12, streakText, {
@@ -418,7 +434,7 @@
         color: P.warm
       });
     } else if (data.totalPracticeDays > 0 && showStreak) {
-      var totalText = '累计训练 ' + data.totalPracticeDays + ' 天';
+      var totalText = t('share.totalDaysBadge', { n: data.totalPracticeDays }, '累计训练 ' + data.totalPracticeDays + ' 天');
       ctx.font = '700 22px ' + FONT_SANS;
       var tw = ctx.measureText(totalText).width + 38;
       drawPill(ctx, W - padX - tw, cursorY + 12, totalText, {
@@ -438,9 +454,9 @@
     // 2. EDITORIAL SLOGAN HERO (Inspiring display typography)
     // ------------------------------------------------------------------
     ctx.save();
-    var sloganFontSize = isSquare ? 48 : 56;
+    var sloganFontSize = en ? (isSquare ? 40 : 46) : (isSquare ? 48 : 56);
     ctx.font = '800 ' + sloganFontSize + 'px ' + FONT_SANS;
-    var sloganLines = wrapLines(ctx, sloganZh, contentW - 28, 2);
+    var sloganLines = wrapLines(ctx, sloganPrimary, contentW - 28, 2);
     var lineH = Math.round(sloganFontSize * 1.24);
     var sloganBlockH = sloganLines.length * lineH + 28;
 
@@ -458,7 +474,7 @@
 
     ctx.font = '600 18px ' + FONT_MONO;
     ctx.fillStyle = P.muted;
-    ctx.fillText(truncateText(ctx, sloganEn, contentW - 28), padX + 26, cursorY + sloganLines.length * lineH + 6);
+    ctx.fillText(truncateText(ctx, sloganSub, contentW - 28), padX + 26, cursorY + sloganLines.length * lineH + 6);
     ctx.restore();
 
     cursorY += sloganBlockH + (isSquare ? 22 : 36);
@@ -479,7 +495,7 @@
       sessionItems.push({ kind: 'extra', text: extras[ei] });
     }
     if (!sessionItems.length) {
-      sessionItems.push({ kind: 'main', text: '今日自律打卡完成' });
+      sessionItems.push({ kind: 'main', text: t('share.defaultSession', null, '今日自律打卡完成') });
     }
     var hasSubtitle = Boolean(data.videoSubtitle && sessionItems.length === 1 && data.videoSubtitle !== sessionItems[0].text);
     var sessionRowH = isSquare ? 42 : 48;
@@ -516,7 +532,7 @@
     ctx.fillStyle = P.muted;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.fillText('TOTAL DURATION · 训练时长', padX + 34, cardY + 26);
+    ctx.fillText(en ? 'TOTAL DURATION' : 'TOTAL DURATION · 训练时长', padX + 34, cardY + 26);
 
     var numFontSize = isSquare ? 96 : 114;
     ctx.font = '800 ' + numFontSize + 'px ' + FONT_DISPLAY;
@@ -556,15 +572,15 @@
         ctx.fill();
       }
 
-      var metaLine = (pct > 0 ? '本遍进度 ' + pct + '%' : '跟练进行中') +
-        '  ·  主练 ' + Math.max(1, mains.length) + ' 项' +
-        (extras.length ? ' + 加练 ' + extras.length : '');
+      var metaLine = en
+        ? ((pct > 0 ? 'Progress ' + pct + '%' : 'In progress') + '  ·  ' + Math.max(1, mains.length) + ' main' + (extras.length ? ' + ' + extras.length + ' extra' : ''))
+        : ((pct > 0 ? '本遍进度 ' + pct + '%' : '跟练进行中') + '  ·  主练 ' + Math.max(1, mains.length) + ' 项' + (extras.length ? ' + 加练 ' + extras.length : ''));
       ctx.font = '600 21px ' + FONT_SANS;
       ctx.fillStyle = P.muted;
       ctx.fillText(truncateText(ctx, metaLine, rightW), rightX, barY + 26);
 
       if (data.rpe > 0) {
-        drawPill(ctx, rightX, barY + 62, '体感 RPE ' + data.rpe + '/5', {
+        drawPill(ctx, rightX, barY + 62, (en ? 'RPE ' : '体感 RPE ') + data.rpe + '/5', {
           font: '600 19px ' + FONT_SANS,
           height: 36,
           padX: 16,
@@ -574,7 +590,9 @@
         });
       }
     } else if (rightW > 140) {
-      var summaryLabel = '主练 ' + Math.max(1, mains.length) + ' 项' + (extras.length ? ' · 加练 ' + extras.length + ' 项' : '');
+      var summaryLabel = en
+        ? (Math.max(1, mains.length) + ' main' + (extras.length ? ' · ' + extras.length + ' extra' : ''))
+        : ('主练 ' + Math.max(1, mains.length) + ' 项' + (extras.length ? ' · 加练 ' + extras.length + ' 项' : ''));
       drawPill(ctx, padX + contentW - 34 - Math.min(rightW, 280), cardY + 42, summaryLabel, {
         font: '700 22px ' + FONT_SANS,
         height: 44,
@@ -603,7 +621,7 @@
     ctx.fillStyle = P.muted;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.fillText('WORKOUT SESSIONS · 训练内容', padX + 34, cardY + 24);
+    ctx.fillText(en ? 'WORKOUT SESSIONS' : 'WORKOUT SESSIONS · 训练内容', padX + 34, cardY + 24);
 
     // Optional keywords pills on top right
     var kws = Array.isArray(data.keywords) ? data.keywords.filter(Boolean).slice(0, 2) : [];
@@ -636,7 +654,7 @@
       ctx.font = '700 ' + (isSquare ? '28px ' : '30px ') + FONT_SANS;
       ctx.fillStyle = P.ink;
       ctx.textBaseline = 'top';
-      var prefix = it.kind === 'extra' ? '加练 · ' : '';
+      var prefix = it.kind === 'extra' ? (en ? 'Extra · ' : '加练 · ') : '';
       ctx.fillText(truncateText(ctx, prefix + it.text, contentW - 96), padX + 62, itemY + 1);
       itemY += sessionRowH;
     }
@@ -662,7 +680,7 @@
       ctx.font = '700 19px ' + FONT_MONO;
       ctx.fillStyle = P.muted;
       ctx.textBaseline = 'middle';
-      ctx.fillText('WEEKLY RHYTHM · 本周节奏', padX + 34, weekY + 20);
+      ctx.fillText(en ? 'WEEKLY RHYTHM' : 'WEEKLY RHYTHM · 本周节奏', padX + 34, weekY + 20);
 
       var weekArr = Array.isArray(data.weekDays) && data.weekDays.length === 7
         ? data.weekDays
@@ -696,7 +714,7 @@
         ctx.font = '700 19px ' + FONT_SANS;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(WEEKDAY_SHORT[wi], dx + dotSize / 2, weekY + dotSize / 2 + 1);
+        ctx.fillText((en ? WEEKDAY_SHORT_EN : WEEKDAY_SHORT_ZH)[wi], dx + dotSize / 2, weekY + dotSize / 2 + 1);
       }
       ctx.textAlign = 'left';
     }
@@ -754,9 +772,10 @@
       ctx.fillStyle = P.muted;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.fillText('TARGET MUSCLES · 目标肌群', mTextX, cardY + 30);
+      ctx.fillText(en ? 'TARGET MUSCLES' : 'TARGET MUSCLES · 目标肌群', mTextX, cardY + 30);
 
-      var mNames = Array.isArray(data.muscles) && data.muscles.length ? data.muscles : ['全身激活'];
+      var fullBodyLabel = t('share.fullBody', null, '全身激活');
+      var mNames = Array.isArray(data.muscles) && data.muscles.length ? data.muscles : [fullBodyLabel];
       var pillX = mTextX;
       var pillY = cardY + 74;
       var pillH = 44;
@@ -779,10 +798,10 @@
         pillX += pw + 12;
       }
 
-      if (mNames.length === 1 && mNames[0] === '全身激活') {
+      if (mNames.length === 1 && mNames[0] === fullBodyLabel) {
         ctx.font = '500 20px ' + FONT_SANS;
         ctx.fillStyle = P.muted;
-        ctx.fillText('全身综合激活 · 保持核心稳定与呼吸节奏', mTextX, pillY + pillH + 18);
+        ctx.fillText(t('share.fullBodyDesc', null, '全身综合激活 · 保持核心稳定与呼吸节奏'), mTextX, pillY + pillH + 18);
       }
       ctx.restore();
     }
@@ -869,6 +888,7 @@
     var sloganIdx = pickDefaultSloganIndex(data, pool);
     var initialPresetIdx = pickRandomPresetIndex(-1);
 
+    var en = isEn();
     var state = {
       ratio: '3:4',
       theme: 'photo',
@@ -878,7 +898,7 @@
       presetBgImage: null,
       avatarImage: null,
       overlayStrength: 0.52,
-      slogan: pool[sloganIdx].zh,
+      slogan: en ? pool[sloganIdx].en : pool[sloganIdx].zh,
       sloganEn: pool[sloganIdx].en,
       showProfile: Boolean(data.nickname),
       showStreak: true,
@@ -892,14 +912,15 @@
     overlay.className = 'dfs-overlay';
     overlay.setAttribute('role', 'dialog');
     overlay.setAttribute('aria-modal', 'true');
-    overlay.setAttribute('aria-label', '生成运动打卡海报');
+    overlay.setAttribute('aria-label', t('share.modalAria', null, '生成运动打卡海报'));
 
     var presetsHtml = CURATED_BG_PRESETS.map(function (p, i) {
+      var pLabel = en ? ('Scene ' + (i + 1)) : p.label;
       return (
         '<button type="button" class="dfs-bg-thumb' + (i === state.presetIdx ? ' is-active' : '') + '"' +
-        ' data-bg-idx="' + i + '" aria-label="选择背景图 ' + escapeHtml(p.label) + '" title="' + escapeHtml(p.label) + '">' +
-          '<img src="' + escapeHtml(p.url) + '" alt="' + escapeHtml(p.label) + '" loading="lazy" />' +
-          '<span>' + escapeHtml(p.label) + '</span>' +
+        ' data-bg-idx="' + i + '" aria-label="' + escapeHtml(pLabel) + '" title="' + escapeHtml(pLabel) + '">' +
+          '<img src="' + escapeHtml(p.url) + '" alt="' + escapeHtml(pLabel) + '" loading="lazy" />' +
+          '<span>' + escapeHtml(pLabel) + '</span>' +
         '</button>'
       );
     }).join('');
@@ -911,10 +932,10 @@
         '<div class="dfs-sheet-handle" aria-hidden="true"><span></span></div>' +
         '<div class="dfs-header">' +
           '<div class="dfs-header-title">' +
-            '<h2>打卡海报</h2>' +
-            '<span class="dfs-header-sub">高清原图本地生成 · 支持小红书 / 朋友圈</span>' +
+            '<h2>' + escapeHtml(t('share.title', null, '打卡海报')) + '</h2>' +
+            '<span class="dfs-header-sub">' + escapeHtml(t('share.subtitle', null, '高清原图本地生成 · 支持小红书 / 朋友圈')) + '</span>' +
           '</div>' +
-          '<button type="button" class="dfs-close" id="dfs-close" aria-label="关闭">✕</button>' +
+          '<button type="button" class="dfs-close" id="dfs-close" aria-label="' + escapeHtml(t('common.close', null, '关闭')) + '">✕</button>' +
         '</div>' +
         '<div class="dfs-body">' +
           '<div class="dfs-stage" id="dfs-stage">' +
@@ -925,42 +946,42 @@
           '<div class="dfs-panel">' +
             '<div class="dfs-panel-scroll">' +
               '<div class="dfs-group">' +
-                '<div class="dfs-label-row"><span class="dfs-label">画幅比例</span></div>' +
-                '<div class="dfs-seg" role="group" aria-label="画幅比例">' +
-                  '<button type="button" class="dfs-seg-btn is-active" data-ratio="3:4">3:4 竖版<small>小红书</small></button>' +
-                  '<button type="button" class="dfs-seg-btn" data-ratio="1:1">1:1 方形<small>朋友圈</small></button>' +
+                '<div class="dfs-label-row"><span class="dfs-label">' + escapeHtml(t('share.ratio', null, '画幅比例')) + '</span></div>' +
+                '<div class="dfs-seg" role="group" aria-label="' + escapeHtml(t('share.ratio', null, '画幅比例')) + '">' +
+                  '<button type="button" class="dfs-seg-btn is-active" data-ratio="3:4">' + escapeHtml(t('share.ratio34', null, '3:4 竖版')) + '<small>' + escapeHtml(t('share.ratio34Sub', null, '小红书')) + '</small></button>' +
+                  '<button type="button" class="dfs-seg-btn" data-ratio="1:1">' + escapeHtml(t('share.ratio11', null, '1:1 方形')) + '<small>' + escapeHtml(t('share.ratio11Sub', null, '朋友圈')) + '</small></button>' +
                 '</div>' +
               '</div>' +
 
               '<div class="dfs-group">' +
-                '<div class="dfs-label-row"><span class="dfs-label">海报风格</span></div>' +
-                '<div class="dfs-seg dfs-seg--3" role="group" aria-label="海报风格">' +
-                  '<button type="button" class="dfs-seg-btn is-active" data-theme="photo">照片叠图</button>' +
-                  '<button type="button" class="dfs-seg-btn" data-theme="dark">深邃暗夜</button>' +
-                  '<button type="button" class="dfs-seg-btn" data-theme="light">清晨浅雾</button>' +
+                '<div class="dfs-label-row"><span class="dfs-label">' + escapeHtml(t('share.style', null, '海报风格')) + '</span></div>' +
+                '<div class="dfs-seg dfs-seg--3" role="group" aria-label="' + escapeHtml(t('share.style', null, '海报风格')) + '">' +
+                  '<button type="button" class="dfs-seg-btn is-active" data-theme="photo">' + escapeHtml(t('share.stylePhoto', null, '照片叠图')) + '</button>' +
+                  '<button type="button" class="dfs-seg-btn" data-theme="dark">' + escapeHtml(t('share.styleDark', null, '深邃暗夜')) + '</button>' +
+                  '<button type="button" class="dfs-seg-btn" data-theme="light">' + escapeHtml(t('share.styleLight', null, '清晨浅雾')) + '</button>' +
                 '</div>' +
               '</div>' +
 
               '<div class="dfs-group dfs-photo-box" id="dfs-photo-box">' +
                 '<div class="dfs-label-row">' +
-                  '<span class="dfs-label">背景图（10 张精选）</span>' +
+                  '<span class="dfs-label">' + escapeHtml(t('share.bgLabel', null, '背景图（10 张精选）')) + '</span>' +
                   '<div class="dfs-label-actions">' +
-                    '<label class="dfs-mini-btn" id="dfs-bg-upload-label" title="上传本地照片作为背景">' +
+                    '<label class="dfs-mini-btn" id="dfs-bg-upload-label">' +
                       '<input type="file" id="dfs-photo-input" accept="image/*" hidden />' +
-                      '<span>上传照片</span>' +
+                      '<span>' + escapeHtml(t('share.uploadPhoto', null, '上传照片')) + '</span>' +
                     '</label>' +
-                    '<button type="button" class="dfs-mini-btn" id="dfs-bg-random">随机</button>' +
+                    '<button type="button" class="dfs-mini-btn" id="dfs-bg-random">' + escapeHtml(t('share.random', null, '随机')) + '</button>' +
                   '</div>' +
                 '</div>' +
                 '<div class="dfs-bg-strip" id="dfs-bg-strip">' +
                   presetsHtml +
                 '</div>' +
                 '<div class="dfs-custom-bar" id="dfs-custom-bar" hidden>' +
-                  '<span class="dfs-custom-tag">✓ 正在使用本地照片（仅本地渲染，不上传服务器）</span>' +
-                  '<button type="button" class="dfs-mini-btn" id="dfs-clear-custom">换回精选</button>' +
+                  '<span class="dfs-custom-tag">' + escapeHtml(t('share.customTag', null, '✓ 正在使用本地照片（仅本地渲染，不上传服务器）')) + '</span>' +
+                  '<button type="button" class="dfs-mini-btn" id="dfs-clear-custom">' + escapeHtml(t('share.backToPreset', null, '换回精选')) + '</button>' +
                 '</div>' +
                 '<div class="dfs-slider-row">' +
-                  '<span class="dfs-slider-label">遮罩深浅</span>' +
+                  '<span class="dfs-slider-label">' + escapeHtml(t('share.dimmer', null, '遮罩深浅')) + '</span>' +
                   '<input type="range" id="dfs-dim-slider" min="25" max="85" step="1" value="' + Math.round(state.overlayStrength * 100) + '" />' +
                   '<span class="dfs-slider-val" id="dfs-dim-val">' + Math.round(state.overlayStrength * 100) + '%</span>' +
                 '</div>' +
@@ -968,27 +989,27 @@
 
               '<div class="dfs-group">' +
                 '<div class="dfs-label-row">' +
-                  '<span class="dfs-label">鼓舞金句</span>' +
-                  '<button type="button" class="dfs-mini-btn" id="dfs-slogan-next">换一句 ↻</button>' +
+                  '<span class="dfs-label">' + escapeHtml(t('share.slogan', null, '鼓舞金句')) + '</span>' +
+                  '<button type="button" class="dfs-mini-btn" id="dfs-slogan-next">' + escapeHtml(t('share.sloganNext', null, '换一句 ↻')) + '</button>' +
                 '</div>' +
-                '<input type="text" class="dfs-input" id="dfs-slogan-input" maxlength="32" value="' + escapeHtml(state.slogan) + '" placeholder="输入一句鼓励自己的话" />' +
+                '<input type="text" class="dfs-input" id="dfs-slogan-input" maxlength="64" value="' + escapeHtml(state.slogan) + '" placeholder="' + escapeHtml(t('share.sloganPh', null, '输入一句鼓励自己的话')) + '" />' +
               '</div>' +
 
               '<div class="dfs-group">' +
-                '<div class="dfs-label-row"><span class="dfs-label">显示元素</span></div>' +
+                '<div class="dfs-label-row"><span class="dfs-label">' + escapeHtml(t('share.elements', null, '显示元素')) + '</span></div>' +
                 '<div class="dfs-chips">' +
-                  '<button type="button" class="dfs-chip' + (state.showProfile ? ' is-on' : '') + '" data-toggle="showProfile">头像昵称</button>' +
-                  '<button type="button" class="dfs-chip' + (state.showStreak ? ' is-on' : '') + '" data-toggle="showStreak">连续打卡</button>' +
-                  '<button type="button" class="dfs-chip' + (state.showWeek ? ' is-on' : '') + '" data-toggle="showWeek">本周节奏</button>' +
-                  '<button type="button" class="dfs-chip' + (state.showMuscles ? ' is-on' : '') + '" data-toggle="showMuscles">目标肌群</button>' +
+                  '<button type="button" class="dfs-chip' + (state.showProfile ? ' is-on' : '') + '" data-toggle="showProfile">' + escapeHtml(t('share.elProfile', null, '头像昵称')) + '</button>' +
+                  '<button type="button" class="dfs-chip' + (state.showStreak ? ' is-on' : '') + '" data-toggle="showStreak">' + escapeHtml(t('share.elStreak', null, '连续打卡')) + '</button>' +
+                  '<button type="button" class="dfs-chip' + (state.showWeek ? ' is-on' : '') + '" data-toggle="showWeek">' + escapeHtml(t('share.elWeek', null, '本周节奏')) + '</button>' +
+                  '<button type="button" class="dfs-chip' + (state.showMuscles ? ' is-on' : '') + '" data-toggle="showMuscles">' + escapeHtml(t('share.elMuscles', null, '目标肌群')) + '</button>' +
                 '</div>' +
               '</div>' +
             '</div>' +
 
             '<div class="dfs-actions">' +
-              '<button type="button" class="dfs-btn dfs-btn--primary" id="dfs-download">保存高清 PNG</button>' +
-              '<button type="button" class="dfs-btn dfs-btn--ghost" id="dfs-copy">复制图片</button>' +
-              (canNativeShare ? '<button type="button" class="dfs-btn dfs-btn--ghost" id="dfs-native-share">分享</button>' : '') +
+              '<button type="button" class="dfs-btn dfs-btn--primary" id="dfs-download">' + escapeHtml(t('share.download', null, '保存高清 PNG')) + '</button>' +
+              '<button type="button" class="dfs-btn dfs-btn--ghost" id="dfs-copy">' + escapeHtml(t('share.copyImg', null, '复制图片')) + '</button>' +
+              (canNativeShare ? '<button type="button" class="dfs-btn dfs-btn--ghost" id="dfs-native-share">' + escapeHtml(t('share.nativeShare', null, '分享')) + '</button>' : '') +
             '</div>' +
           '</div>' +
         '</div>' +
@@ -1144,7 +1165,7 @@
       state.customBgUrl = objUrl;
       loadImageCached(objUrl).then(function (img) {
         if (!img) {
-          showToastFallback('无法读取这张照片，请换一张试试');
+          showToastFallback(t('share.photoFail', null, '无法读取这张照片，请换一张试试'));
           return;
         }
         state.customBgImage = img;
@@ -1177,7 +1198,7 @@
     // Slogan switch & edit
     overlay.querySelector('#dfs-slogan-next').addEventListener('click', function () {
       sloganIdx = (sloganIdx + 1) % pool.length;
-      state.slogan = pool[sloganIdx].zh;
+      state.slogan = isEn() ? pool[sloganIdx].en : pool[sloganIdx].zh;
       state.sloganEn = pool[sloganIdx].en;
       sloganInput.value = state.slogan;
       redraw();
@@ -1221,22 +1242,22 @@
         document.body.appendChild(a);
         a.click();
         a.remove();
-        showToastFallback('高清打卡海报已保存');
+        showToastFallback(t('share.savedToast', null, '高清打卡海报已保存'));
       } catch (err) {
-        showToastFallback('导出失败，请重试');
+        showToastFallback(t('share.exportFail', null, '导出失败，请重试'));
       }
     });
 
     overlay.querySelector('#dfs-copy').addEventListener('click', function () {
       if (!navigator.clipboard || typeof ClipboardItem === 'undefined') {
-        showToastFallback('当前浏览器不支持直接复制图片，请点“保存高清 PNG”');
+        showToastFallback(t('share.copyUnsupported', null, '当前浏览器不支持直接复制图片，请点“保存高清 PNG”'));
         return;
       }
       canvasToBlob(function (blob) {
-        if (!blob) return showToastFallback('复制失败');
+        if (!blob) return showToastFallback(t('share.copyFail', null, '复制失败'));
         navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
-          .then(function () { showToastFallback('图片已复制到剪贴板'); })
-          .catch(function () { showToastFallback('复制失败，请点“保存高清 PNG”'); });
+          .then(function () { showToastFallback(t('share.copiedImg', null, '图片已复制到剪贴板')); })
+          .catch(function () { showToastFallback(t('share.copyFail', null, '复制失败，请点“保存高清 PNG”')); });
       });
     });
 
@@ -1244,16 +1265,16 @@
     if (nativeShareBtn) {
       nativeShareBtn.addEventListener('click', function () {
         canvasToBlob(function (blob) {
-          if (!blob) return showToastFallback('生成图片失败');
+          if (!blob) return showToastFallback(t('share.exportFail', null, '生成图片失败'));
           var file = new File([blob], filename(), { type: 'image/png' });
           if (navigator.canShare && navigator.canShare({ files: [file] })) {
             navigator.share({
               files: [file],
-              title: 'DailyFit 今日打卡',
+              title: 'DailyFit',
               text: state.slogan
             }).catch(function () {});
           } else {
-            showToastFallback('当前设备不支持系统分享，请点“保存高清 PNG”');
+            showToastFallback(t('share.shareUnsupported', null, '当前设备不支持系统分享，请点“保存高清 PNG”'));
           }
         });
       });

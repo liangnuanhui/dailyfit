@@ -48,9 +48,10 @@
       height: 100vh;
     }
 
-    .sidebar-top { display: flex; flex-direction: column; gap: 12px; }
-    .sidebar-top .theme-switch { width: 100%; }
-    .sidebar-top .theme-switch button { flex: 1; }
+    .sidebar-top { display: flex; flex-direction: column; gap: 10px; }
+    .sidebar-top .header-controls { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+    .sidebar-top .theme-switch, .sidebar-top .lang-switch { width: 100%; }
+    .sidebar-top .theme-switch button, .sidebar-top .lang-switch button { flex: 1; }
     .brand {
       display: flex;
       align-items: center;
@@ -1050,7 +1051,8 @@
       }
       .brand { padding: 0 4px; }
       .sidebar-top { flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap; }
-      .sidebar-top .theme-switch { width: max-content; }
+      .sidebar-top .header-controls { flex-direction: row; width: max-content; }
+      .sidebar-top .theme-switch, .sidebar-top .lang-switch { width: max-content; }
       .nav {
         flex-direction: row;
         flex-wrap: nowrap;

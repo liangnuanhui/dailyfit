@@ -1,5 +1,17 @@
 /* ForgeBoard frontend */
 (() => {
+  const I18N = () => window.DailyFitI18n;
+  const t = (key, vars, fallback) => {
+    const api = I18N();
+    return api ? api.t(key, vars, fallback) : (fallback ?? key);
+  };
+  const currentLang = () => (I18N() ? I18N().getLang() : "zh");
+  const isEn = () => currentLang() === "en";
+  const fmtShortDate = (d) => (I18N() ? I18N().formatShortDate(d) : d);
+  const fmtMonthYear = (y, m) => (I18N() ? I18N().formatMonthYear(y, m) : `${y}年 ${m + 1}月`);
+  const fmtMonthLong = (ym) => (I18N() ? I18N().formatMonthLong(ym) : ym);
+  const fmtWeekday = (d) => (I18N() ? I18N().formatWeekday(d) : "");
+
   const VIEWS = ["today", "plan", "log", "review", "library", "account", "analytics"];
   const canViewStats = () => state.auth.isOwner && state.auth.authenticated && !state.demoMode;
   const state = {
@@ -86,17 +98,19 @@
   };
 
   const MODULE_META = [
-    { key: "muscles", label: "肌群恢复图谱", desc: "今日肌群徽章与 7/30 天分布" },
-    { key: "heatmap", label: "365 天热力图", desc: "年度打卡矩阵与连续记录" },
-    { key: "shareCard", label: "打卡分享图", desc: "一键生成小红书/朋友圈打卡图" },
-  { key: "timer", label: "浮窗计时器", desc: "倒计时 / 高强度间歇 / 秒表" },
-    { key: "rpe", label: "训练体感 RPE", desc: "1-5 级训练强度主观评分" },
-    { key: "bodyWeight", label: "体重与体脂趋势", desc: "回顾页体重记录与 7 日均线" },
-    { key: "warmup", label: "热身与拉伸建议", desc: "按今日肌群推荐动作" },
-    { key: "aiCoach", label: "AI 教练周报", desc: "基于训练数据的复盘建议" },
+    { key: "muscles", get label() { return t("mod.muscles.label"); }, get desc() { return t("mod.muscles.desc"); } },
+    { key: "heatmap", get label() { return t("mod.heatmap.label"); }, get desc() { return t("mod.heatmap.desc"); } },
+    { key: "shareCard", get label() { return t("mod.shareCard.label"); }, get desc() { return t("mod.shareCard.desc"); } },
+    { key: "timer", get label() { return t("mod.timer.label"); }, get desc() { return t("mod.timer.desc"); } },
+    { key: "rpe", get label() { return t("mod.rpe.label"); }, get desc() { return t("mod.rpe.desc"); } },
+    { key: "bodyWeight", get label() { return t("mod.bodyWeight.label"); }, get desc() { return t("mod.bodyWeight.desc"); } },
+    { key: "warmup", get label() { return t("mod.warmup.label"); }, get desc() { return t("mod.warmup.desc"); } },
+    { key: "aiCoach", get label() { return t("mod.aiCoach.label"); }, get desc() { return t("mod.aiCoach.desc"); } },
   ];
 
-  const RPE_LABELS = { 1: "1 很轻松", 2: "2 轻松", 3: "3 适中", 4: "4 吃力", 5: "5 力竭" };
+  function rpeLabel(n) {
+    return t(`rpe.${n}`, null, "");
+  }
 
   function modules() {
     const raw = state.data?.store?.settings?.modules;
@@ -106,14 +120,14 @@
   function rpePickerHtml(dateStr, currentRpe) {
     if (!modules().rpe) return "";
     const cur = Number(currentRpe) || 0;
-    return `<div class="rpe-row" role="group" aria-label="训练体感 RPE">
-      <span style="font-size:12px;color:var(--faint)">体感 RPE</span>
+    return `<div class="rpe-row" role="group" aria-label="${escapeHtml(t("rpe.aria"))}">
+      <span style="font-size:12px;color:var(--faint)">${escapeHtml(t("rpe.label"))}</span>
       ${[1, 2, 3, 4, 5]
         .map(
-          (n) => `<button class="btn ghost rpe-btn${cur === n ? " on" : ""}" type="button" data-rpe-date="${escapeHtml(dateStr)}" data-rpe-val="${n}" aria-pressed="${cur === n}" title="${RPE_LABELS[n]}">${n}</button>`
+          (n) => `<button class="btn ghost rpe-btn${cur === n ? " on" : ""}" type="button" data-rpe-date="${escapeHtml(dateStr)}" data-rpe-val="${n}" aria-pressed="${cur === n}" title="${escapeHtml(rpeLabel(n))}">${n}</button>`
         )
         .join("")}
-      ${cur ? `<span style="font-size:12px;color:var(--muted)">${escapeHtml(RPE_LABELS[cur] || "")}</span>` : ""}
+      ${cur ? `<span style="font-size:12px;color:var(--muted)">${escapeHtml(rpeLabel(cur))}</span>` : ""}
     </div>`;
   }
 
@@ -128,7 +142,7 @@
         const next = cur === val ? null : val;
         try {
           await patchDay(ds, { rpe: next });
-          toast(next ? `已记录体感 RPE ${next}` : "已清除体感评分");
+          toast(next ? t("rpe.saved", { n: next }) : t("rpe.cleared"));
         } catch (err) {
           toast(err.message);
         }
@@ -186,7 +200,7 @@
     const grid = $("#cal-grid");
     if (toggle) {
       toggle.classList.toggle("swap-on", !!state.swapMode);
-      toggle.textContent = state.swapMode ? "交换中" : "交换";
+      toggle.textContent = state.swapMode ? t("swap.btnOn") : t("swap.btn");
       toggle.setAttribute("aria-pressed", state.swapMode ? "true" : "false");
     }
     if (cancel) cancel.hidden = !state.swapMode;
@@ -202,10 +216,10 @@
         hint.textContent = "";
       } else if (state.swapPick) {
         hint.hidden = false;
-        hint.textContent = `已选 ${shortMd(state.swapPick)} · 再点另一天，选交换还是插入`;
+        hint.textContent = t("swap.hintPicked", { date: shortMd(state.swapPick) });
       } else {
         hint.hidden = false;
-        hint.textContent = "交换模式：点第一天，再点第二天。点「取消」退出。";
+        hint.textContent = t("swap.hintEmpty");
       }
     }
   }
@@ -226,7 +240,7 @@
     state.swapMode = true;
     state.swapPick = null;
     updateSwapUi();
-    toast("交换模式：先点一天，再点另一天");
+    toast(t("swap.enterToast"));
   }
 
   function setSwapPick(dateStr) {
@@ -252,16 +266,16 @@
           <p id="move-dialog-title">${escapeHtml(`${shortDateCn(from)} → ${shortDateCn(to)}`)}</p>
           <div class="action-list">
             ${actionRow(
-              `<button class="btn primary" type="button" data-move="swap">和这天交换</button>`,
-              "两天的课互换，别的日子不变。"
+              `<button class="btn primary" type="button" data-move="swap">${escapeHtml(t("move.swapBtn"))}</button>`,
+              t("move.swapHint")
             )}
             ${actionRow(
-              `<button class="btn" type="button" data-move="insert">插到这天</button>`,
+              `<button class="btn" type="button" data-move="insert">${escapeHtml(t("move.insertBtn"))}</button>`,
               insertHint(from, to)
             )}
           </div>
           <div class="confirm-actions" style="margin-top:12px">
-            <button class="btn" type="button" data-move="cancel">取消</button>
+            <button class="btn" type="button" data-move="cancel">${escapeHtml(t("common.cancel"))}</button>
           </div>
         </div>`;
       document.body.appendChild(wrap);
@@ -326,12 +340,12 @@
    */
   function insertHint(from, to) {
     const f = shortDateCn(from);
-    const t = shortDateCn(to);
+    const toLabel = shortDateCn(to);
     if (shiftDateStr(from, -1) === to || shiftDateStr(from, 1) === to)
-      return `${f} 的课挪到 ${t}，${t} 的课挪到 ${f}。`;
+      return t("move.insertAdj", { from: f, to: toLabel });
     return from > to
-      ? `${f} 的课挪到 ${t}，${t} 到 ${shortDateCn(shiftDateStr(from, -1))} 的课各往后挪一天。`
-      : `${f} 的课挪到 ${t}，${shortDateCn(shiftDateStr(from, 1))} 到 ${t} 的课各往前挪一天。`;
+      ? t("move.insertBack", { from: f, to: toLabel, end: shortDateCn(shiftDateStr(from, -1)) })
+      : t("move.insertForward", { from: f, to: toLabel, start: shortDateCn(shiftDateStr(from, 1)) });
   }
 
   const $ = (sel, el = document) => el.querySelector(sel);
@@ -390,7 +404,7 @@
   async function api(path, opts = {}) {
     const method = String(opts.method || "GET").toUpperCase();
     if (state.demoMode && method !== "GET" && method !== "HEAD") {
-      throw new Error("演示模式仅支持体验浏览，请登录后保存自己的记录");
+      throw new Error(t("demo.readOnlyError"));
     }
     const res = await fetch(path, {
       credentials: "same-origin",
@@ -405,7 +419,7 @@
       state.auth = { ...state.auth, authRequired: true, authenticated: false, identities: [], username: null };
       renderCredentials(state.auth);
       showLogin(true);
-      throw new Error(data.error || "未登录");
+      throw new Error(data.error || t("login.notLoggedIn"));
     }
     if (!res.ok) throw new Error(data.error || res.statusText);
     return data;
@@ -437,12 +451,12 @@
    * href 用普通链接（整页跳转），OAuth 授权跳转不能走 fetch。
    */
   const IDENTITY_LABELS = {
-    password: "密码",
-    google: "Google",
-    github: "GitHub",
-    wechat: "微信",
-    xiaohongshu: "小红书",
-    phone: "手机号",
+    get password() { return t("id.password"); },
+    get google() { return t("id.google"); },
+    get github() { return t("id.github"); },
+    get wechat() { return t("id.wechat"); },
+    get xiaohongshu() { return t("id.xiaohongshu"); },
+    get phone() { return t("id.phone"); },
   };
 
   let _xhsPollTimer = null;
@@ -480,11 +494,11 @@
       stopLoginSmsTimer();
       slot.innerHTML = `<form class="login-sms" data-sms-step="1">
         <div class="field">
-          <label for="login-sms-phone">手机号</label>
+          <label for="login-sms-phone">${escapeHtml(t("login.smsPhoneLabel"))}</label>
           <input id="login-sms-phone" data-sms-phone type="tel" inputmode="tel"
-                 value="${escapeHtml(prefill)}" placeholder="输入 11 位大陆手机号" autocomplete="tel" required />
+                 value="${escapeHtml(prefill)}" placeholder="${escapeHtml(t("login.smsPhonePh"))}" autocomplete="tel" required />
         </div>
-        <button class="btn primary login-submit" type="submit" data-sms-next>继续</button>
+        <button class="btn primary login-submit" type="submit" data-sms-next>${escapeHtml(t("common.continue"))}</button>
         <p class="login-feedback" data-sms-msg role="alert"></p>
       </form>`;
       const form = $('[data-sms-step="1"]', slot);
@@ -496,7 +510,7 @@
         const phone = phoneInput.value.trim();
         if (!phone) return phoneInput.focus();
         nextBtn.disabled = true;
-        nextBtn.textContent = "发送验证码中…";
+        nextBtn.textContent = t("login.smsSending");
         msgEl.textContent = "";
         try {
           const res = await api("/api/auth/sms/send", {
@@ -510,9 +524,9 @@
           renderStep2(res.cooldownSec || 60);
         } catch (err) {
           nextBtn.disabled = false;
-          nextBtn.textContent = "继续";
+          nextBtn.textContent = t("common.continue");
           msgEl.style.color = "var(--ember-text)";
-          msgEl.textContent = err.message || "发送失败，请重试";
+          msgEl.textContent = err.message || t("login.smsSendFailed");
         }
       };
     }
@@ -521,15 +535,15 @@
       stopLoginSmsTimer();
       let left = Number(seconds) || 60;
       btn.disabled = true;
-      btn.textContent = `${left}s 后重发`;
+      btn.textContent = t("login.smsResendAfter", { n: left });
       _loginSmsTimer = setInterval(() => {
         left -= 1;
         if (left <= 0) {
           stopLoginSmsTimer();
           btn.disabled = $("[data-sms-submit]", slot).disabled;
-          btn.textContent = "重新发送";
+          btn.textContent = t("login.smsResend");
         } else {
-          btn.textContent = `${left}s 后重发`;
+          btn.textContent = t("login.smsResendAfter", { n: left });
         }
       }, 1000);
     }
@@ -537,18 +551,18 @@
     function renderStep2(cooldownSec) {
       slot.innerHTML = `<form class="login-sms" data-sms-step="2">
         <div class="sms-step-head">
-          <p class="auth-note">验证码已发送至 <b>${escapeHtml(savedMask)}</b></p>
-          <button class="linkish" type="button" data-sms-edit>修改手机号</button>
+          <p class="auth-note">${escapeHtml(t("login.smsSentTo"))} <b>${escapeHtml(savedMask)}</b></p>
+          <button class="linkish" type="button" data-sms-edit>${escapeHtml(t("login.smsEditPhone"))}</button>
         </div>
         <div class="field">
-          <label for="login-sms-code">短信验证码</label>
+          <label for="login-sms-code">${escapeHtml(t("login.smsCodeLabel"))}</label>
           <div class="login-phone-row">
             <input id="login-sms-code" data-sms-code type="text" inputmode="numeric" maxlength="8"
-                   placeholder="输入 6 位验证码" autocomplete="one-time-code" required />
+                   placeholder="${escapeHtml(t("login.smsCodePh"))}" autocomplete="one-time-code" required />
             <button class="btn ghost" type="button" data-sms-resend disabled></button>
           </div>
         </div>
-        <button class="btn primary login-submit" type="submit" data-sms-submit>验证并继续</button>
+        <button class="btn primary login-submit" type="submit" data-sms-submit>${escapeHtml(t("login.smsVerifyBtn"))}</button>
         <p class="login-feedback" data-sms-msg role="alert"></p>
       </form>`;
       const form = $('[data-sms-step="2"]', slot);
@@ -577,12 +591,12 @@
           challengeId = res.challengeId;
           codeInput.value = "";
           msgEl.style.color = "var(--ok)";
-          msgEl.textContent = "验证码已重新发送";
+          msgEl.textContent = t("login.smsResent");
           startCooldown(resendBtn, res.cooldownSec || 60);
         } catch (err) {
           resendBtn.disabled = false;
           msgEl.style.color = "var(--ember-text)";
-          msgEl.textContent = err.message || "发送失败，请重试";
+          msgEl.textContent = err.message || t("login.smsSendFailed");
         } finally {
           codeInput.disabled = submitBtn.disabled = false;
           if (form.isConnected) codeInput.focus();
@@ -606,7 +620,7 @@
           await onSuccess(res);
         } catch (err) {
           msgEl.style.color = "var(--ember-text)";
-          msgEl.textContent = err.message || "验证失败";
+          msgEl.textContent = err.message || t("login.smsVerifyFailed");
         } finally {
           submitBtn.disabled = false;
           if (!_loginSmsTimer) resendBtn.disabled = false;
@@ -620,20 +634,20 @@
   async function startXhsQrFlow(panel, purpose, onSuccess) {
     stopXhsPoll();
     panel.hidden = false;
-    panel.innerHTML = `<p class="hint" style="margin:6px 0">正在生成小红书扫码授权…</p>`;
+    panel.innerHTML = `<p class="hint" style="margin:6px 0">${escapeHtml(t("login.xhsGenerating"))}</p>`;
     try {
       const data = await api("/api/auth/oauth/xiaohongshu/start", {
         method: "POST",
         body: JSON.stringify({ purpose }),
       });
       const qr = escapeHtml(data.qrUrl || "");
-      const codeNote = data.userCode ? ` · 确认码 <b>${escapeHtml(data.userCode)}</b>` : "";
+      const codeNote = data.userCode ? `${escapeHtml(t("login.xhsCodeNote"))}<b>${escapeHtml(data.userCode)}</b>` : "";
       panel.innerHTML = `<div class="note" style="margin:8px 0">
-        <p style="margin:0 0 6px">请用小红书 App 扫码或在手机端打开授权链接完成确认${codeNote}：</p>
+        <p style="margin:0 0 6px">${escapeHtml(t("login.xhsScanPrompt"))}${codeNote}:</p>
         <p style="margin:0 0 8px;word-break:break-all"><a style="color:var(--acid)" href="${qr}" target="_blank" rel="noopener">${qr}</a></p>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <span id="xhs-poll-status" style="color:var(--muted);font-size:12px">等待扫码确认…</span>
-          <button class="linkish" type="button" id="xhs-poll-cancel">取消</button>
+          <span id="xhs-poll-status" style="color:var(--muted);font-size:12px">${escapeHtml(t("login.xhsWaiting"))}</span>
+          <button class="linkish" type="button" id="xhs-poll-cancel">${escapeHtml(t("common.cancel"))}</button>
         </div>
       </div>`;
       $("#xhs-poll-cancel", panel).onclick = () => {
@@ -654,14 +668,14 @@
           }
           if (res.state === "expired" || res.state === "denied") {
             stopXhsPoll();
-            if (st) st.textContent = res.state === "denied" ? "已取消小红书授权" : "二维码已过期，请重新点击发起";
+            if (st) st.textContent = res.state === "denied" ? t("login.xhsDenied") : t("login.xhsExpired");
             return;
           }
           _xhsPollTimer = setTimeout(poll, Math.max(2000, (res.intervalSec || 3) * 1000));
         } catch (err) {
           stopXhsPoll();
           const st = $("#xhs-poll-status", panel);
-          if (st) st.textContent = err.message || "轮询失败，请重试";
+          if (st) st.textContent = err.message || t("login.xhsPollFailed");
         }
       };
       _xhsPollTimer = setTimeout(poll, Math.max(2000, (data.intervalSec || 3) * 1000));
@@ -693,25 +707,25 @@
         });
         challengeId = res.challengeId;
         msgEl.style.color = "var(--ok)";
-        msgEl.textContent = `验证码已发送至 ${res.phoneMask || "手机号"}`;
+        msgEl.textContent = t("login.smsSentToPlain", { mask: res.phoneMask || t("login.smsPhoneLabel") });
         codeInput.focus();
         let left = res.cooldownSec || 60;
-        sendBtn.textContent = `${left}s 后重发`;
+        sendBtn.textContent = t("login.smsResendAfter", { n: left });
         clearInterval(timer);
         timer = setInterval(() => {
           left -= 1;
           if (left <= 0) {
             clearInterval(timer);
             sendBtn.disabled = false;
-            sendBtn.textContent = "获取验证码";
+            sendBtn.textContent = t("acc.getCode");
           } else {
-            sendBtn.textContent = `${left}s 后重发`;
+            sendBtn.textContent = t("login.smsResendAfter", { n: left });
           }
         }, 1000);
       } catch (err) {
         sendBtn.disabled = false;
         msgEl.style.color = "var(--ember-text)";
-        msgEl.textContent = err.message || "发送失败";
+        msgEl.textContent = err.message || t("login.smsSendFailedShort");
       }
     };
 
@@ -721,7 +735,7 @@
       const code = codeInput.value.trim();
       if (!challengeId) {
         msgEl.style.color = "var(--ember-text)";
-        msgEl.textContent = "请先获取短信验证码";
+        msgEl.textContent = t("login.smsNeedCode");
         return;
       }
       if (!code) return codeInput.focus();
@@ -736,7 +750,7 @@
         await onSuccess(res);
       } catch (err) {
         msgEl.style.color = "var(--ember-text)";
-        msgEl.textContent = err.message || "验证失败";
+        msgEl.textContent = err.message || t("login.smsVerifyFailed");
       } finally {
         submitBtn.disabled = false;
       }
@@ -749,10 +763,10 @@
 
   function nameField(name = "", check = true, optional = false) {
     return `<div class="field">
-      <label for="account-name">用户名</label>
+      <label for="account-name">${escapeHtml(t("acc.usernameLabel"))}</label>
       <input id="account-name" name="username" ${optional ? "" : "required"} autocomplete="username" autocapitalize="none"
-        spellcheck="false" value="${escapeHtml(name)}" placeholder="${optional ? "留空可获得随机运动昵称" : check ? "也是你在 DailyFit 的昵称" : "输入用户名"}">
-      ${check ? `<p class="auth-note">汉字或字母开头，支持数字和下划线。含中文 2～24 位，其他 4～24 位。</p>
+        spellcheck="false" value="${escapeHtml(name)}" placeholder="${escapeHtml(optional ? t("acc.usernamePhOpt") : check ? t("acc.usernamePhCheck") : t("acc.usernamePh"))}">
+      ${check ? `<p class="auth-note">${escapeHtml(t("acc.usernameRules"))}</p>
         <p data-check class="login-feedback" aria-live="polite"></p>` : ""}
     </div>`;
   }
@@ -762,14 +776,14 @@
       <label for="secret-${key}">${label}</label>
       <div class="secret-row">
         <input id="secret-${key}" type="password" name="${key}" required
-          autocomplete="${current ? "current-password" : "new-password"}" placeholder="${current ? "输入" + label : key === "confirm" ? "再次输入密码" : "8～128 位，不能全是数字或空白"}">
-        <button type="button" aria-label="显示${label}" data-reveal="${label}">显示</button>
+          autocomplete="${current ? "current-password" : "new-password"}" placeholder="${escapeHtml(current ? t("acc.pwPhCurrent", { label }) : key === "confirm" ? t("acc.pwPhConfirm") : t("acc.pwPhNew"))}">
+        <button type="button" aria-label="${escapeHtml(t("common.show") + " " + label)}" data-reveal="${escapeHtml(label)}">${escapeHtml(t("common.show"))}</button>
       </div>
     </div>`;
   }
 
-  function newSecrets(label = "新密码") {
-    return secretField("password", label) + secretField("confirm", "确认密码");
+  function newSecrets(label = t("acc.newPw")) {
+    return secretField("password", label) + secretField("confirm", t("acc.confirmPw"));
   }
 
   function accountForm(fields, button) {
@@ -792,7 +806,7 @@
           const data = await authPost("password/check-username", {username});
           if (username !== input.value.trim()) return;
           hint.classList.toggle("available", data.available);
-          hint.textContent = data.available ? "用户名可用" : "用户名已被使用，请换一个";
+          hint.textContent = data.available ? t("acc.usernameAvail") : t("acc.usernameTaken");
         } catch (err) {
           if (username !== input.value.trim()) return;
           hint.classList.remove("available");
@@ -805,7 +819,7 @@
         const pw = button.previousElementSibling;
         const reveal = pw.type === "password";
         pw.type = reveal ? "text" : "password";
-        button.textContent = reveal ? "隐藏" : "显示";
+        button.textContent = reveal ? t("common.hide") : t("common.show");
         button.setAttribute("aria-label", button.textContent + button.dataset.reveal);
       };
     });
@@ -818,7 +832,7 @@
       const data = Object.fromEntries(new FormData(form));
       if ("confirm" in data) {
         if (data.password !== data.confirm) {
-          feedback.textContent = "两次输入的密码不一致";
+          feedback.textContent = t("acc.pwMismatch");
           return;
         }
         delete data.confirm;
@@ -865,16 +879,16 @@
     if (pending) {
       stopXhsPoll();
       stopLoginSmsTimer();
-      title.textContent = "创建新账号";
+      title.textContent = t("login.titleCreate");
       title.classList.remove("visually-hidden-auth");
       if (intro) intro.hidden = true;
       if (demoEntry) demoEntry.hidden = true;
       if (footer) footer.hidden = true;
       if (ownerLogin) ownerLogin.hidden = true;
       renderLoginProviders(info, false);
-      root.innerHTML = `<p class="auth-note">这个${escapeHtml(IDENTITY_LABELS[pending] || pending)}身份还没有关联账号。已有账号？请返回登录，再从「账号」页绑定，以保留原来的训练记录。</p>
-        ${open ? accountForm(nameField("", true, true), "创建账号并登录") : '<p>当前暂未开放注册</p>'}
-        <button type="button" class="btn ghost login-submit" id="cancel-signup">返回登录已有账号</button>`;
+      root.innerHTML = `<p class="auth-note">${escapeHtml(t("login.pendingNote", { provider: IDENTITY_LABELS[pending] || pending }))}</p>
+        ${open ? accountForm(nameField("", true, true), t("login.createAndLogin")) : `<p>${escapeHtml(t("login.regClosed"))}</p>`}
+        <button type="button" class="btn ghost login-submit" id="cancel-signup">${escapeHtml(t("login.cancelSignup"))}</button>`;
       if (open) wireForm(root, async data => {
         await authPost("signup/confirm", data);
         location.replace("/");
@@ -893,16 +907,16 @@
     const effectiveMode = mode === "primary" && !quick && pwEnabled ? "password-login" : mode;
 
     if (effectiveMode === "primary") {
-      title.textContent = open ? "登录或注册" : "登录";
+      title.textContent = open ? t("login.title") : t("login.titleSignIn");
       title.classList.remove("visually-hidden-auth");
       if (intro) {
         intro.hidden = !open;
-        intro.textContent = pwEnabled ? "新用户验证后，请确认创建账号" : "新用户验证后自动创建账号";
+        intro.textContent = pwEnabled ? t("login.introConfirm") : t("login.introAuto");
       }
       renderLoginProviders(info, true);
       if (pwEnabled) {
         root.innerHTML = `<div class="auth-secondary-entry">
-          <button class="linkish" type="button" id="use-password-login">使用用户名密码登录</button>
+          <button class="linkish" type="button" id="use-password-login">${escapeHtml(t("login.usePassword"))}</button>
         </div>`;
         $("#use-password-login", root).onclick = () => {
           renderCredentials(info, "password-login");
@@ -918,18 +932,18 @@
     }
 
     const register = effectiveMode === "password-register" && open;
-    title.textContent = register ? "用用户名注册" : "用户名密码登录";
+    title.textContent = register ? t("login.titlePwRegister") : t("login.titlePwLogin");
     title.classList.remove("visually-hidden-auth");
     if (intro) intro.hidden = true;
     renderLoginProviders(info, false);
-    root.innerHTML = `${quick ? '<button class="linkish auth-back" type="button" id="back-to-primary">← 返回其他登录方式</button>' : ""}
-      ${accountForm(nameField("", register) + (register ? newSecrets("密码") : secretField("password", "密码", true)),
-                     register ? "注册并登录" : "登录")}
+    root.innerHTML = `${quick ? `<button class="linkish auth-back" type="button" id="back-to-primary">${escapeHtml(t("login.backToPrimary"))}</button>` : ""}
+      ${accountForm(nameField("", register) + (register ? newSecrets(t("id.password")) : secretField("password", t("id.password"), true)),
+                     register ? t("login.registerAndLogin") : t("login.signIn"))}
       <div class="auth-links">
-        ${open ? `<button class="linkish" type="button" id="toggle-password-mode">${register ? "已有账号？返回登录" : "还没有账号？用用户名注册"}</button>` : "<span></span>"}
-        ${register ? "" : '<button class="linkish" type="button" id="forgot-password">忘记密码？</button>'}
+        ${open ? `<button class="linkish" type="button" id="toggle-password-mode">${escapeHtml(register ? t("login.hasAccount") : t("login.noAccount"))}</button>` : "<span></span>"}
+        ${register ? "" : `<button class="linkish" type="button" id="forgot-password">${escapeHtml(t("login.forgotPassword"))}</button>`}
       </div>
-      <p class="auth-note" id="recover-help" hidden>请用已绑定的手机号或第三方账号登录，再到「账号」页重置密码。仅设置了密码的账号暂时无法自助找回。</p>`;
+      <p class="auth-note" id="recover-help" hidden>${escapeHtml(t("login.recoverHelp"))}</p>`;
     $("#back-to-primary", root)?.addEventListener("click", () => {
       renderCredentials(info, "primary");
       $("#login-title")?.focus();
@@ -946,13 +960,13 @@
       await authPost(register ? "password/register" : "password/login", data);
       if (register) {
         await checkAuthAndLoad();
-        toast("注册成功！建议在「账号」页绑定备用登录方式，方便找回密码。", 6500);
+        toast(t("login.regSuccessToast"), 6500);
       } else location.replace("/");
     });
   }
 
   function avatarImage(info) {
-    return `<img class="profile-avatar" src="${avatarSource(info)}" alt="${info.avatar ? "个人头像" : "默认杠铃头像"}">`;
+    return `<img class="profile-avatar" src="${avatarSource(info)}" alt="${escapeHtml(info.avatar ? t("acc.avatarAlt") : t("acc.avatarDefaultAlt"))}">`;
   }
 
   function avatarSource(info) {
@@ -987,7 +1001,7 @@
       uploading = busy;
       file.disabled = pick.disabled = busy;
       if (reset) reset.disabled = busy;
-      pick.textContent = busy ? "正在保存…" : idleLabel;
+      pick.textContent = busy ? t("acc.avatarSaving") : idleLabel;
     }
     function clear() {
       file.value = "";
@@ -1005,11 +1019,11 @@
       error.textContent = "";
       if (picture.size > 5 * 1024 * 1024 || !["image/png","image/jpeg","image/webp"].includes(picture.type)) {
         clear();
-        error.textContent = "请选择不超过 5 MB 的 JPG、PNG 或 WebP 图片";
+        error.textContent = t("acc.avatarInvalid");
         return;
       }
       const img = new Image();
-      img.alt = "新头像预览";
+      img.alt = t("acc.avatarPreviewAlt");
       img.className = "profile-avatar";
       const url = URL.createObjectURL(picture);
       img.onload = img.onerror = () => {
@@ -1017,7 +1031,7 @@
         if (file.files[0] !== picture || uploading) return;
         if (!img.naturalWidth) {
           clear();
-          error.textContent = "无法读取这张图片，请换一张";
+          error.textContent = t("acc.avatarUnreadable");
           return;
         }
         preview.replaceChildren(img);
@@ -1034,7 +1048,7 @@
         await api("/api/auth/avatar", {
           method:"POST", body:picture, headers:{"Content-Type":"application/octet-stream"},
         });
-        await refreshAccount("头像已更新");
+        await refreshAccount(t("acc.avatarUpdated"));
       } catch (e) {
         clear();
         error.textContent = e.message;
@@ -1048,7 +1062,7 @@
       setBusy(true);
       try {
         await authPost("avatar/reset");
-        await refreshAccount("已恢复默认头像");
+        await refreshAccount(t("acc.avatarResetDone"));
       } catch (e) {
         error.textContent = e.message;
       } finally {
@@ -1070,27 +1084,27 @@
             <strong class="profile-name">${escapeHtml(name)}</strong>
             <div class="avatar-tools">
               <input hidden type="file" id="avatar-file" accept="image/jpeg,image/png,image/webp">
-              <button class="linkish" id="avatar-pick">${info.avatar ? "更换头像" : "上传头像"}</button>
-              ${info.avatar ? '<button class="linkish" id="avatar-reset">恢复默认</button>' : ""}
+              <button class="linkish" id="avatar-pick">${escapeHtml(info.avatar ? t("acc.avatarChange") : t("acc.avatarUpload"))}</button>
+              ${info.avatar ? `<button class="linkish" id="avatar-reset">${escapeHtml(t("acc.avatarReset"))}</button>` : ""}
             </div>
-            <small>JPG、PNG 或 WebP，最大 5 MB</small>
+            <small>${escapeHtml(t("acc.avatarHint"))}</small>
           </div>
         </div>
-        <button class="btn ghost" data-edit="username">修改用户名</button>
+        <button class="btn ghost" data-edit="username">${escapeHtml(t("acc.editUsername"))}</button>
       </div>
       <p role="alert" id="avatar-error" class="login-feedback"></p>
-      <p class="auth-note">用户名也是昵称。${info.autoName ? "这是随机昵称，首次改名不占每月 3 次额度。" : `本月还可修改 ${info.changesLeft} 次，每月 1 日重置。`}</p>
+      <p class="auth-note">${escapeHtml(info.autoName ? t("acc.usernameNoteAuto") : t("acc.usernameNoteLeft", { n: info.changesLeft }))}</p>
       <div class="profile-row">
-        <div><h2>密码登录</h2><span class="auth-note">${info.hasPassword ? "已设置" : "未设置"}</span></div>
+        <div><h2>${escapeHtml(t("acc.pwLoginTitle"))}</h2><span class="auth-note">${escapeHtml(info.hasPassword ? t("acc.pwSet") : t("acc.pwUnset"))}</span></div>
         <div class="top-actions">
-          ${info.hasPassword ? `<button class="btn ghost" data-edit="change">修改密码</button>
-            ${info.canReset ? '<button class="btn ghost" data-edit="reset">重置密码</button>' : ""}
-            <button class="linkish" data-unlink="password">解绑密码</button>`
-          : '<button class="btn ghost" data-edit="bind">设置密码</button>'}
+          ${info.hasPassword ? `<button class="btn ghost" data-edit="change">${escapeHtml(t("acc.pwChange"))}</button>
+            ${info.canReset ? '<button class="btn ghost" data-edit="reset">${escapeHtml(t("acc.pwReset"))}</button>' : ""}
+            <button class="linkish" data-unlink="password">${escapeHtml(t("acc.pwUnlink"))}</button>`
+          : '<button class="btn ghost" data-edit="bind">${escapeHtml(t("acc.pwBind"))}</button>'}
         </div>
       </div>
-      ${info.hasPassword && !info.identities.length ? '<p class="auth-note">建议绑定备用登录方式，忘记密码时可用它找回账号。</p>' : ""}
-      ${!info.recentLogin ? '<p class="auth-note">为保护账号，请重新登录后在 10 分钟内修改账号或绑定信息。</p>' : ""}
+      ${info.hasPassword && !info.identities.length ? '<p class="auth-note">${escapeHtml(t("acc.pwBackupHint"))}</p>' : ""}
+      ${!info.recentLogin ? '<p class="auth-note">${escapeHtml(t("acc.recentLoginNote"))}</p>' : ""}
       <div id="profile-edit" hidden></div>
     </div>`;
   }
@@ -1106,7 +1120,7 @@
     wireAvatar(root, refreshAccount);
     function edit(fields, action, submit) {
       panel.hidden = false;
-      panel.innerHTML = accountForm(fields, action) + '<button class="linkish" type="button" data-close>取消</button>';
+      panel.innerHTML = accountForm(fields, action) + `<button class="linkish" type="button" data-close>${escapeHtml(t("common.cancel"))}</button>`;
       $("[data-close]", panel).onclick = () => { panel.hidden = true; panel.replaceChildren(); };
       wireForm(panel, submit);
       $("input,button", panel).focus();
@@ -1116,24 +1130,24 @@
       const op = b.dataset.edit;
       const rename = op === "username";
       const fields = rename ? nameField(info.username || "")
-        : (op === "change" ? secretField("currentPassword", "当前密码", true) : "") + newSecrets();
-      const note = rename && info.hasPassword ? "保存后请用新用户名登录，原名将可供其他人注册。"
-        : op === "reset" ? "你已通过其他登录方式验证身份，可以直接设置新密码。" : "";
-      edit(fields + (note ? `<p class="auth-note">${note}</p>` : ""), "确认保存", async data => {
+        : (op === "change" ? secretField("currentPassword", t("acc.currentPw"), true) : "") + newSecrets();
+      const note = rename && info.hasPassword ? t("acc.renameNote")
+        : op === "reset" ? t("acc.resetNote") : "";
+      edit(fields + (note ? `<p class="auth-note">${escapeHtml(note)}</p>` : ""), t("acc.confirmSave"), async data => {
         if (op === "bind") data.username = info.username;
         await authPost(rename ? "username" : "password/" + op, data);
-        await refreshAccount(rename ? "用户名已保存" : "密码已保存，其他设备已退出登录");
+        await refreshAccount(rename ? t("acc.usernameSaved") : t("acc.pwSaved"));
       });
     });
     $$("[data-unlink]", root).forEach(b => b.onclick = () => {
       const provider = b.dataset.unlink;
       const label = IDENTITY_LABELS[provider];
-      edit(`<p>确认解绑${escapeHtml(label)}？</p>
-        <p class="auth-note">训练数据和用户名会保留。其他设备将退出登录，当前设备若使用此方式登录也会退出。</p>`,
-        "确认解绑", async () => {
+      edit(`<p>${escapeHtml(t("acc.unlinkConfirm", { label }))}</p>
+        <p class="auth-note">${escapeHtml(t("acc.unlinkNote"))}</p>`,
+        t("acc.unlinkBtn"), async () => {
           const res = await authPost("unlink", {provider, bindingId:b.dataset.binding});
           if (res.signedOut) location.replace("/");
-          else await refreshAccount("已解绑" + label);
+          else await refreshAccount(t("acc.unlinked", { label }));
         });
     });
   }
@@ -1163,21 +1177,21 @@
     const oauthBtns = list.map((provider) => {
       const name = IDENTITY_LABELS[provider.id];
       const label = name
-        ? `使用 ${name}${provider.id === "wechat" ? "扫码" : ""} 继续`
-        : provider.label || "使用第三方账号继续";
+        ? t(provider.id === "wechat" ? "login.continueWithScan" : "login.continueWith", { name })
+        : provider.label || t("login.continueWithThirdParty");
       return `<a class="btn ghost login-provider" href="${escapeHtml(provider.href || "#")}">${escapeHtml(label)}</a>`;
     });
     if (xhs) {
-      oauthBtns.push(`<button class="btn ghost login-provider" type="button" id="login-xhs-btn">使用小红书扫码继续</button>`);
+      oauthBtns.push(`<button class="btn ghost login-provider" type="button" id="login-xhs-btn">${escapeHtml(t("login.continueWithXhs"))}</button>`);
     }
     const parts = [];
     if (sms) {
       parts.push(`<div id="login-sms-slot"></div>`);
     } else if (smsPaused) {
-      parts.push(`<p class="auth-note">短信验证码当前已暂停，请使用其他登录方式。</p>`);
+      parts.push(`<p class="auth-note">${escapeHtml(t("login.smsPaused"))}</p>`);
     }
     if ((sms || smsPaused) && oauthBtns.length) {
-      parts.push(`<div class="auth-divider">或</div>`);
+      parts.push(`<div class="auth-divider">${escapeHtml(t("login.or"))}</div>`);
     }
     if (oauthBtns.length) {
       parts.push(`<div class="login-oauth-grid">${oauthBtns.join("")}</div>`);
@@ -1206,14 +1220,14 @@
       }
       showLogin(false);
       if (["#account", "#bind-conflict"].includes(window.location.hash)) {
-        if (window.location.hash === "#bind-conflict") toast("该登录方式已绑定其他账号，无法重复绑定", 6000);
+        if (window.location.hash === "#bind-conflict") toast(t("login.bindConflict"), 6000);
         showView("account");
         history.replaceState(null, "", window.location.pathname);
       }
       await refresh();
       if (window.location.hash === "#analytics" && canViewStats()) showView("analytics");
     } catch (e) {
-      toast("无法连接服务: " + e.message);
+      toast(t("login.connectFailed", { msg: e.message }));
     }
   }
 
@@ -1222,7 +1236,7 @@
     try {
       const res = await fetch("/api/demo/state", { credentials: "same-origin" });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "无法加载演示数据");
+      if (!res.ok) throw new Error(data.error || t("demo.loadFailed"));
       state.demoMode = true;
       state.data = data;
       state.bodyMetrics = null;
@@ -1234,9 +1248,9 @@
       showLogin(false);
       syncCalToToday();
       render();
-      toast("已进入演示模式（只读体验）");
+      toast(t("demo.enteredToast"));
     } catch (e) {
-      toast("加载演示失败: " + e.message);
+      toast(t("demo.enterFailed", { msg: e.message }));
     } finally {
       $("#app").classList.remove("loading");
     }
@@ -1267,7 +1281,7 @@
       }
       render();
     } catch (e) {
-      if (!String(e.message).includes("未登录")) toast("加载失败: " + e.message);
+      if (!String(e.message).includes("未登录") && !String(e.message).includes(t("login.notLoggedIn"))) toast(t("login.connectFailed", { msg: e.message }));
     } finally {
       $("#app").classList.remove("loading");
     }
@@ -1394,7 +1408,7 @@
 
   function providerName(videoId) {
     const [pid] = splitId(videoId);
-    return (PROVIDERS[pid] || PROVIDERS[DEFAULT_PROVIDER]).name;
+    return pid === "bili" ? t("provider.bili") : t("provider.yt");
   }
 
   function videoIdFromUrl(raw) {
@@ -1416,7 +1430,7 @@
   }
 
   function extraTitleLink(ex, prefix) {
-    const label = escapeHtml((prefix || "") + (ex.title || ex.url || "加练"));
+    const label = escapeHtml((prefix || "") + (ex.title || ex.url || t("common.extra")));
     const href = extraOpenUrl(ex);
     if (!href) return `<span>${label}</span>`;
     return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener">${label}</a>`;
@@ -1469,12 +1483,12 @@
   function extrasSummary(row) {
     const list = row?.extras || [];
     const secs = list.reduce((n, ex) => n + (Number(ex.durationSec) || 0), 0);
-    return `加练 ×${list.length}${secs ? ` · ${fmtMin(secs)}` : ""}`;
+    return `${t("log.extraSummary", { n: list.length })}${secs ? ` · ${fmtMin(secs)}` : ""}`;
   }
 
   // P6 起只有一种休息（「跳过」删了）：这天不排课，主课挪到下一天。
   function extrasOnlyNote() {
-    return "休息";
+    return t("common.rest");
   }
 
   function durationInRange(startStr, endStr) {
@@ -1539,7 +1553,7 @@
       weeks[i].ongoing ? [] : [`${xAt(i).toFixed(1)},${yAt(v).toFixed(1)}`]
     ).join(" ");
     const dotsC = counts
-      .map((v, i) => `<circle cx="${xAt(i).toFixed(1)}" cy="${yC(v).toFixed(1)}" r="4" class="dot-c${weeks[i].ongoing ? " ongoing" : ""}"><title>${escapeHtml(weeks[i].label)}：${v} 次</title></circle>`)
+      .map((v, i) => `<circle cx="${xAt(i).toFixed(1)}" cy="${yC(v).toFixed(1)}" r="4" class="dot-c${weeks[i].ongoing ? " ongoing" : ""}"><title>${escapeHtml(weeks[i].label)}: ${escapeHtml(t("common.times", { n: v }))}</title></circle>`)
       .join("");
     const dotsD = durs
       .map((v, i) => {
@@ -1548,12 +1562,12 @@
       })
       .join("");
     const xLabels = weeks
-      .map((w, i) => `<text x="${xAt(i).toFixed(1)}" y="${H - 8}" text-anchor="middle" class="axis-x">${w.ongoing ? "本周·进行中" : escapeHtml(w.label)}</text>`)
+      .map((w, i) => `<text x="${xAt(i).toFixed(1)}" y="${H - 8}" text-anchor="middle" class="axis-x">${w.ongoing ? escapeHtml(t("review.thisWeekOngoing")) : escapeHtml(w.label)}</text>`)
       .join("");
-    return `<svg class="dual-line-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="近 5 周训练次数与时长，折线连接已结束的周，空心点表示本周累计">
+    return `<svg class="dual-line-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escapeHtml(t("review.chartAria"))}">
       ${grid}
-      <text x="${pad.l}" y="12" class="axis-l cap">次数</text>
-      <text x="${pad.l + iw}" y="12" text-anchor="end" class="axis-r cap">${unit === "h" ? "小时" : "分钟"}</text>
+      <text x="${pad.l}" y="12" class="axis-l cap">${escapeHtml(t("review.axisCount"))}</text>
+      <text x="${pad.l + iw}" y="12" text-anchor="end" class="axis-r cap">${escapeHtml(unit === "h" ? t("review.axisHour") : t("review.axisMin"))}</text>
       <polyline class="line-d" fill="none" points="${trendPoints(durs, yD)}"/>
       <polyline class="line-c" fill="none" points="${trendPoints(counts, yC)}"/>
       ${dotsD}${dotsC}${xLabels}
@@ -1645,7 +1659,7 @@
   }
 
   function mainsCountLabel(n) {
-    return n === 2 ? "两节" : `${n} 节`;
+    return n === 2 ? t("common.sessions2") : t("common.sessions", { n });
   }
 
   function mainEntryLabel(entry, row) {
@@ -1672,7 +1686,7 @@
     if (list.length <= 1) return mainLabel(row);
     const labels = list.map((m) => mainEntryLabel(m, row));
     const joined = labels.join(" + ");
-    return joined.length <= 34 ? joined : `${labels[0]} 等 ${labels.length} 节`;
+    return joined.length <= 34 ? joined : t("log.mainsMore", { first: labels[0], n: labels.length });
   }
 
   function mainsDurationSec(row) {
@@ -1720,7 +1734,7 @@
     // A day with its video changed (改主课视频)
     if (row.kind === "custom") {
       const title = (main.title || "").trim();
-      if (!title) return "自定义";
+      if (!title) return t("common.custom");
       // keep cell readable
       return title.length > 14 ? title.slice(0, 12) + "…" : title;
     }
@@ -1729,7 +1743,7 @@
     const pl = playlists()[pid];
     const name = pl ? displayNameOf(pl) : listName;
     if (name) return `${cellName(name)}${day}`;
-    return day ? day.trim() : "训练";
+    return day ? day.trim() : t("common.workout");
   }
 
   function calendarTag(row) {
@@ -1740,9 +1754,9 @@
           .flatMap((ex) => ex.keywords || [])
           .slice(0, 2)
           .join(" ");
-        return `<b>加练</b>${exKws ? `<br/>${escapeHtml(exKws)}` : ""}`;
+        return `<b>${escapeHtml(t("common.extra"))}</b>${exKws ? `<br/>${escapeHtml(exKws)}` : ""}`;
       }
-      return escapeHtml(row.restReason || "休息");
+      return escapeHtml(row.restReason || t("common.rest"));
     }
     const list = mainsOf(row);
     if (list.length > 1) {
@@ -1767,8 +1781,7 @@
 
   /** `2026-09-25` → `9月25日`。月和日都不补零，不带星期——要塞进按钮里。 */
   function shortDateCn(dateStr) {
-    const [, m, day] = String(dateStr).split("-");
-    return `${Number(m)}月${Number(day)}日`;
+    return fmtShortDate(dateStr);
   }
 
   /**
@@ -1804,8 +1817,8 @@
    */
   function dayWords(dateStr) {
     return dateStr === state.data?.today
-      ? { day: "今天", next: "明天" }
-      : { day: "这天", next: "第二天" };
+      ? { day: t("common.todayWord"), next: t("common.tomorrowWord") }
+      : { day: t("common.thatDayWord"), next: t("common.nextDayWord") };
   }
 
   /**
@@ -1887,45 +1900,45 @@
       (!settled || isToday) && !isRest && row.kind === "workout" && mains.length > 1;
     const splitRow = canSplit
       ? actionRow(
-          `<button class="btn" type="button" data-act="split-last">拆开</button>`,
-          `${w.day}只练一节，多出来的那节挪到${w.next}。`
+          `<button class="btn" type="button" data-act="split-last">${escapeHtml(t("drawer.split"))}</button>`,
+          t("drawer.splitHint", { day: w.day, next: w.next })
         )
       : "";
     const planActions = settled
       ? (canOverride
-          ? `<div class="action-grid"><button class="btn" type="button" data-act="override">改主课视频</button></div>`
+          ? `<div class="action-grid"><button class="btn" type="button" data-act="override">${escapeHtml(t("drawer.override"))}</button></div>`
           : "") + splitRow
       : isRest
       ? actionRow(
-          `<button class="btn danger" type="button" data-act="rest">取消休息</button>`,
-          `${w.day}照常练，后面的课都提前一天。`
+          `<button class="btn danger" type="button" data-act="rest">${escapeHtml(t("drawer.cancelRest"))}</button>`,
+          t("drawer.cancelRestHint", { day: w.day })
         )
       : [
           actionRow(
-            `<button class="btn danger" type="button" data-act="rest">休息</button>`,
-            `${w.day}不练，这节课挪到${w.next}。`
+            `<button class="btn danger" type="button" data-act="rest">${escapeHtml(t("common.rest"))}</button>`,
+            t("drawer.restHint", { day: w.day, next: w.next })
           ),
           actionRow(
-            `<button class="btn" type="button" data-act="override">改主课视频</button>`,
-            `${w.day}换个视频练，原来这节课挪到${w.next}。`
+            `<button class="btn" type="button" data-act="override">${escapeHtml(t("drawer.override"))}</button>`,
+            t("drawer.overrideHint", { day: w.day, next: w.next })
           ),
           mergeTarget
             ? actionRow(
                 `<button class="btn" type="button" data-act="merge-into-prev">${
                   mergeTarget.date === shiftDateStr(dateStr, -1)
-                    ? "放在前一天训练"
-                    : `放在 ${shortDateCn(mergeTarget.date)} 训练`
+                    ? escapeHtml(t("drawer.mergePrev"))
+                    : escapeHtml(t("drawer.mergeDate", { date: shortDateCn(mergeTarget.date) }))
                 }</button>`,
                 mergeTarget.date === shiftDateStr(dateStr, -1)
-                  ? `这节课挪到前一天一起练，后面的课都提前一天。`
-                  : `这节课挪到 ${shortDateCn(mergeTarget.date)} 一起练，后面的课都提前一天。`
+                  ? t("drawer.mergePrevHint")
+                  : t("drawer.mergeDateHint", { date: shortDateCn(mergeTarget.date) })
               )
             : "",
           splitRow,
           isManualDate(dateStr)
             ? actionRow(
-                `<button class="btn" type="button" data-act="restore-auto">恢复自动排课</button>`,
-                `${w.day}改回按片单自动排的课，后面的课可能跟着挪。`
+                `<button class="btn" type="button" data-act="restore-auto">${escapeHtml(t("drawer.restoreAuto"))}</button>`,
+                t("drawer.restoreAutoHint", { day: w.day })
               )
             : "",
         ].join("");
@@ -1933,19 +1946,17 @@
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
         <div>
           <h2 id="drawer-title">${escapeHtml(row.dateLabel || dateStr)}</h2>
-          <div class="sub">${escapeHtml(dateStr)} · 当天操作${
-            settled ? "" : " · 拖到另一天：交换或插入"
-          }</div>
+          <div class="sub">${escapeHtml(settled ? t("drawer.sub", { date: dateStr }) : t("drawer.subDrag", { date: dateStr }))}</div>
         </div>
-        <button class="btn ghost" type="button" data-close>关闭</button>
+        <button class="btn ghost" type="button" data-close>${escapeHtml(t("common.close"))}</button>
       </div>
       <section>
-        <h3>状态</h3>
+        <h3>${escapeHtml(t("drawer.status"))}</h3>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <span class="pill ${
             extrasOnly ? "sky" : isRest ? "rest" : row.completed ? "ok" : "acid"
           }">${
-            extrasOnly ? "加练日" : isRest ? "休息" : row.completed ? "已完成" : "计划中"
+            escapeHtml(extrasOnly ? t("common.extraDay") : isRest ? t("common.rest") : row.completed ? t("common.completed") : t("common.planned"))
           }</span>
           ${
             // A 并课 day draws from two playlists, so one pill would mislead.
@@ -1957,25 +1968,23 @@
           }
           ${
             !isRest && row.kind === "custom"
-              ? `<span class="pill sky">自选视频</span>`
+              ? `<span class="pill sky">${escapeHtml(t("common.customVideo"))}</span>`
               : ""
           }
-          ${manual ? `<span class="pill rest">已固定</span>` : ""}
+          ${manual ? `<span class="pill rest">${escapeHtml(t("common.manualPinned"))}</span>` : ""}
         </div>
         ${
           manual
-            ? `<p class="manual-day-note">这天的安排不会随片单自动变化；${
-                isRest ? "点下方的取消休息即可恢复自动排课。" : "可在下方恢复自动排课。"
-              }</p>`
+            ? `<p class="manual-day-note">${escapeHtml(isRest ? t("drawer.manualNoteRest") : t("drawer.manualNote"))}</p>`
             : ""
         }
       </section>
       <section>
-        <h3>主课</h3>
+        <h3>${escapeHtml(t("drawer.main"))}</h3>
         ${
           isRest
             ? `<p style="color:var(--muted);font-size:13px">${
-                extrasOnly ? "这天休息，只做了加练。" : escapeHtml(row.restReason || "休息")
+                extrasOnly ? escapeHtml(t("drawer.restExtrasOnly")) : escapeHtml(row.restReason || t("common.rest"))
               }</p>`
             : mainCards
                 .map(
@@ -1984,9 +1993,7 @@
                   }">
                 <div>${
                     mainCards.length > 1
-                      ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px"><span class="pill acid">第 ${
-                          i + 1
-                        } 节</span><span class="pill sky">${fmtMin(m.video?.durationSec)}</span></div>`
+                      ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px"><span class="pill acid">${escapeHtml(t("today.sessionNth", { n: i + 1 }))}</span><span class="pill sky">${fmtMin(m.video?.durationSec)}</span></div>`
                       : ""
                   }
                   <h4 style="margin:0 0 6px;font-size:16px">${escapeHtml(mainEntryLabel(m, row))}</h4>
@@ -1996,7 +2003,7 @@
                     m.video?.url
                       ? `<p style="margin:10px 0 0;font-size:12px"><a style="color:var(--acid)" href="${escapeHtml(
                           m.video.url
-                        )}" target="_blank" rel="noopener">打开视频</a> · ${fmtMin(
+                        )}" target="_blank" rel="noopener">${escapeHtml(t("common.openVideo"))}</a> · ${fmtMin(
                           m.video.durationSec
                         )}</p>`
                       : ""
@@ -2008,38 +2015,38 @@
         }
       </section>
       <section>
-        <h3>当天操作</h3>
+        <h3>${escapeHtml(t("drawer.actions"))}</h3>
         <div class="action-list">
           ${planActions}
           ${actionRow(
-            `<button class="btn" type="button" data-act="extra">＋ 加练</button>`,
-            `${w.day}的课照常，另外多练一节；练过的课之后不再重复排。`
+            `<button class="btn" type="button" data-act="extra">${escapeHtml(t("drawer.addExtra"))}</button>`,
+            t("drawer.addExtraHint", { day: w.day })
           )}
         </div>
         ${
           isRest
             ? ""
             : `<div class="action-grid" style="margin-top:8px"><button class="btn primary" type="button" data-act="complete">${
-                row.completed ? "取消完成" : "标记完成"
+                escapeHtml(row.completed ? t("drawer.markIncomplete") : t("today.markDoneBtn"))
               }</button>${
                 row.completed && modules().shareCard && window.DailyFitShare
-                  ? `<button class="btn ghost" type="button" data-share-date="${escapeHtml(row.date)}">生成打卡图</button>`
+                  ? `<button class="btn ghost" type="button" data-share-date="${escapeHtml(row.date)}">${escapeHtml(t("today.shareBtn"))}</button>`
                   : ""
               }</div>${rpePickerHtml(row.date, state.data?.store?.days?.[row.date]?.rpe)}`
         }
         ${
           isRest && extrasOnly && modules().shareCard && window.DailyFitShare
-            ? `<div class="action-grid" style="margin-top:8px"><button class="btn ghost" type="button" data-share-date="${escapeHtml(row.date)}">生成打卡图</button></div>`
+            ? `<div class="action-grid" style="margin-top:8px"><button class="btn ghost" type="button" data-share-date="${escapeHtml(row.date)}">${escapeHtml(t("today.shareBtn"))}</button></div>`
             : ""
         }
         ${
           settled
-            ? `<p style="margin:10px 0 0;font-size:12px;color:var(--faint)">这一天已经过去，排到的课不会再变。</p>`
+            ? `<p style="margin:10px 0 0;font-size:12px;color:var(--faint)">${escapeHtml(t("drawer.settledNote"))}</p>`
             : ""
         }
       </section>
       <section>
-        <h3>加练列表</h3>
+        <h3>${escapeHtml(t("drawer.extrasList"))}</h3>
         ${
           (row.extras || []).length
             ? (row.extras || [])
@@ -2047,11 +2054,11 @@
                   (ex, i) => `
             <div class="extra-row">
               <span>${extraTitleLink(ex)} · ${fmtMin(ex.durationSec)}</span>
-              <button class="btn ghost" type="button" data-del-extra="${i}" style="padding:6px 10px">删</button>
+              <button class="btn ghost" type="button" data-del-extra="${i}" style="padding:6px 10px">${escapeHtml(t("common.delShort"))}</button>
             </div>`
                 )
                 .join("")
-            : `<p style="color:var(--faint);font-size:13px">暂无加练</p>`
+            : `<p style="color:var(--faint);font-size:13px">${escapeHtml(t("drawer.noExtras"))}</p>`
         }
       </section>
       <section id="drawer-form" style="display:none"></section>
@@ -2117,13 +2124,13 @@
     const dateStr = row.date;
     try {
       if (act === "rest") {
-        await runBusy("保存中…", async () => {
+        await runBusy(t("common.saving"), async () => {
           if (row.kind === "rest") {
             await patchDay(dateStr, { status: "planned", restReason: "" });
-            toast("已取消休息");
+            toast(t("drawer.toastRestOff"));
           } else {
-            await patchDay(dateStr, { status: "rest", restReason: "休息", completed: false });
-            toast("已设为休息");
+            await patchDay(dateStr, { status: "rest", restReason: t("common.rest"), completed: false });
+            toast(t("drawer.toastRestOn"));
           }
         });
         return;
@@ -2131,42 +2138,42 @@
       if (act === "merge-into-prev") {
         const target = mergeTargetOf(dateStr);
         if (!target) {
-          toast("前一天不是训练日，挪不过去");
+          toast(t("drawer.toastNoPrev"));
           return;
         }
-        await runBusy("保存中…", async () => {
+        await runBusy(t("common.saving"), async () => {
           await patchDay(dateStr, { trainWithPreviousDay: true });
-          toast(`已挪到 ${shortDateCn(target.date)}`);
+          toast(t("drawer.toastMerged", { date: shortDateCn(target.date) }));
         });
         return;
       }
       if (act === "restore-auto") {
-        await runBusy("保存中…", async () => {
+        await runBusy(t("common.saving"), async () => {
           await patchDay(dateStr, { restoreAuto: true });
-          toast("已恢复自动排课");
+          toast(t("drawer.toastRestored"));
         });
         return;
       }
       if (act === "split-last") {
         const count = (mainsOf(row).length || 1) - 1;
         if (count < 1) {
-          toast("当天只有一节，拆不了");
+          toast(t("drawer.toastCannotSplit"));
           return;
         }
-        await runBusy("保存中…", async () => {
+        await runBusy(t("common.saving"), async () => {
           await patchDay(dateStr, { courseCount: count });
-          toast(`已拆开 · 当天 ${mainsCountLabel(count)}`);
+          toast(t("drawer.toastSplit", { count: mainsCountLabel(count) }));
         });
         return;
       }
       if (act === "complete") {
         if (row.kind === "rest") {
-          toast("休息日无需标记完成");
+          toast(t("drawer.toastRestNoComplete"));
           return;
         }
-        await runBusy("保存中…", async () => {
+        await runBusy(t("common.saving"), async () => {
           await patchDay(dateStr, { completed: !row.completed });
-          toast(row.completed ? "已取消完成" : "已标记完成");
+          toast(row.completed ? t("drawer.toastUncompleted") : t("drawer.toastCompleted"));
         });
         return;
       }
@@ -2180,44 +2187,44 @@
     const box = $("#drawer-form");
     box.style.display = "block";
     box.innerHTML = `
-      <h3>${mode === "override" ? "改主课视频" : "添加加练"}</h3>
+      <h3>${escapeHtml(mode === "override" ? t("drawer.override") : t("drawer.linkAddExtra"))}</h3>
       <form id="link-form">
-        <div class="field"><label for="link-url">单集视频链接</label><input id="link-url" type="url" placeholder="YouTube 或哔哩哔哩链接" /></div>
-        <div class="field"><label for="link-title">标题（可选）</label><input id="link-title" type="text" placeholder="解析失败时使用" /></div>
-        <button class="btn primary" type="submit" id="link-go">解析并应用</button>
+        <div class="field"><label for="link-url">${escapeHtml(t("drawer.linkUrl"))}</label><input id="link-url" type="url" placeholder="${escapeHtml(t("drawer.linkUrlPh"))}" /></div>
+        <div class="field"><label for="link-title">${escapeHtml(t("drawer.linkTitle"))}</label><input id="link-title" type="text" placeholder="${escapeHtml(t("drawer.linkTitlePh"))}" /></div>
+        <button class="btn primary" type="submit" id="link-go">${escapeHtml(t("drawer.linkSubmit"))}</button>
       </form>
     `;
     $("#link-url").focus();
     $("#link-form").onsubmit = async (ev) => {
       ev.preventDefault();
       const url = $("#link-url").value.trim();
-      if (!url) return toast("请输入链接");
+      if (!url) return toast(t("drawer.toastNeedUrl"));
       if (mode === "extra" && extraAlreadyOnDay(dateStr, url)) {
-        return toast("该视频已加练");
+        return toast(t("drawer.toastDupExtra"));
       }
       const titleHint = $("#link-title").value.trim();
-      await runBusy("解析中…", async () => {
+      await runBusy(t("drawer.toastParsing"), async () => {
         try {
           const fromLib = extraFromLibrary(url, titleHint);
           if (mode === "extra" && fromLib?.title && fromLib.title !== url && fromLib.durationSec != null) {
             await patchDay(dateStr, { addExtra: fromLib });
-            toast("已添加加练");
+            toast(t("drawer.toastExtraAdded"));
             return;
           }
-          toast("解析中…", 0);
+          toast(t("drawer.toastParsing"), 0);
           const parsed = await api("/api/parse", {
             method: "POST",
             body: JSON.stringify({ url, enrichDurations: true }),
           });
           const v = parsed.videos?.[0];
-          if (!v) throw new Error("未解析到视频");
+          if (!v) throw new Error(t("drawer.toastNoVideo"));
           if (mode === "override") {
             const past = isSettledDate(dateStr);
             await patchDay(dateStr, { overrideVideo: v, mainOverrideVideoId: v.id });
             toast(
               past
-                ? "已记下这天实际练的课"
-                : `已换成这个视频，原来这节课挪到${dayWords(dateStr).next}`
+                ? t("drawer.toastOverridePast")
+                : t("drawer.toastOverrideFuture", { next: dayWords(dateStr).next })
             );
           } else {
             await patchDay(dateStr, {
@@ -2230,7 +2237,7 @@
                 keywords: v.keywords,
               },
             });
-            toast("已添加加练");
+            toast(t("drawer.toastExtraAdded"));
           }
         } catch (e) {
           if (mode === "extra") {
@@ -2242,8 +2249,8 @@
               await patchDay(dateStr, { addExtra: resolved });
               toast(
                 resolved.durationSec != null
-                  ? "解析失败，已从片库补全加练"
-                  : "解析失败，已从片库添加加练"
+                  ? t("drawer.toastExtraFromLibDur")
+                  : t("drawer.toastExtraFromLib")
               );
               return;
             }
@@ -2255,23 +2262,23 @@
                   durationSec: durationFromTitle(titleHint),
                 },
               });
-              toast("解析失败，已用标题添加加练");
+              toast(t("drawer.toastExtraByTitle"));
               return;
             }
           }
-          toast("解析失败: " + e.message);
+          toast(t("drawer.toastParseFailed", { msg: e.message }));
         }
       });
     };
   }
 
   async function deleteExtra(dateStr, index) {
-    await runBusy("保存中…", async () => {
+    await runBusy(t("common.saving"), async () => {
       const row = dayMap()[dateStr];
       const extras = [...(row.extras || [])];
       extras.splice(index, 1);
       await patchDay(dateStr, { extras });
-      toast("已删除加练");
+      toast(t("drawer.toastExtraDeleted"));
     });
   }
 
@@ -2282,8 +2289,8 @@
     try {
       toast(
         swap
-          ? `交换 ${shortMd(from)} ↔ ${shortMd(to)} …`
-          : `把 ${shortMd(from)} 插到 ${shortMd(to)} …`
+          ? t("swap.doing", { a: shortMd(from), b: shortMd(to) })
+          : t("swap.inserting", { a: shortMd(from), b: shortMd(to) })
       );
       state.data = await api(swap ? "/api/days/swap" : "/api/days/insert", {
         method: "POST",
@@ -2291,19 +2298,19 @@
       });
       state.swapMode = false;
       state.swapPick = null;
-      toast(swap ? "已交换两天内容" : `已插到 ${shortMd(to)}`);
+      toast(swap ? t("swap.done") : t("swap.inserted", { date: shortMd(to) }));
       render();
       $(`#cal-grid button[data-date="${to}"]`)?.focus();
     } catch (e) {
-      toast((swap ? "交换失败: " : "插入失败: ") + e.message);
+      toast(t(swap ? "swap.failed" : "swap.insertFailed", { msg: e.message }));
     }
   }
 
   function render() {
     if (!state.data) return;
-    const t = state.data.today;
-    const wd = t && t.length >= 10 ? "日一二三四五六"[new Date(t + "T00:00:00").getDay()] : "";
-    $("#banner-today").textContent = wd ? `今天 ${shortDateCn(t)}（周${wd}）` : `今天 ${t}`;
+    const td = state.data.today;
+    const wd = td && td.length >= 10 ? fmtWeekday(td) : "";
+    $("#banner-today").textContent = wd ? t("banner.today", { date: shortDateCn(td), wd }) : t("banner.todayPlain", { date: td });
     $("#demo-banner")?.classList.toggle("show", !!state.demoMode);
     $("#stats-nav").hidden = !canViewStats();
     window.DailyFitTimer?.setVisible(state.view !== "analytics" && !!modules().timer);
@@ -2328,7 +2335,7 @@
    * 首页进度卡和片库的片单卡（P6 spec §6.1）都调它。
    */
   function roundText(card) {
-    return `第 ${card.round} 遍 · ${card.done}/${card.total}`;
+    return t("today.roundText", { round: card.round, done: card.done, total: card.total });
   }
 
   /**
@@ -2340,7 +2347,7 @@
   function playlistProgressHtml(cards) {
     const followed = (cards || []).filter((c) => c.following);
     if (!followed.length)
-      return `<p class="note">去片库打开跟练，就能开始排课。</p>`;
+      return `<p class="note">${escapeHtml(t("today.noFollowing"))}</p>`;
     return followed
       .map((c, i) => {
         const pct = Math.min(100, c.percent ?? 0);
@@ -2359,9 +2366,7 @@
           ${
             missing
               ? `<details class="note" style="margin:6px 0 0">
-                   <summary style="cursor:pointer;opacity:.75">这一遍还差 ${
-                     c.missing.length
-                   } 节</summary>
+                   <summary style="cursor:pointer;opacity:.75">${escapeHtml(t("today.missingCount", { n: c.missing.length }))}</summary>
                    <ul style="margin:6px 0 0;padding-left:18px">${missing}</ul>
                  </details>`
               : ""
@@ -2391,9 +2396,9 @@
       </div>`;
     return `
       <div class="grid-3">
-        ${box("这一遍还剩", s.remainingThisRound, "跟练中的片单里，这一遍还没练过的节数")}
-        ${box("练过的课", s.practicedCourses, "打过卡的日子上一共练了多少节")}
-        ${box("加练", s.practicedExtras, "打过卡的日子上一共多练了多少次", "var(--sky)")}
+        ${box(escapeHtml(t("today.statRemaining")), s.remainingThisRound, escapeHtml(t("today.statRemainingSub")))}
+        ${box(escapeHtml(t("today.statPracticed")), s.practicedCourses, escapeHtml(t("today.statPracticedSub")))}
+        ${box(escapeHtml(t("today.statExtras")), s.practicedExtras, escapeHtml(t("today.statExtrasSub")), "var(--sky)")}
       </div>`;
   }
 
@@ -2401,10 +2406,10 @@
     if (!row) return null;
     const dateStr = row.date || todayDateStr();
     const baseDate = dateStr.length >= 10 ? new Date(dateStr + "T00:00:00") : new Date();
-    const wd = dateStr.length >= 10 ? "周" + "日一二三四五六"[baseDate.getDay()] : "";
+    const wd = dateStr.length >= 10 ? fmtWeekday(dateStr) : "";
     const mains = mainsOf(row);
     const mainTitles = mains.map((m) => mainEntryLabel(m, row)).filter(Boolean);
-    const extraTitles = (row.extras || []).map((ex) => ex.title || ex.url || "加练").filter(Boolean);
+    const extraTitles = (row.extras || []).map((ex) => ex.title || ex.url || t("common.extra")).filter(Boolean);
     const totalMinutes = Math.round(rowDurationSec(row) / 60);
     const firstPid = mains[0]?.playlistId || row.playlistId || "";
     const progCard = (state.data?.playlistProgress || []).find((c) => c.id === firstPid);
@@ -2464,7 +2469,7 @@
     if (!window.DailyFitShare) return;
     const row = dayMap()[dateStr] || (state.data?.todayRow?.date === dateStr ? state.data.todayRow : null);
     const payload = buildSharePayload(row);
-    if (!payload) return toast("暂无可分享的训练记录");
+    if (!payload) return toast(t("today.noShareRecord"));
     window.DailyFitShare.openShareModal(payload);
   }
 
@@ -2492,7 +2497,7 @@
     const canShareToday = !!(mods.shareCard && row && (row.completed || extrasOnly) && window.DailyFitShare);
     const miniMuscleHtml =
       mods.muscles && row && row.muscles && Object.keys(row.muscles).length && window.DailyFitViz
-        ? `<div class="dfv-today-mini" title="今日目标肌群">${window.DailyFitViz.renderMiniBodySvg(row.muscles, { size: "mini", showLabels: false })}</div>`
+        ? `<div class="dfv-today-mini" title="${escapeHtml(t("today.miniMuscleTitle"))}">${window.DailyFitViz.renderMiniBodySvg(row.muscles, { size: "mini", showLabels: false })}</div>`
         : "";
 
     const progHtml = playlistProgressHtml(playlistProgress);
@@ -2504,18 +2509,18 @@
         (r) => timelineRow(r, `
           <strong>${
             r.extrasOnly
-              ? "加练日"
+              ? escapeHtml(t("common.extraDay"))
               : r.kind === "rest"
-                ? escapeHtml(r.restReason || "休息")
+                ? escapeHtml(r.restReason || t("common.rest"))
                 : escapeHtml(mainsHeadline(r))
           }</strong>
           <span class="tl-desc">${
             r.extrasOnly
               ? escapeHtml(extrasSummary(r))
               : r.kind === "rest"
-                ? "这天不排课"
+                ? escapeHtml(t("today.noPlanDay"))
                 : mainsOf(r).length > 1
-                  ? `${mainsCountLabel(mainsOf(r).length)} · 合计 ${fmtMin(mainsDurationSec(r))}`
+                  ? escapeHtml(t("today.multiDesc", { count: mainsCountLabel(mainsOf(r).length), dur: fmtMin(mainsDurationSec(r)) }))
                   : escapeHtml(mainsKeywords(r).join(" · "))
           }</span>`)
       )
@@ -2524,16 +2529,16 @@
     $("#view-today").innerHTML = `
       <div class="topbar">
         <div>
-          <h1>今日训练</h1>
-          <p>查看今天的课程、打卡和加练。</p>
+          <h1>${escapeHtml(t("today.title"))}</h1>
+          <p>${escapeHtml(t("today.subtitle"))}</p>
         </div>
         <div class="top-actions">
-          ${canShareToday ? `<button class="btn ghost" type="button" data-share-date="${dateStr}">生成打卡图</button>` : ""}
-          <button class="btn ghost" type="button" data-open="${dateStr}">当天详情</button>
+          ${canShareToday ? `<button class="btn ghost" type="button" data-share-date="${dateStr}">${escapeHtml(t("today.shareBtn"))}</button>` : ""}
+          <button class="btn ghost" type="button" data-open="${dateStr}">${escapeHtml(t("today.detailsBtn"))}</button>
           ${
             row && !isRest && mains.length
               ? `<button class="btn primary" type="button" data-quick-complete="${dateStr}">${
-                  row?.completed ? "已完成 ✓" : "标记完成"
+                  escapeHtml(row?.completed ? t("today.doneBtn") : t("today.markDoneBtn"))
                 }</button>`
               : ""
           }
@@ -2544,16 +2549,16 @@
         <div class="grid-2">
           <div class="card hero">
             <div class="card-head">
-              <h2>${extrasOnly ? "加练" : "主课"}</h2>
+              <h2>${escapeHtml(extrasOnly ? t("today.extraCard") : t("today.mainCard"))}</h2>
               <span class="pill ${extrasOnly ? "sky" : isRest ? "rest" : "acid"}">${
                 extrasOnly
-                  ? "加练日"
+                  ? escapeHtml(t("common.extraDay"))
                   : isRest
-                    ? "休息"
+                    ? escapeHtml(t("common.rest"))
                     : row?.playlistName
                       ? escapeHtml(rowPlaylistName(row))
                       : row?.kind === "custom"
-                        ? "自选视频"
+                        ? escapeHtml(t("common.customVideo"))
                         : "—"
               }</span>${multi ? `<span class="pill sky">${mainsCountLabel(mainCards.length)}</span>` : ""}
             </div>
@@ -2563,12 +2568,12 @@
             </div>
             ${
               !row || (!isRest && !mains.length)
-                ? `<p class="review-empty">今天没有安排主课。</p>`
+                ? `<p class="review-empty">${escapeHtml(t("today.noMain"))}</p>`
                 : isRest
                 ? `<p style="color:var(--muted)">${
                      extrasOnly
-                       ? `${extrasOnlyNote(row)}，这天只做了加练，已计入次数与时长。`
-                       : escapeHtml(row.restReason || "休息")
+                       ? escapeHtml(t("today.restExtrasOnly", { note: extrasOnlyNote(row) }))
+                       : escapeHtml(row.restReason || t("common.rest"))
                    }</p>
                    ${
                      extrasOnly
@@ -2583,12 +2588,12 @@
                            .join("")}</div>`
                        : ""
                    }
-                   <button class="btn" type="button" data-open="${dateStr}">管理当天</button>`
+                   <button class="btn" type="button" data-open="${dateStr}">${escapeHtml(t("today.manageDay"))}</button>`
                 : `${
                     multi
                       ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"><span class="pill ${
                           row?.completed ? "ok" : "acid"
-                        }">${row?.completed ? "已完成" : "计划中"}</span></div>
+                        }">${escapeHtml(row?.completed ? t("common.completed") : t("common.planned"))}</span></div>
                   `
                       : ""
                   }${mainCards
@@ -2598,9 +2603,9 @@
                       <div class="meta">
                         ${
                           multi
-                            ? `<span class="pill acid">第 ${i + 1} 节</span>`
+                            ? `<span class="pill acid">${escapeHtml(t("today.sessionNth", { n: i + 1 }))}</span>`
                             : `<span class="pill ${row?.completed ? "ok" : "acid"}">${
-                                row?.completed ? "已完成" : "计划中"
+                                escapeHtml(row?.completed ? t("common.completed") : t("common.planned"))
                               }</span>`
                         }
                         <span class="pill sky">${fmtMin(m.video?.durationSec)}</span>
@@ -2614,23 +2619,21 @@
                         m.video?.url
                           ? `<a class="btn primary" href="${escapeHtml(
                               m.video.url
-                            )}" target="_blank" rel="noopener">打开视频</a>`
+                            )}" target="_blank" rel="noopener">${escapeHtml(t("common.openVideo"))}</a>`
                           : ""
                       }
-                      ${multi ? "" : `<button class="btn" type="button" data-open="${dateStr}">改视频 / 加练</button>`}
-                      ${multi ? "" : `<button class="btn danger" type="button" data-open="${dateStr}">休息</button>`}
+                      ${multi ? "" : `<button class="btn" type="button" data-open="${dateStr}">${escapeHtml(t("today.changeOrExtra"))}</button>`}
+                      ${multi ? "" : `<button class="btn danger" type="button" data-open="${dateStr}">${escapeHtml(t("common.rest"))}</button>`}
                     </div>
                   </div>`
                     )
                     .join("")}${
                     multi
                       ? `
-                  <p style="margin:12px 0 0;font-size:13px;color:var(--muted)">合计 ${fmtMin(
-                    mainsDurationSec(row)
-                  )} · ${mainCards.length} 次</p>
+                  <p style="margin:12px 0 0;font-size:13px;color:var(--muted)">${escapeHtml(t("today.multiSummary", { dur: fmtMin(mainsDurationSec(row)), n: mainCards.length }))}</p>
                   <div class="action-grid" style="margin-top:12px">
-                    <button class="btn" type="button" data-open="${dateStr}">改视频 / 加练</button>
-                    <button class="btn danger" type="button" data-open="${dateStr}">休息</button>
+                    <button class="btn" type="button" data-open="${dateStr}">${escapeHtml(t("today.changeOrExtra"))}</button>
+                    <button class="btn danger" type="button" data-open="${dateStr}">${escapeHtml(t("common.rest"))}</button>
                   </div>`
                       : ""
                   }
@@ -2647,12 +2650,12 @@
           </div>
           <div class="stack">
             <div class="card">
-              <div class="card-head"><h3>跟练中的片单进度</h3></div>
+              <div class="card-head"><h3>${escapeHtml(t("today.progressTitle"))}</h3></div>
               ${progHtml}
             </div>
             <div class="card">
-              <div class="card-head"><h3>接下来</h3></div>
-              <div class="timeline">${next || emptyLine("暂无接下来的课程")}</div>
+              <div class="card-head"><h3>${escapeHtml(t("today.upNext"))}</h3></div>
+              <div class="timeline">${next || emptyLine(t("today.noUpNext"))}</div>
             </div>
             <div id="today-warmup-mount"></div>
           </div>
@@ -2668,11 +2671,11 @@
         if (state.busy) return;
         const r = dayMap()[btn.dataset.quickComplete];
         try {
-          await runBusy("保存中…", async () => {
+          await runBusy(t("common.saving"), async () => {
             await patchDay(btn.dataset.quickComplete, { completed: !r?.completed });
             if (state.view === "today" && document.activeElement === document.body)
               $("#view-today [data-quick-complete]")?.focus();
-            toast("已更新完成状态");
+            toast(t("today.updatedStatus"));
           });
         } catch (e) {
           toast(e.message);
@@ -2682,9 +2685,9 @@
   }
 
   function timelineRow(row, content) {
-    const weekday = "日一二三四五六"[new Date(row.date + "T00:00:00").getDay()];
+    const weekday = fmtWeekday(row.date);
     return `<button class="tl-item" type="button" data-open="${row.date}">
-      <time class="tl-date" datetime="${row.date}">${shortMd(row.date)}<small>周${weekday}</small></time>
+      <time class="tl-date" datetime="${row.date}">${shortMd(row.date)}<small>${escapeHtml(weekday)}</small></time>
       <span class="tl-rail" aria-hidden="true"><i class="tl-dot ${row.kind === "rest" && !row.extrasOnly ? "rest" : ""}"></i></span>
       <span class="tl-body">${content}</span>
     </button>`;
@@ -2780,7 +2783,7 @@
         .slice(0, 5)
         .map((pid) => {
           nth[pid] = (nth[pid] || 0) + 1;
-          return `${playlistName(pid)} 第${nth[pid]}节`;
+          return t("plan.exampleSession", { name: playlistName(pid), n: nth[pid] });
         })
         .join(" → ") + " → …"
     );
@@ -2793,11 +2796,11 @@
   function sequentialExample(order) {
     const uniq = [...new Set(order)];
     if (!uniq.length) return "";
-    if (uniq.length === 1) return `${playlistName(uniq[0])} 从头练到尾，再从头来`;
+    if (uniq.length === 1) return t("plan.seqSingle", { name: playlistName(uniq[0]) });
     return (
       uniq
         .slice(0, 3)
-        .map((pid) => `${playlistName(pid)} 每节练一次`)
+        .map((pid) => t("plan.seqEach", { name: playlistName(pid) }))
         .join(" → ") + " → …"
     );
   }
@@ -2826,11 +2829,10 @@
 
     return `
       <div class="card" style="margin-bottom:16px">
-        <div class="card-head"><h2>排课</h2></div>
-        <p class="note">片库里打开跟练的片单会排进日历。这里决定<b>哪天练哪个片单</b>；
-          已经过去的日子一天都不会变。</p>
+        <div class="card-head"><h2>${escapeHtml(t("plan.arrangeTitle"))}</h2></div>
+        <p class="note">${t("plan.arrangeNote")}</p>
 
-        <h3 style="margin:16px 0 6px">① 从哪天开始</h3>
+        <h3 style="margin:16px 0 6px">${escapeHtml(t("plan.step1"))}</h3>
         ${startDateStepHtml(settings)}
 
         <details class="rotation-step" id="rotation-step" ${
@@ -2839,27 +2841,26 @@
             : ""
         }>
           <summary>
-            <h3 style="margin:18px 0 6px">② 怎么轮着来</h3>
+            <h3 style="margin:18px 0 6px">${escapeHtml(t("plan.step2"))}</h3>
             ${
               order.length
-                ? `<p class="note">现在是：<b>${escapeHtml(now)}</b></p>`
-                : `<p class="note">还没有片单参与排课。去片库打开跟练，就能开始排课。</p>`
+                ? `<p class="note">${t("plan.currentOrder", { example: escapeHtml(now) })}</p>`
+                : `<p class="note">${escapeHtml(t("plan.noOrder"))}</p>`
             }
           </summary>
           ${
             rotationHintDue()
-              ? `<p class="note" style="border-color:var(--acid)">你现在跟着练两个以上的片单了。
-                   默认是轮流来，下面随时能改。</p>`
+              ? `<p class="note" style="border-color:var(--acid)">${escapeHtml(t("plan.rotationHint"))}</p>`
               : ""
           }
           ${modes}
           <div class="top-actions" style="flex-wrap:wrap;gap:8px;margin-top:10px">
             <button class="btn primary" type="button" id="order-save" ${
               dirty ? "" : "disabled"
-            }>保存，按这个排</button>
+            }>${escapeHtml(t("plan.saveOrder"))}</button>
             <button class="btn ghost" type="button" id="order-reset" ${
               dirty ? "" : "hidden"
-            }>不改了</button>
+            }>${escapeHtml(t("plan.resetOrder"))}</button>
           </div>
         </details>
       </div>`;
@@ -2901,19 +2902,19 @@
     const start = escapeHtml(settings.startDate || "");
     if (settledDaysInUse().length) {
       return `
-        <p class="note" style="margin:0">开练日 <b>${start}</b> · 已固定</p>
+        <p class="note" style="margin:0">${t("plan.startFixed", { date: start })}</p>
         <details class="note" style="margin:6px 0 0">
-          <summary style="cursor:pointer;opacity:.75">为什么？</summary>
-          <div style="margin:4px 0 0">已经过去的日子不会再变了，挪开练日会把它们打乱，所以现在改不了。</div>
+          <summary style="cursor:pointer;opacity:.75">${escapeHtml(t("plan.startWhy"))}</summary>
+          <div style="margin:4px 0 0">${escapeHtml(t("plan.startWhyBody"))}</div>
         </details>`;
     }
     /* 没锁：真能改的时候才给控件 */
     return `
       <div class="import-box">
         <input id="plan-start-date" type="date" value="${start}" />
-        <button class="btn" type="button" id="plan-start-save">保存</button>
+        <button class="btn" type="button" id="plan-start-save">${escapeHtml(t("common.save"))}</button>
       </div>
-      <p class="note">还没开始练，随便改。</p>`;
+      <p class="note">${escapeHtml(t("plan.startFree"))}</p>`;
   }
 
   /**
@@ -2942,9 +2943,7 @@
           <div class="note" style="margin:2px 0 0">${escapeHtml(desc)}</div>
           ${
             sample
-              ? `<div class="note" style="margin:4px 0 0;opacity:.8">例：${escapeHtml(
-                  sample
-                )}</div>`
+              ? `<div class="note" style="margin:4px 0 0;opacity:.8">${escapeHtml(t("plan.examplePrefix", { sample }))}</div>`
               : ""
           }
         </div>
@@ -2952,11 +2951,11 @@
 
     return `
       <div class="mode-list">
-        ${card("rotate", "轮流来（推荐）", "每个片单轮流出一节，雨露均沾。",
+        ${card("rotate", t("plan.modeRotate"), t("plan.modeRotateDesc"),
                orderExample(rotate))}
         ${
           ids.length > 1
-            ? card("weighted", "偏重一个", `主要练「${playlistName(lead)}」，其它的穿插着来。`,
+            ? card("weighted", t("plan.modeWeighted"), t("plan.modeWeightedDesc", { name: playlistName(lead) }),
                    orderExample(weighted))
             : ""
         }
@@ -2964,17 +2963,15 @@
           ids.length > 1
             ? card(
                 "sequential",
-                "一个练完再练下一个",
-                `先把「${playlistName(lead)}」每一节练一次，再换「${playlistName(
-                  rest[0]
-                )}」，轮着来。`,
+                t("plan.modeSeq"),
+                t("plan.modeSeqDesc", { first: playlistName(lead), second: playlistName(rest[0]) }),
                 sequentialExample([lead, ...rest])
               )
             : ""
         }
-        ${card("single", "只练一个", `这阵子只排「${playlistName(lead)}」，其它的先放着。`,
+        ${card("single", t("plan.modeSingle"), t("plan.modeSingleDesc", { name: playlistName(lead) }),
                orderExample(single))}
-        ${card("manual", "自己排", "手动摆每一格。同一个片单摆几次，它就多练几天。", "")}
+        ${card("manual", t("plan.modeManual"), t("plan.modeManualDesc"), "")}
       </div>
       <div class="order-chips" id="order-chips" ${mode === "manual" || manualOpen() ? "" : "hidden"}>
         ${chipsHtml(order)}
@@ -2992,7 +2989,7 @@
             )
             .join("")}
         </select>
-        <button class="btn ghost" type="button" id="order-add-btn">加一天</button>
+        <button class="btn ghost" type="button" id="order-add-btn">${escapeHtml(t("plan.addDay"))}</button>
       </div>`;
   }
 
@@ -3001,20 +2998,20 @@
   }
 
   function chipsHtml(order) {
-    if (!order.length) return `<p class="note">一格都没有，下面加一天。</p>`;
+    if (!order.length) return `<p class="note">${escapeHtml(t("plan.chipsEmpty"))}</p>`;
     return order
       .map(
         (pid, i) => `
         <span class="order-chip" data-chip="${i}">
           <b>${escapeHtml(playlistName(pid))}</b>
           <button class="btn ghost" type="button" data-chip-act="left" data-chip-i="${i}"
-                  title="往前挪" ${i === 0 ? "disabled" : ""}>←</button>
+                  title="${escapeHtml(t("plan.chipLeft"))}" ${i === 0 ? "disabled" : ""}>←</button>
           <button class="btn ghost" type="button" data-chip-act="right" data-chip-i="${i}"
-                  title="往后挪" ${i === order.length - 1 ? "disabled" : ""}>→</button>
+                  title="${escapeHtml(t("plan.chipRight"))}" ${i === order.length - 1 ? "disabled" : ""}>→</button>
           <button class="btn ghost" type="button" data-chip-act="dup" data-chip-i="${i}"
-                  title="这个片单多练一天">＋</button>
+                  title="${escapeHtml(t("plan.chipDup"))}">＋</button>
           <button class="btn ghost" type="button" data-chip-act="del" data-chip-i="${i}"
-                  title="去掉这一天">✕</button>
+                  title="${escapeHtml(t("plan.chipDel"))}">✕</button>
         </span>`
       )
       .join("");
@@ -3049,10 +3046,10 @@
     if (startSave)
       startSave.onclick = async () => {
         const value = $("#plan-start-date", root).value;
-        if (!value) return toast("请选一个日期");
+        if (!value) return toast(t("plan.startNeedDate"));
         try {
           await planApi("/api/settings", "PATCH", { startDate: value });
-          toast("开始日期改好了");
+          toast(t("plan.startSaved"));
         } catch (e) {
           toast(e.message);
         }
@@ -3114,7 +3111,7 @@
           playlistOrder: currentOrder(),
           scheduleMode: scheduleMode(),
         });
-        toast("排好了");
+        toast(t("plan.orderSaved"));
       } catch (e) {
         toast(e.message);
       }
@@ -3176,7 +3173,7 @@
         return `<button class="${cls}" type="button" data-date="${ds}"
           ${draggable ? 'draggable="true"' : ""} ${disabled ? "disabled" : ""}>
           <div class="day-head"><span class="day-num">${dayNum}</span>${
-            manual ? `<span class="day-manual">已固定</span>` : ""
+            manual ? `<span class="day-manual">${escapeHtml(t("common.manualPinned"))}</span>` : ""
           }</div>
           <div class="day-tag">${tag}</div>
           ${dots}
@@ -3192,67 +3189,64 @@
         (r) => timelineRow(r, `
           <strong>${
             r.extrasOnly
-              ? "加练日"
+              ? escapeHtml(t("common.extraDay"))
               : r.kind === "rest"
-                ? "休息 · " + escapeHtml(r.restReason || "")
+                ? escapeHtml(t("common.rest")) + " · " + escapeHtml(r.restReason || "")
                 : escapeHtml(mainsHeadline(r))
           }</strong>
           <span class="tl-desc">${
             r.extrasOnly
               ? `${extrasOnlyNote(r)} · ${escapeHtml(extrasSummary(r))}`
               : (r.kind === "rest"
-                  ? "这天不排课"
+                  ? escapeHtml(t("today.noPlanDay"))
                   : escapeHtml(mainsTitles(r)).slice(0, 80) +
                     (mainsDurationLabel(r) != null ? ` · ${mainsDurationLabel(r)}` : "")) +
-                ((r.extras || []).length ? ` · +加练×${r.extras.length}` : "")
+                ((r.extras || []).length ? ` · ${escapeHtml(t("plan.extrasMore", { n: r.extras.length }))}` : "")
           }</span>`)
       )
       .join("");
 
-    const touchHelp = isCoarsePointer()
-      ? "点一天打开详情。要挪课：点「交换」，再点两天，选交换还是插入。"
-      : "点一天打开详情；拖到另一天：选交换还是插入。也可点「交换」后点选两天。";
+    const touchHelp = isCoarsePointer() ? t("plan.touchHelp") : t("plan.desktopHelp");
 
     $("#view-plan").innerHTML = `
       <div class="topbar">
         <div>
-          <h1>训练计划</h1>
-          <p>${touchHelp}</p>
+          <h1>${escapeHtml(t("plan.title"))}</h1>
+          <p>${escapeHtml(touchHelp)}</p>
         </div>
       </div>
       <div class="card" style="margin-bottom:16px">
         <div class="cal-toolbar">
-          <div class="month">${year} · ${month + 1} 月</div>
+          <div class="month">${escapeHtml(fmtMonthYear(year, month))}</div>
           <div class="top-actions cal-nav-actions">
-            <button class="btn ghost" type="button" id="cal-prev">‹ 上月</button>
-            <button class="btn ghost" type="button" id="cal-today">本月</button>
-            <button class="btn ghost" type="button" id="cal-next">下月 ›</button>
+            <button class="btn ghost" type="button" id="cal-prev">${escapeHtml(t("plan.prevMonth"))}</button>
+            <button class="btn ghost" type="button" id="cal-today">${escapeHtml(t("plan.thisMonth"))}</button>
+            <button class="btn ghost" type="button" id="cal-next">${escapeHtml(t("plan.nextMonth"))}</button>
             <button class="btn ${state.swapMode ? "swap-on" : "ghost"}" type="button" id="swap-toggle" aria-pressed="${
               state.swapMode ? "true" : "false"
-            }">${state.swapMode ? "交换中" : "交换"}</button>
-            <button class="btn ghost" type="button" id="swap-cancel" ${state.swapMode ? "" : "hidden"}>取消</button>
+            }">${escapeHtml(state.swapMode ? t("swap.btnOn") : t("swap.btn"))}</button>
+            <button class="btn ghost" type="button" id="swap-cancel" ${state.swapMode ? "" : "hidden"}>${escapeHtml(t("common.cancel"))}</button>
           </div>
         </div>
         <p id="swap-hint" class="swap-hint" ${state.swapMode ? "" : "hidden"}>${
           state.swapPick
-            ? `已选 ${shortMd(state.swapPick)} · 再点另一天，选交换还是插入`
+            ? escapeHtml(t("swap.hintPicked", { date: shortMd(state.swapPick) }))
             : state.swapMode
-              ? "交换模式：点第一天，再点第二天。点「取消」退出。"
+              ? escapeHtml(t("swap.hintEmpty"))
               : ""
         }</p>
         <div class="cal-grid${state.swapMode ? " swap-mode" : ""}" id="cal-grid">
-          <div class="cal-dow">一</div><div class="cal-dow">二</div><div class="cal-dow">三</div>
-          <div class="cal-dow">四</div><div class="cal-dow">五</div><div class="cal-dow">六</div><div class="cal-dow">日</div>
+          ${t("plan.dow").split(",").map((d) => `<div class="cal-dow">${escapeHtml(d)}</div>`).join("")}
           ${calHtml}
         </div>
-        <p class="cal-legend">点日期看详情 · 拖到另一天：交换或插入 · 绿点主课 · 蓝点加练 · 虚线休息</p>
+        <p class="cal-legend">${escapeHtml(t("plan.legend"))}</p>
       </div>
       ${arrangeCardHtml()}
       <div class="card">
-        <h2>排期列表 · ${year}年${month + 1}月</h2>
+        <h2>${escapeHtml(t("plan.monthListTitle", { month: fmtMonthYear(year, month) }))}</h2>
         <div class="timeline">${
           list ||
-          `<p class="note" style="padding:12px 0">本月暂无排期（可左右翻月，或点「本月」回到今天）</p>`
+          `<p class="note" style="padding:12px 0">${escapeHtml(t("plan.monthEmpty"))}</p>`
         }</div>
       </div>`;
 
@@ -3287,11 +3281,11 @@
       $("#cal-today").focus();
     };
     $("#swap-toggle").onclick = () => {
-      if (state.swapMode) exitSwapMode("已退出交换");
+      if (state.swapMode) exitSwapMode(t("swap.exitToast"));
       else enterSwapMode();
     };
     $("#swap-cancel").onclick = () => {
-      exitSwapMode("已退出交换");
+      exitSwapMode(t("swap.exitToast"));
       $("#swap-toggle").focus();
     };
   }
@@ -3312,22 +3306,22 @@
           return;
         }
         if (isSettledDate(ds)) {
-          toast("已经过去的日子不能交换或插入");
+          toast(t("swap.settledToast"));
           return;
         }
         if (!state.swapPick) {
           setSwapPick(ds);
-          toast(`已选 ${shortMd(ds)} · 再点另一天`);
+          toast(t("swap.pickFirst", { date: shortMd(ds) }));
           return;
         }
         if (state.swapPick === ds) {
-          toast("再点另一天，或点「取消」退出");
+          toast(t("swap.pickSame"));
           return;
         }
         const from = state.swapPick;
         const how = await askMove(from, ds);
         if (!how) {
-          toast("已取消");
+          toast(t("swap.cancelled"));
           return;
         }
         moveDay(how, from, ds);
@@ -3368,7 +3362,7 @@
         // 拖进来的不是日历上的某一天（比如一段随手选中的文字），不弹窗、也不吞下一下点击。
         if (!/^\d{4}-\d{2}-\d{2}$/.test(from || "")) return;
         if (isSettledDate(to)) {
-          toast("已经过去的日子不能交换或插入");
+          toast(t("swap.settledToast"));
           return;
         }
         if (!to || from === to) return;
@@ -3378,7 +3372,7 @@
         // click）；这个标记就没人消费，不清掉的话，选完之后点日历的下一下会被吞掉。
         state._ignoreNextCalClick = false;
         if (!how) {
-          toast("已取消");
+          toast(t("swap.cancelled"));
           return;
         }
         moveDay(how, from, to);
@@ -3386,7 +3380,7 @@
     });
   }
 
-  const logStatuses = { all: "全部", done: "已完成", rest: "休息", unfinished: "未完成" };
+  const logStatuses = { get all() { return t("log.all"); }, get done() { return t("log.done"); }, get rest() { return t("log.rest"); }, get unfinished() { return t("log.unfinished"); } };
 
   function logStatus(row) {
     if (row.extrasOnly) return "done";
@@ -3397,28 +3391,27 @@
   function logRow(r) {
     const status = logStatus(r);
     const tone = { done: "ok", rest: "rest", unfinished: "ember" }[status];
-    const extra = r.extrasOnly ? "加练日" : r.extras?.length ? `+${r.extras.length} 加练` : "";
+    const extra = r.extrasOnly ? t("common.extraDay") : r.extras?.length ? t("log.extraCount", { n: r.extras.length }) : "";
     const rowHtml = timelineRow(r, `
             <span class="log-badges"><span class="pill ${tone}">${logStatuses[status]}</span>
               ${extra ? `<span class="pill sky">${extra}</span>` : ""}</span>
             <strong>${
               r.extrasOnly
-                ? escapeHtml((r.extras || [])[0]?.title || "加练") +
-                  ((r.extras || []).length > 1 ? ` 等 ${r.extras.length} 项` : "")
+                ? escapeHtml((r.extras || []).length > 1 ? t("log.extraItems", { title: (r.extras || [])[0]?.title || t("common.extra"), n: r.extras.length }) : ((r.extras || [])[0]?.title || t("common.extra")))
                 : r.kind === "rest"
-                  ? escapeHtml(r.restReason || "休息")
+                  ? escapeHtml(r.restReason || t("common.rest"))
                   : escapeHtml(mainsHeadline(r))
             }</strong>
             <span class="tl-desc">${
               r.extrasOnly
-                ? `${extrasOnlyNote(r)} · ${escapeHtml(extrasSummary(r))} 已计入`
+                ? escapeHtml(t("log.extraCounted", { note: extrasOnlyNote(r), summary: extrasSummary(r) }))
                 : r.kind === "rest"
-                  ? "这天不排课"
+                  ? escapeHtml(t("today.noPlanDay"))
                   : escapeHtml(mainsTitles(r)) +
                     (mainsDurationSec(r) ? ` · ${fmtMin(mainsDurationSec(r))}` : "")
             }</span>`);
     if (status === "done" && modules().shareCard && window.DailyFitShare) {
-      return `<div class="tl-row-share" style="display:flex;align-items:center;gap:8px">${rowHtml.replace('class="tl-item"', 'class="tl-item" style="flex:1;min-width:0"')}<button class="btn ghost" type="button" data-share-date="${escapeHtml(r.date)}" style="flex-shrink:0;padding:6px 10px;font-size:12px">分享图</button></div>`;
+      return `<div class="tl-row-share" style="display:flex;align-items:center;gap:8px">${rowHtml.replace('class="tl-item"', 'class="tl-item" style="flex:1;min-width:0"')}<button class="btn ghost" type="button" data-share-date="${escapeHtml(r.date)}" style="flex-shrink:0;padding:6px 10px;font-size:12px">${escapeHtml(t("log.shareShort"))}</button></div>`;
     }
     return rowHtml;
   }
@@ -3431,19 +3424,19 @@
     const month = state.logMonth || months[0];
     root.innerHTML = `
       <div class="topbar">
-        <div><h1>训练记录</h1><p>按月查看截至今天的训练和休息记录。</p></div>
+        <div><h1>${escapeHtml(t("log.title"))}</h1><p>${escapeHtml(t("log.subtitle"))}</p></div>
       </div>
       <div class="card">${months.length ? `
         <div class="log-toolbar">
-          <label>月份 <select id="log-month">${months.map((key) =>
-            `<option value="${key}" ${key === month ? "selected" : ""}>${key.slice(0, 4)}年${Number(key.slice(5))}月</option>`
+          <label>${escapeHtml(t("log.monthLabel"))} <select id="log-month">${months.map((key) =>
+            `<option value="${key}" ${key === month ? "selected" : ""}>${escapeHtml(fmtMonthLong(key))}</option>`
           ).join("")}</select></label>
-          <div class="log-filters" role="group" aria-label="记录状态">${Object.entries(logStatuses).map(([key, label]) =>
+          <div class="log-filters" role="group" aria-label="${escapeHtml(t("log.statusAria"))}">${Object.entries(logStatuses).map(([key, label]) =>
             `<button class="btn" type="button" data-log-status="${key}">${label}</button>`
           ).join("")}</div>
         </div>
         <p class="log-count" role="status"></p><div class="timeline"></div>`
-        : emptyLine("暂无训练记录")}</div>`;
+        : emptyLine(t("log.empty"))}</div>`;
     if (!months.length) return;
     const select = $("#log-month", root);
     const filters = $$("[data-log-status]", root);
@@ -3452,8 +3445,8 @@
       const rows = history.filter((r) => r.date.startsWith(select.value) &&
         (state.logStatus === "all" || logStatus(r) === state.logStatus));
       filters.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.logStatus === state.logStatus)));
-      $(".log-count", root).textContent = `${select.selectedOptions[0].textContent} · ${logStatuses[state.logStatus]} · ${rows.length} 天`;
-      results.innerHTML = rows.map(logRow).join("") || emptyLine("这个月没有符合条件的记录");
+      $(".log-count", root).textContent = t("log.countSummary", { month: select.selectedOptions[0].textContent, status: logStatuses[state.logStatus], n: rows.length });
+      results.innerHTML = rows.map(logRow).join("") || emptyLine(t("log.monthEmpty"));
       bindOpen(results);
       bindShareButtons(results);
     }
@@ -3496,15 +3489,13 @@
         (r) => `<div class="fact-row">
           <strong class="fact-name">${escapeHtml(r.name)}</strong>
           <span class="fact-num">${fmtDuration(r.durationSec)}</span>
-          <span class="fact-meta">${escapeHtml(roundText(r))} · 练过 ${r.courses} 节 / ${
-          r.sessions
-        } 次${r.following ? " · 跟练中" : ""}</span>
+          <span class="fact-meta">${escapeHtml(t("review.playlistsMeta", { round: roundText(r), courses: r.courses, sessions: r.sessions }))}${r.following ? escapeHtml(t("review.followingTag")) : ""}</span>
         </div>`
       )
       .join("");
     return `<div class="card">
-      <div class="card-head"><h2>片单练了多少</h2></div>
-      ${body || emptyLine("还没有练过任何片单里的课。")}
+      <div class="card-head"><h2>${escapeHtml(t("review.playlistsTitle"))}</h2></div>
+      ${body || emptyLine(t("review.playlistsEmpty"))}
     </div>`;
   }
 
@@ -3515,21 +3506,19 @@
     const body = shown
       .map(
         (r) => `<div class="fact-row">
-          <strong class="fact-name">${escapeHtml(r.name)} <span class="fact-dim">第 ${
-          r.round
-        } 遍</span></strong>
-          <span class="fact-num">${r.days} 天</span>
-          <span class="fact-meta">${span(r.start, r.end)} · 其中练了 ${r.practiceDays} 天</span>
+          <strong class="fact-name">${escapeHtml(r.name)} <span class="fact-dim">${escapeHtml(t("review.roundsNth", { n: r.round }))}</span></strong>
+          <span class="fact-num">${escapeHtml(t("common.days", { n: r.days }))}</span>
+          <span class="fact-meta">${escapeHtml(t("review.roundsMeta", { span: span(r.start, r.end), n: r.practiceDays }))}</span>
         </div>`
       )
       .join("");
     const more =
       rows.length > shown.length
-        ? `<p class="review-empty">更早还有 ${rows.length - shown.length} 遍。</p>`
+        ? `<p class="review-empty">${escapeHtml(t("review.roundsMore", { n: rows.length - shown.length }))}</p>`
         : "";
     return `<div class="card">
-      <div class="card-head"><h2>一遍用了多久</h2></div>
-      ${body || emptyLine("还没有练满过一遍（一遍 = 片单里每一节都至少练过一次）。")}
+      <div class="card-head"><h2>${escapeHtml(t("review.roundsTitle"))}</h2></div>
+      ${body || emptyLine(t("review.roundsEmpty"))}
       ${more}
     </div>`;
   }
@@ -3537,33 +3526,33 @@
   function reviewStreakHtml(s) {
     if (!s.practiceDays) {
       return `<div class="card review-streak">
-        <div class="card-head"><h2>连着练的日子</h2></div>
-        ${emptyLine("还没有练过的日子。")}
+        <div class="card-head"><h2>${escapeHtml(t("review.streakTitle"))}</h2></div>
+        ${emptyLine(t("review.streakEmpty"))}
       </div>`;
     }
     const cur = s.current.days
       ? span(s.current.start, s.current.end)
-      : `上次练 ${md(s.lastDay)}`;
+      : t("review.streakLastDay", { date: md(s.lastDay) });
     return `<div class="card review-streak">
-      <div class="card-head"><h2>连着练的日子</h2></div>
+      <div class="card-head"><h2>${escapeHtml(t("review.streakTitle"))}</h2></div>
       <div class="grid-3">
         <div class="stat">
-          <div class="label">当前连着</div>
-          <div class="value" style="font-size:28px">${s.current.days} 天</div>
+          <div class="label">${escapeHtml(t("review.streakCurrent"))}</div>
+          <div class="value" style="font-size:28px">${escapeHtml(t("common.days", { n: s.current.days }))}</div>
           <div class="sub">${escapeHtml(cur)}</div>
         </div>
         <div class="stat">
-          <div class="label">最长连着</div>
-          <div class="value" style="font-size:28px;color:var(--sky)">${s.longest.days} 天</div>
+          <div class="label">${escapeHtml(t("review.streakLongest"))}</div>
+          <div class="value" style="font-size:28px;color:var(--sky)">${escapeHtml(t("common.days", { n: s.longest.days }))}</div>
           <div class="sub">${escapeHtml(span(s.longest.start, s.longest.end))}</div>
         </div>
         <div class="stat">
-          <div class="label">练过的日子</div>
-          <div class="value" style="font-size:28px">${s.practiceDays} 天</div>
-          <div class="sub">${escapeHtml(md(s.firstDay))} 起</div>
+          <div class="label">${escapeHtml(t("review.streakTotal"))}</div>
+          <div class="value" style="font-size:28px">${escapeHtml(t("common.days", { n: s.practiceDays }))}</div>
+          <div class="sub">${escapeHtml(t("review.streakSince", { date: md(s.firstDay) }))}</div>
         </div>
       </div>
-      <p class="review-note">休息算断，只数真的练了的日子；今天还没过完，不算。</p>
+      <p class="review-note">${escapeHtml(t("review.streakNote"))}</p>
     </div>`;
   }
 
@@ -3573,20 +3562,18 @@
       .map(
         (g) => `<div class="gap-row">
           <span class="gap-span">${escapeHtml(span(g.start, g.end))}</span>
-          <span class="gap-days">${g.days} 天</span>
-          <span class="gap-note">${
-            g.restDays ? `休息 ${g.restDays} 天` : "没有记录"
-          }${g.open ? " · 到昨天" : ""}</span>
+          <span class="gap-days">${escapeHtml(t("common.days", { n: g.days }))}</span>
+          <span class="gap-note">${escapeHtml(g.restDays ? t("review.gapsRest", { n: g.restDays }) : t("review.gapsNoRecord"))}${g.open ? escapeHtml(t("review.gapsToYesterday")) : ""}</span>
         </div>`
       )
       .join("");
     const more =
       gaps.length > shown.length
-        ? `<p class="review-empty">更早还有 ${gaps.length - shown.length} 段。</p>`
+        ? `<p class="review-empty">${escapeHtml(t("review.gapsMore", { n: gaps.length - shown.length }))}</p>`
         : "";
     return `<div class="card">
-      <div class="card-head"><h2>断开的日子</h2></div>
-      ${body || emptyLine("开练到现在还没有断开过。")}
+      <div class="card-head"><h2>${escapeHtml(t("review.gapsTitle"))}</h2></div>
+      ${body || emptyLine(t("review.gapsEmpty"))}
       ${more}
     </div>`;
   }
@@ -3595,7 +3582,7 @@
     const today = state.data.today;
     const weeks = (state.data.reviewWeeks || []).map((w) => {
       const ongoing = w.weekStart <= today && today <= w.weekEnd;
-      return { ...w, ongoing, label: ongoing ? "本周" : w.label };
+      return { ...w, ongoing, label: ongoing ? t("review.thisWeekShort") : w.label };
     });
     const months = state.data.reviewMonths || [];
     // 连续天数 / 片单合计 / 一遍的起止 / 断档段：服务端算好的，前端只排版（见上面那段注释）。
@@ -3625,20 +3612,20 @@
         .sort((a, b) => b[1] - a[1])
         .slice(0, 12)
         .map(([k, n]) => `<span>${escapeHtml(k)}<em>${n}</em></span>`)
-        .join("") || `<span style="color:var(--faint)">完成训练后显示</span>`;
+        .join("") || `<span style="color:var(--faint)">${escapeHtml(t("review.keywordsEmpty"))}</span>`;
 
     const last5 = weeks.slice(-5);
     const cols = weeks
       .map((w) => {
         const hs = ((w.sessions || 0) / maxS) * 100;
         const hd = ((w.durationSec || 0) / maxD) * 100;
-        const tip = `${w.label}：${w.sessions || 0} 次 · ${fmtDuration(w.durationSec || 0, unit)}`;
+        const tip = `${w.label}: ${t("common.times", { n: w.sessions || 0 })} · ${fmtDuration(w.durationSec || 0, unit)}`;
         return `<div class="col${w.ongoing ? " ongoing" : ""}" title="${escapeHtml(tip)}">
           <div class="pair">
             <i class="bar-count" style="height:${hs}%"></i>
             <i class="bar-dur" style="height:${hd}%"></i>
           </div>
-          <span>${w.ongoing ? "进行中" : escapeHtml(w.label)}</span>
+          <span>${w.ongoing ? escapeHtml(t("review.ongoing")) : escapeHtml(w.label)}</span>
           <em>${fmtDuration(w.durationSec || 0, unit)}</em>
         </div>`;
       })
@@ -3648,8 +3635,8 @@
       .map((w) => {
         return `<div class="week5-row">
           <strong>${escapeHtml(w.label)}</strong>
-          <span class="muted">${w.ongoing ? `${span(w.weekStart, today)} · 进行中` : escapeHtml(weekSpan(w))}</span>
-          <span>${w.sessions || 0} 次</span>
+          <span class="muted">${w.ongoing ? `${escapeHtml(span(w.weekStart, today))} · ${escapeHtml(t("review.ongoing"))}` : escapeHtml(weekSpan(w))}</span>
+          <span>${escapeHtml(t("common.times", { n: w.sessions || 0 }))}</span>
           <span class="num">${fmtDuration(w.durationSec || 0, unit)}</span>
         </div>`;
       })
@@ -3660,20 +3647,20 @@
     const rangeLabel =
       state.reviewRangeStart && state.reviewRangeEnd
         ? `${state.reviewRangeStart.replace(/-/g, "/")} – ${state.reviewRangeEnd.replace(/-/g, "/")}`
-        : "选择日期";
+        : t("review.pickDate");
 
     $("#view-review").innerHTML = `
       <div class="topbar">
         <div>
-          <h1>训练回顾</h1>
-          <p>统计已完成的主课和加练时长。片库已知时长 ${vids.length - missingDuration.length}/${vids.length}</p>
+          <h1>${escapeHtml(t("review.title"))}</h1>
+          <p>${escapeHtml(t("review.subtitle", { known: vids.length - missingDuration.length, total: vids.length }))}</p>
         </div>
         <div class="top-actions">
-          <div class="unit-toggle" role="group" aria-label="时长单位">
-            <button class="btn ${unit === "min" ? "primary" : ""}" type="button" data-unit="min" aria-pressed="${unit === "min"}">分钟/min</button>
-            <button class="btn ${unit === "h" ? "primary" : ""}" type="button" data-unit="h" aria-pressed="${unit === "h"}">小时/h</button>
+          <div class="unit-toggle" role="group" aria-label="${escapeHtml(t("review.unitAria"))}">
+            <button class="btn ${unit === "min" ? "primary" : ""}" type="button" data-unit="min" aria-pressed="${unit === "min"}">${escapeHtml(t("review.unitMin"))}</button>
+            <button class="btn ${unit === "h" ? "primary" : ""}" type="button" data-unit="h" aria-pressed="${unit === "h"}">${escapeHtml(t("review.unitHour"))}</button>
           </div>
-          ${missingDuration.length ? `<button class="btn" type="button" id="enrich-all" ${state.enrichingDurations ? "disabled" : ""}>${state.enrichingDurations ? "正在补全…" : `补全片库时长（${missingDuration.length}）`}</button>` : ""}
+          ${missingDuration.length ? `<button class="btn" type="button" id="enrich-all" ${state.enrichingDurations ? "disabled" : ""}>${escapeHtml(state.enrichingDurations ? t("review.enriching") : t("review.enrichBtn", { n: missingDuration.length }))}</button>` : ""}
         </div>
       </div>
       <div id="review-heatmap-mount" style="margin-bottom:16px"></div>
@@ -3681,34 +3668,34 @@
       <div id="review-coach-mount" style="margin-bottom:16px"></div>
       <div id="review-bodyweight-mount" style="margin-bottom:16px"></div>
       <div class="card dur-board">
-        <div class="card-head"><h2>训练时长</h2></div>
+        <div class="card-head"><h2>${escapeHtml(t("review.durBoard"))}</h2></div>
         <div class="grid-3">
           <div class="stat">
-            <div class="label">本周累计</div>
+            <div class="label">${escapeHtml(t("review.thisWeek"))}</div>
             <div class="value" style="font-size:28px;color:var(--sky)">${fmtDuration(thisWeek.durationSec || 0, unit)}</div>
             <div class="sub">${thisWeek.weekStart ? span(thisWeek.weekStart, today) : ""}</div>
           </div>
           <div class="stat">
-            <div class="label">本月累计</div>
+            <div class="label">${escapeHtml(t("review.thisMonth"))}</div>
             <div class="value" style="font-size:28px;color:var(--sky)">${fmtDuration(thisMonth.durationSec || 0, unit)}</div>
             <div class="sub">${thisMonth.start ? span(thisMonth.start, today) : ""}</div>
           </div>
           <div class="stat">
-            <div class="label">所选时段</div>
+            <div class="label">${escapeHtml(t("review.selectedRange"))}</div>
             <div class="value" style="font-size:28px;color:var(--acid)">${fmtDuration(rangeSec, unit)}</div>
             <div class="sub">${escapeHtml(rangeLabel)}</div>
           </div>
         </div>
         <div class="range-row">
-          <label>从 <input id="range-start" type="date" value="${escapeHtml(state.reviewRangeStart)}" /></label>
-          <label>到 <input id="range-end" type="date" value="${escapeHtml(state.reviewRangeEnd)}" /></label>
+          <label>${escapeHtml(t("review.from"))} <input id="range-start" type="date" value="${escapeHtml(state.reviewRangeStart)}" /></label>
+          <label>${escapeHtml(t("review.to"))} <input id="range-end" type="date" value="${escapeHtml(state.reviewRangeEnd)}" /></label>
         </div>
         <div class="week5-block">
           <div class="card-head" style="padding:0 0 8px">
-            <h3>近 5 周</h3>
+            <h3>${escapeHtml(t("review.last5Weeks"))}</h3>
             <div style="display:flex;gap:8px">
-              <span class="pill acid">次数</span>
-              <span class="pill sky">时长</span>
+              <span class="pill acid">${escapeHtml(t("review.sessionsPill"))}</span>
+              <span class="pill sky">${escapeHtml(t("review.durationPill"))}</span>
             </div>
           </div>
           <div class="dual-line-wrap">
@@ -3720,47 +3707,47 @@
       <div class="grid-2">
         <div class="card">
           <div class="card-head">
-            <h2>近 12 周完成量</h2>
+            <h2>${escapeHtml(t("review.last12Weeks"))}</h2>
             <div style="display:flex;gap:8px">
-              <span class="pill acid">次数</span>
-              <span class="pill sky">时长</span>
+              <span class="pill acid">${escapeHtml(t("review.sessionsPill"))}</span>
+              <span class="pill sky">${escapeHtml(t("review.durationPill"))}</span>
             </div>
           </div>
           <div class="week-dual-chart">${cols}</div>
           <div class="week-dual-totals">
             <div class="stat" style="flex:1">
-              <div class="label">12 周合计 · 次数</div>
+              <div class="label">${escapeHtml(t("review.total12Count"))}</div>
               <div class="value" style="font-size:28px">${totalS}</div>
             </div>
             <div class="stat" style="flex:1">
-              <div class="label">12 周合计 · 时长</div>
+              <div class="label">${escapeHtml(t("review.total12Dur"))}</div>
               <div class="value" style="font-size:28px;color:var(--sky)">${fmtDuration(totalD, unit)}</div>
             </div>
           </div>
         </div>
         <div class="stack">
           <div class="card">
-            <h2>关键词热度</h2>
+            <h2>${escapeHtml(t("review.keywordsTitle"))}</h2>
             <div class="tag-cloud">${tags}</div>
           </div>
           <div class="card">
-            <h2>节奏快照</h2>
+            <h2>${escapeHtml(t("review.rhythmTitle"))}</h2>
             <div class="grid-3">
               <div class="stat">
-                <div class="label">休息日</div>
+                <div class="label">${escapeHtml(t("review.restDays"))}</div>
                 <div class="value" style="font-size:28px">${
                   schedule().filter((r) => r.kind === "rest" && !r.extrasOnly).length
                 }</div>
               </div>
               <div class="stat">
-                <div class="label">加练</div>
+                <div class="label">${escapeHtml(t("review.extrasCount"))}</div>
                 <div class="value" style="font-size:28px;color:var(--sky)">${schedule().reduce(
                   (n, r) => n + (r.extras?.length || 0),
                   0
                 )}</div>
               </div>
               <div class="stat">
-                <div class="label">改课</div>
+                <div class="label">${escapeHtml(t("review.customCount"))}</div>
                 <div class="value" style="font-size:28px;color:var(--ember)">${
                   Object.values(state.data.store.days || {}).filter((d) => d.plan?.kind === "custom")
                     .length
@@ -3836,17 +3823,17 @@
       state.enrichingDurations = true;
       const trigger = $("#enrich-all");
       trigger.disabled = true;
-      trigger.textContent = "正在补全…";
+      trigger.textContent = t("review.enriching");
       try {
         // 「yt-dlp」是实现细节，而且今天多数时候根本不走它（配了
         // `YOUTUBE_API_KEY` 就走官方接口）。界面上说的是用户看得见的那件事。
-        toast("正在补全时长，请稍候…");
+        toast(t("review.enrichToast"));
         state.data = await api("/api/library/enrich-durations", {
           method: "POST",
           body: JSON.stringify({ videoIds: missingDuration.map((v) => v.id) }),
         });
         const s = state.data.enrichStats || {};
-        toast(`时长补全完成：${s.withDuration || 0}/${s.requested || 0}`);
+        toast(t("review.enrichDone", { ok: s.withDuration || 0, total: s.requested || 0 }));
       } catch (e) {
         toast(e.message);
       } finally {
@@ -3879,7 +3866,7 @@
       .map((p, i) => (p.rolling7dWeightKg != null ? `${xAt(i).toFixed(1)},${yAt(Number(p.rolling7dWeightKg)).toFixed(1)}` : null))
       .filter(Boolean)
       .join(" ");
-    return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:110px;display:block;margin-top:10px" role="img" aria-label="体重趋势曲线">
+    return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:110px;display:block;margin-top:10px" role="img" aria-label="${escapeHtml(t("review.bwChartAria"))}">
       <polyline fill="none" stroke="var(--line-strong)" stroke-width="1.5" points="${rawLine}" />
       ${avgPts ? `<polyline fill="none" stroke="var(--acid)" stroke-width="2.2" points="${avgPts}" />` : ""}
       ${pts.map((p, i) => `<circle cx="${xAt(i).toFixed(1)}" cy="${yAt(Number(p.weightKg)).toFixed(1)}" r="3" fill="var(--acid)"><title>${escapeHtml(p.date)}: ${p.weightKg} kg</title></circle>`).join("")}
@@ -3894,15 +3881,15 @@
       return;
     }
     if (state.demoMode) {
-      mount.innerHTML = `<div class="card"><div class="card-head"><h2>体重与体脂趋势</h2></div><p class="review-empty">登录后可记录每日体重/体脂并查看 7 日移动均线。</p></div>`;
+      mount.innerHTML = `<div class="card"><div class="card-head"><h2>${escapeHtml(t("review.bwTitle"))}</h2></div><p class="review-empty">${escapeHtml(t("review.bwDemo"))}</p></div>`;
       return;
     }
     if (!state.bodyMetrics) {
-      mount.innerHTML = `<div class="card"><div class="card-head"><h2>体重与体脂趋势</h2></div><p class="review-empty">加载中…</p></div>`;
+      mount.innerHTML = `<div class="card"><div class="card-head"><h2>${escapeHtml(t("review.bwTitle"))}</h2></div><p class="review-empty">${escapeHtml(t("common.loading"))}</p></div>`;
       try {
         state.bodyMetrics = await api("/api/metrics?days=90");
       } catch (e) {
-        mount.innerHTML = `<div class="card"><div class="card-head"><h2>体重与体脂趋势</h2></div><p class="review-empty">${escapeHtml(e.message)}</p></div>`;
+        mount.innerHTML = `<div class="card"><div class="card-head"><h2>${escapeHtml(t("review.bwTitle"))}</h2></div><p class="review-empty">${escapeHtml(e.message)}</p></div>`;
         return;
       }
     }
@@ -3912,18 +3899,18 @@
     const d7 = s.delta7dWeightKg;
     const d7Str = d7 == null ? "—" : `${d7 > 0 ? "+" : ""}${d7} kg`;
     mount.innerHTML = `<div class="card">
-      <div class="card-head"><h2>体重与体脂趋势</h2><span class="pill acid">7日均线</span></div>
+      <div class="card-head"><h2>${escapeHtml(t("review.bwTitle"))}</h2><span class="pill acid">${escapeHtml(t("review.bwAvgPill"))}</span></div>
       <div class="grid-3">
-        <div class="stat"><div class="label">最新体重</div><div class="value" style="font-size:24px">${s.latestWeightKg != null ? `${s.latestWeightKg} kg` : "—"}</div></div>
-        <div class="stat"><div class="label">7 日均线</div><div class="value" style="font-size:24px;color:var(--sky)">${s.latestRolling7dWeightKg != null ? `${s.latestRolling7dWeightKg} kg` : "—"}</div></div>
-        <div class="stat"><div class="label">7 日变化</div><div class="value" style="font-size:24px">${escapeHtml(d7Str)}</div></div>
+        <div class="stat"><div class="label">${escapeHtml(t("review.bwLatest"))}</div><div class="value" style="font-size:24px">${s.latestWeightKg != null ? `${s.latestWeightKg} kg` : "—"}</div></div>
+        <div class="stat"><div class="label">${escapeHtml(t("review.bwAvg"))}</div><div class="value" style="font-size:24px;color:var(--sky)">${s.latestRolling7dWeightKg != null ? `${s.latestRolling7dWeightKg} kg` : "—"}</div></div>
+        <div class="stat"><div class="label">${escapeHtml(t("review.bwDelta"))}</div><div class="value" style="font-size:24px">${escapeHtml(d7Str)}</div></div>
       </div>
       ${bodyWeightSparklineSvg(m.entries)}
       <form class="bw-form" id="bw-form">
-        <label>日期<input id="bw-date" type="date" value="${escapeHtml(today)}" required /></label>
-        <label>体重 (kg)<input id="bw-weight" type="number" step="0.1" min="20" max="300" placeholder="如 65.4" /></label>
-        <label>体脂 (%)<input id="bw-fat" type="number" step="0.1" min="3" max="60" placeholder="可选" /></label>
-        <button class="btn primary" type="submit">记录</button>
+        <label>${escapeHtml(t("review.bwDate"))}<input id="bw-date" type="date" value="${escapeHtml(today)}" required /></label>
+        <label>${escapeHtml(t("review.bwWeight"))}<input id="bw-weight" type="number" step="0.1" min="20" max="300" placeholder="${escapeHtml(t("review.bwWeightPh"))}" /></label>
+        <label>${escapeHtml(t("review.bwFat"))}<input id="bw-fat" type="number" step="0.1" min="3" max="60" placeholder="${escapeHtml(t("review.bwFatPh"))}" /></label>
+        <button class="btn primary" type="submit">${escapeHtml(t("review.bwSubmit"))}</button>
       </form>
     </div>`;
     $("#bw-form", mount)?.addEventListener("submit", async (ev) => {
@@ -3931,7 +3918,7 @@
       const ds = $("#bw-date", mount).value;
       const wVal = $("#bw-weight", mount).value.trim();
       const fVal = $("#bw-fat", mount).value.trim();
-      if (!wVal && !fVal) return toast("请填写体重或体脂");
+      if (!wVal && !fVal) return toast(t("review.bwNeedInput"));
       const body = {};
       if (wVal) body.weightKg = Number(wVal);
       if (fVal) body.bodyFat = Number(fVal);
@@ -3939,7 +3926,7 @@
         await api(`/api/metrics/${encodeURIComponent(ds)}`, { method: "PUT", body: JSON.stringify(body) });
         state.bodyMetrics = await api("/api/metrics?days=90");
         renderBodyWeightCard();
-        toast("已记录体征数据");
+        toast(t("review.bwSaved"));
       } catch (e) {
         toast(e.message);
       }
@@ -3967,7 +3954,7 @@
       .map((c) => {
         const day = c.dayLabel != null ? `Day ${c.dayLabel}` : "—";
         const title = c.titleMissing
-          ? `<i style="color:var(--ember)">这节课暂时取不到标题</i>`
+          ? `<i style="color:var(--ember)">${escapeHtml(t("lib.titleMissing"))}</i>`
           : escapeHtml(c.title);
         return `
         <label class="course-pick${c.excluded ? " off" : ""}${
@@ -4000,17 +3987,17 @@
       .map((vid, i) => {
         const c = byId[vid] || { id: vid, title: "", titleMissing: true };
         const title = c.titleMissing
-          ? `<i style="color:var(--ember)">取不到标题</i>`
+          ? `<i style="color:var(--ember)">${escapeHtml(t("lib.titleMissingShort"))}</i>`
           : escapeHtml(c.title);
         return `
         <div class="course-pick order${c.excluded ? " off" : ""}">
           <span class="order-tools">
             <button class="linkish" type="button" data-move="up"
                     data-pl="${escapeHtml(card.id)}" data-vid="${escapeHtml(vid)}"
-                    ${i === 0 ? "disabled" : ""} title="往前挪一位">↑</button>
+                    ${i === 0 ? "disabled" : ""} title="${escapeHtml(t("lib.moveUp"))}">↑</button>
             <button class="linkish" type="button" data-move="down"
                     data-pl="${escapeHtml(card.id)}" data-vid="${escapeHtml(vid)}"
-                    ${i === draft.length - 1 ? "disabled" : ""} title="往后挪一位">↓</button>
+                    ${i === draft.length - 1 ? "disabled" : ""} title="${escapeHtml(t("lib.moveDown"))}">↓</button>
           </span>
           <span><b>${i + 1}.</b> ${title}</span>
         </div>`;
@@ -4022,20 +4009,16 @@
   function lastSyncLine(card) {
     const last = card && card.lastSync;
     if (!last) return "";
-    const when = String(last.at || "").slice(0, 10) || "刚刚";
+    const when = String(last.at || "").slice(0, 10) || t("lib.lastSyncJustNow");
     if (!last.ok) {
-      return `<p class="note sync-bad" style="margin:6px 0 0">上次检查（${escapeHtml(
-        when
-      )}）没成功：${escapeHtml(last.error || "原因不明")}</p>`;
+      return `<p class="note sync-bad" style="margin:6px 0 0">${escapeHtml(t("lib.lastSyncFail", { when, error: last.error || t("lib.lastSyncUnknown") }))}</p>`;
     }
     const bits = [];
-    if (last.added) bits.push(`新增 ${last.added} 节`);
-    if (last.updated) bits.push(`更新 ${last.updated} 节`);
-    if (last.recorded) bits.push(`补上 ${last.recorded} 节标题`);
-    if (last.removed) bits.push(`移除 ${last.removed} 节`);
-    return `<p class="note" style="margin:6px 0 0">上次检查：${escapeHtml(when)}${
-      bits.length ? " · " + bits.join(" · ") : " · 没什么要改的"
-    }</p>`;
+    if (last.added) bits.push(t("lib.syncAdded", { n: last.added }));
+    if (last.updated) bits.push(t("lib.syncUpdated", { n: last.updated }));
+    if (last.recorded) bits.push(t("lib.syncRecorded", { n: last.recorded }));
+    if (last.removed) bits.push(t("lib.syncRemoved", { n: last.removed }));
+    return `<p class="note" style="margin:6px 0 0">${escapeHtml(t("lib.lastSyncOk", { when }))} · ${escapeHtml(bits.length ? bits.join(" · ") : t("lib.lastSyncNone"))}</p>`;
   }
 
   /**
@@ -4049,50 +4032,46 @@
     if (!plan) return "";
     const rows = [];
     (plan.removed || []).forEach((r) =>
-      rows.push(`<li class="gone">移除 ${escapeHtml(
-        (r.title || r.id).slice(0, 60)
-      )}<br/><span style="color:var(--faint)">来源片单里已没有这一节</span></li>`)
+      rows.push(`<li class="gone">${escapeHtml(t("lib.syncPlanRemoved", { title: (r.title || r.id).slice(0, 60) }))}<br/><span style="color:var(--faint)">${escapeHtml(t("lib.syncPlanRemovedSub"))}</span></li>`)
     );
     (plan.added || []).forEach((r) =>
-      rows.push(`<li>新增 ${escapeHtml((r.title || r.id).slice(0, 60))}</li>`)
+      rows.push(`<li>${escapeHtml(t("lib.syncPlanAdded", { title: (r.title || r.id).slice(0, 60) }))}</li>`)
     );
     (plan.recorded || []).forEach((r) =>
-      rows.push(`<li>补上标题 ${escapeHtml((r.title || r.id).slice(0, 60))}</li>`)
+      rows.push(`<li>${escapeHtml(t("lib.syncPlanRecorded", { title: (r.title || r.id).slice(0, 60) }))}</li>`)
     );
     (plan.updated || []).forEach((r) => {
       if (r.titleTo)
-        rows.push(`<li>改标题 ${escapeHtml(String(r.titleTo).slice(0, 60))}</li>`);
-      else rows.push(`<li>改时长 ${escapeHtml(r.id)}：${fmtMin(r.durationTo)}</li>`);
+        rows.push(`<li>${escapeHtml(t("lib.syncPlanTitleTo", { title: String(r.titleTo).slice(0, 60) }))}</li>`);
+      else rows.push(`<li>${escapeHtml(t("lib.syncPlanDurTo", { id: r.id, dur: fmtMin(r.durationTo) }))}</li>`);
     });
     if (plan.titleChanged)
-      rows.push(`<li>来源片单已改名为「${escapeHtml(plan.title)}」</li>`);
+      rows.push(`<li>${escapeHtml(t("lib.syncPlanRenamed", { title: plan.title }))}</li>`);
 
     return `
       <div class="sync-plan${plan.bulkRemoval ? " danger" : ""}">
-        <p><b>这次会改什么</b></p>
+        <p><b>${escapeHtml(t("lib.syncPlanTitle"))}</b></p>
         ${
           rows.length
             ? `<ul>${rows.join("")}</ul>`
-            : `<p class="note">已与来源片单一致。</p>`
+            : `<p class="note">${escapeHtml(t("lib.syncPlanSame"))}</p>`
         }
         ${
           plan.bulkRemoval
-            ? `<p class="note sync-bad">一次要移除 ${plan.removed.length} 节，
-                 超过了平时的上限（${plan.bulkRemovalLimit} 节）。请核对来源片单后再继续。</p>`
+            ? `<p class="note sync-bad">${escapeHtml(t("lib.syncPlanBulkWarn", { n: plan.removed.length, limit: plan.bulkRemovalLimit }))}</p>`
             : ""
         }
-        <p class="note">练过的记录一节都不会丢；移除只是把它从这个片单里去掉，
-          已经练过的那几天照样显示。</p>
+        <p class="note">${escapeHtml(t("lib.syncPlanKeepNote"))}</p>
         <div class="top-actions" style="margin-top:10px;gap:10px">
           ${
             rows.length
               ? `<button class="btn primary" type="button"
-                   data-sync-apply="${escapeHtml(pid)}">就这么改</button>`
+                   data-sync-apply="${escapeHtml(pid)}">${escapeHtml(t("lib.syncApplyBtn"))}</button>`
               : ""
           }
           <button class="btn ghost" type="button" data-sync-cancel="${escapeHtml(
             pid
-          )}">${rows.length ? "先不改" : "知道了"}</button>
+          )}">${escapeHtml(rows.length ? t("lib.syncCancelBtn") : t("common.gotIt"))}</button>
         </div>
       </div>`;
   }
@@ -4102,7 +4081,7 @@
       (state.data.playlistProgress || []).map((c) => [c.id, c])
     );
     const list = Object.values(playlists());
-    if (!list.length) return '<p class="review-empty">还没有片单。在上方粘贴 YouTube 或 B 站链接添加你的第一套课程。</p>';
+    if (!list.length) return `<p class="review-empty">${escapeHtml(t("lib.empty"))}</p>`;
     return list
       .map((p) => {
         const card = cards[p.id];
@@ -4127,18 +4106,18 @@
           )}</strong>
           <span class="track-tools">
             <button class="linkish" type="button" data-rename-open="${escapeHtml(p.id)}">${
-              renaming ? "收起" : "改名"
+              escapeHtml(renaming ? t("lib.collapse") : t("lib.rename"))
             }</button>
-            ${canSync ? `<button class="linkish" type="button" data-sync="${escapeHtml(p.id)}">同步</button>` : ""}
+            ${canSync ? `<button class="linkish" type="button" data-sync="${escapeHtml(p.id)}">${escapeHtml(t("lib.sync"))}</button>` : ""}
             <label class="follow-switch${on ? " on" : ""}">
               <input type="checkbox" data-follow="${escapeHtml(p.id)}" ${on ? "checked" : ""} />
-              <span>跟练</span>
+              <span>${escapeHtml(t("lib.follow"))}</span>
             </label>
           </span>
         </div>
         <div class="track-top" style="margin-top:6px">
-          <span>${card ? roundText(card) : "还没有课"}</span>
-          <span>共 ${total} 节 · 要练 ${picked} 节</span>
+          <span>${escapeHtml(card ? roundText(card) : t("lib.noCourses"))}</span>
+          <span>${escapeHtml(t("lib.countSummary", { total, picked }))}</span>
         </div>
         ${card ? lastSyncLine(card) : ""}
         ${canSync ? syncPlanHtml(p.id) : ""}
@@ -4150,10 +4129,10 @@
                         placeholder="${escapeHtml(shortName(p.title || ""))}" />
                  <button class="btn ghost" type="button" data-rename-save="${escapeHtml(
                    p.id
-                 )}">改名字</button>
+                 )}">${escapeHtml(t("lib.renameSave"))}</button>
                </div>${
                  tooLong
-                   ? `<p class="note" style="margin:6px 0 0">这个名字在日历格子里放不下，起个短的吧（两三个字最好）；页面各处都会用它。</p>`
+                   ? `<p class="note" style="margin:6px 0 0">${escapeHtml(t("lib.renameTooLong"))}</p>`
                    : ""
                }`
             : ""
@@ -4165,31 +4144,31 @@
                    ? " open"
                    : ""
                }>
-                 <summary>这一遍练哪几节（要练 ${picked} 节）${
+                 <summary>${escapeHtml(t("lib.picksSummary", { picked }))}${
                    card.manualOrder
-                     ? `<span class="pill sky" style="margin-left:8px">自己排的顺序</span>`
+                     ? `<span class="pill sky" style="margin-left:8px">${escapeHtml(t("lib.manualOrderPill"))}</span>`
                      : ""
                  }${
                    missing
-                     ? `<span class="pill ember" style="margin-left:8px">${missing} 节取不到标题</span>`
+                     ? `<span class="pill ember" style="margin-left:8px">${escapeHtml(t("lib.missingTitlePill", { n: missing }))}</span>`
                      : ""
                  }</summary>
                  <div class="picks-tools">
                    <button class="linkish" type="button" data-order-open="${escapeHtml(
                      p.id
-                   )}">${orderDraftOf(card) ? "不排了" : "自己排顺序"}</button>
+                   )}">${escapeHtml(orderDraftOf(card) ? t("lib.orderCancel") : t("lib.orderEdit"))}</button>
                    ${
                      orderDraftOf(card)
                        ? `<button class="btn ghost" type="button" data-order-save="${escapeHtml(
                            p.id
-                         )}">保存这个顺序</button>`
+                         )}">${escapeHtml(t("lib.orderSave"))}</button>`
                        : ""
                    }
                    ${
                      card.manualOrder && !orderDraftOf(card)
                        ? `<button class="linkish" type="button" data-order-reset="${escapeHtml(
                            p.id
-                         )}">改回按 Day 排</button>`
+                         )}">${escapeHtml(t("lib.orderReset"))}</button>`
                        : ""
                    }
                  </div>
@@ -4200,10 +4179,8 @@
                  }</div>
                  <p class="note" style="margin:8px 0 0">${
                    orderDraftOf(card)
-                     ? `用 ↑ ↓ 排成你想练的顺序，再点「保存这个顺序」。保存的是<b>整份</b>顺序，
-                        以后这个片单就按它排，不再看标题里的 Day 数字。`
-                     : `取消勾选的课不排进日历，也不算进这一遍的总数；
-                        练过的记录都留着，什么时候勾回来什么时候算回来。`
+                     ? t("lib.orderNote")
+                     : escapeHtml(t("lib.picksNote"))
                  }</p>
                </details>`
             : ""
@@ -4223,14 +4200,14 @@
           await planApi(`/api/playlists/${encodeURIComponent(pid)}`, "PATCH", {
             following: on,
           });
-          if (!on) return toast(`「${playlistName(pid)}」不再排课，练过的记录都在`);
+          if (!on) return toast(t("lib.unfollowToast", { name: playlistName(pid) }));
           const others = followedPlaylists()
             .map((pl) => pl.id)
             .filter((id) => id !== pid);
           toast(
             others.length
-              ? `已加入排课，和 ${others.map(playlistName).join("、")} 轮流练。去计划页调整`
-              : "已加入排课，从下一个没练的日子开始排"
+              ? t("lib.followOthersToast", { others: others.map(playlistName).join(isEn() ? ", " : "、") })
+              : t("lib.followSingleToast")
           );
         } catch (e) {
           box.checked = !on;
@@ -4293,7 +4270,7 @@
       btn.onclick = async () => {
         const pid = btn.dataset.sync;
         btn.disabled = true;
-        btn.textContent = "检查中…";
+        btn.textContent = t("lib.syncing");
         try {
           // 第一步：dry-run。服务端的缺省就是它，这里不必显式传。
           const resp = await api("/api/library/sync", {
@@ -4305,7 +4282,7 @@
           renderLibrary();
         } catch (e) {
           btn.disabled = false;
-          btn.textContent = "同步";
+          btn.textContent = t("lib.sync");
           toast(e.message);
         }
       };
@@ -4316,7 +4293,7 @@
         const pid = btn.dataset.syncApply;
         const plan = state.syncPlans[pid];
         btn.disabled = true;
-        btn.textContent = "改中…";
+        btn.textContent = t("lib.applying");
         try {
           state.data = await api("/api/library/sync", {
             method: "POST",
@@ -4331,11 +4308,11 @@
           const done = state.syncPlans;
           delete done[pid];
           state.syncPlans = { ...done };
-          toast(state.data.syncPlan?.message || "同步完成");
+          toast(state.data.syncPlan?.message || t("lib.syncDone"));
           render();
         } catch (e) {
           btn.disabled = false;
-          btn.textContent = "就这么改";
+          btn.textContent = t("lib.syncApplyBtn");
           toast(e.message);
         }
       };
@@ -4393,7 +4370,7 @@
           const rest = { ...state.orderDrafts };
           delete rest[pid];
           state.orderDrafts = rest;
-          toast("以后这个片单按你排的顺序练");
+          toast(t("lib.orderSavedToast"));
           renderLibrary();
         } catch (e) {
           btn.disabled = false;
@@ -4411,7 +4388,7 @@
           await planApi(`/api/playlists/${encodeURIComponent(pid)}`, "PATCH", {
             order: [],
           });
-          toast("改回按标题里的 Day 数字排");
+          toast(t("lib.orderResetToast"));
           renderLibrary();
         } catch (e) {
           btn.disabled = false;
@@ -4440,7 +4417,7 @@
           await planApi(`/api/playlists/${encodeURIComponent(pid)}`, "PATCH", {
             displayName: input.value,
           });
-          toast(input.value.trim() ? `以后就叫「${input.value.trim()}」` : "改回用全名");
+          toast(input.value.trim() ? t("lib.renamedToast", { name: input.value.trim() }) : t("lib.renameResetToast"));
         } catch (e) {
           state.openRename = [...state.openRename, pid];
           btn.disabled = false;
@@ -4475,7 +4452,7 @@
 
   function listKind(list) {
     const kind = list?.playlistId?.split(":")[1];
-    return { pages: "分 P", season: "合集", series: "系列", fav: "收藏夹" }[kind] || "片单";
+    return ({ pages: t("lib.kindPages"), season: t("lib.kindSeason"), series: t("lib.kindSeries"), fav: t("lib.kindFav") })[kind] || t("lib.kindPlaylist");
   }
 
   function destinationHtml(draft) {
@@ -4483,8 +4460,8 @@
       `<option value="${escapeHtml(p.id)}" ${p.id === draft.destinationId ? "selected" : ""}>${escapeHtml(p.displayName || p.title || p.id)}</option>`
     );
     return `<div class="li-destination">
-      <label>保存到<select id="li-destination"><option value="">新建片单</option>${options.join("")}</select></label>
-      <label ${draft.destinationId ? "hidden" : ""}>新片单名称
+      <label>${escapeHtml(t("lib.saveTo"))}<select id="li-destination"><option value="">${escapeHtml(t("lib.newPlaylist"))}</option>${options.join("")}</select></label>
+      <label ${draft.destinationId ? "hidden" : ""}>${escapeHtml(t("lib.newPlaylistName"))}
         <input id="li-title" value="${escapeHtml(draft.title)}" ${draft.destinationId ? "disabled" : "required"} />
       </label>
     </div>`;
@@ -4493,33 +4470,33 @@
   function manualRowsHtml(draft) {
     return `<ol class="li-manual-rows">${draft.rows.map((row, i) => `
       <li data-row="${i}">
-        <div class="li-row-head"><b>第 ${i + 1} 节</b><span>${escapeHtml(row.native)}</span></div>
+        <div class="li-row-head"><b>${escapeHtml(t("lib.rowNth", { n: i + 1 }))}</b><span>${escapeHtml(row.native)}</span></div>
         <div class="li-fields">
-          <label>视频标题<input data-field="title" value="${escapeHtml(row.title)}" required /></label>
-          <label>时长（秒，可选）<input data-field="durationSec" type="number" min="1" step="1"
+          <label>${escapeHtml(t("lib.videoTitle"))}<input data-field="title" value="${escapeHtml(row.title)}" required /></label>
+          <label>${escapeHtml(t("lib.durationSec"))}<input data-field="durationSec" type="number" min="1" step="1"
             inputmode="numeric" value="${escapeHtml(row.durationSec)}" /></label>
         </div>
-        <div class="li-actions" aria-label="第 ${i + 1} 节操作">
-          <button class="btn ghost" type="button" data-edit="up" ${i === 0 ? "disabled" : ""}>上移</button>
-          <button class="btn ghost" type="button" data-edit="down" ${i === draft.rows.length - 1 ? "disabled" : ""}>下移</button>
-          <button class="linkish" type="button" data-edit="remove">移除</button>
+        <div class="li-actions" aria-label="${escapeHtml(t("lib.rowActionsAria", { n: i + 1 }))}">
+          <button class="btn ghost" type="button" data-edit="up" ${i === 0 ? "disabled" : ""}>${escapeHtml(t("lib.rowMoveUp"))}</button>
+          <button class="btn ghost" type="button" data-edit="down" ${i === draft.rows.length - 1 ? "disabled" : ""}>${escapeHtml(t("lib.rowMoveDown"))}</button>
+          <button class="linkish" type="button" data-edit="remove">${escapeHtml(t("lib.rowRemove"))}</button>
         </div>
       </li>`).join("")}</ol>`;
   }
 
   function collectionHtml(draft, list) {
     return `<h3>${escapeHtml(list.title)}</h3>
-      <label class="li-check li-all"><input type="checkbox" id="li-all" />全选（共 ${list.videos.length} 节）</label>
+      <label class="li-check li-all"><input type="checkbox" id="li-all" />${escapeHtml(t("lib.selectAll", { n: list.videos.length }))}</label>
       <div class="li-choices">${list.videos.map((v, i) => `
         <label class="li-check"><input type="checkbox" data-choice="${escapeHtml(v.id)}"
           ${draft.selected.has(v.id) ? "checked" : ""} />
           <span class="li-index">${i + 1}</span><span class="li-title-text">${escapeHtml(v.title || v.id)}</span>${v.durationSec != null ? `<span class="li-dur">${fmtMin(v.durationSec)}</span>` : ""}
         </label>`).join("")}</div>
-      <label>保存方式<select id="li-scope">
-        <option value="full" ${draft.scope === "full" ? "selected" : ""}>导入整个${listKind(list)}（保留来源）</option>
-        <option value="subset" ${draft.scope === "subset" ? "selected" : ""}>将所选视频加入自建片单</option>
+      <label>${escapeHtml(t("lib.saveMode"))}<select id="li-scope">
+        <option value="full" ${draft.scope === "full" ? "selected" : ""}>${escapeHtml(t("lib.importFull", { kind: listKind(list) }))}</option>
+        <option value="subset" ${draft.scope === "subset" ? "selected" : ""}>${escapeHtml(t("lib.importSubset"))}</option>
       </select></label>
-      ${draft.parsed.type === "video" ? '<button type="button" class="linkish" id="li-single">返回当前单集</button>' : ""}`;
+      ${draft.parsed.type === "video" ? `<button type="button" class="linkish" id="li-single">${escapeHtml(t("lib.backToSingle"))}</button>` : ""}`;
   }
 
   function previewHtml(draft) {
@@ -4527,7 +4504,7 @@
     if (draft.manual) return draft.rows.length ? manualRowsHtml(draft) : "";
     if (!parsed) return "";
     if (draft.scope === "youtube") {
-      return `<p>读到 ${parsed.videos.length} 节 · <b>${escapeHtml(parsed.title)}</b></p>`;
+      return `<p>${t("lib.ytReadCount", { n: parsed.videos.length, title: escapeHtml(parsed.title) })}</p>`;
     }
     const list = previewList(draft);
     if (draft.scope !== "single") return collectionHtml(draft, list);
@@ -4535,18 +4512,18 @@
     const part = v.id.match(/\?p=(\d+)$/);
     return `<h3>${part ? `P${part[1]} · ` : ""}${escapeHtml(v.title || parsed.title || v.id)}</h3>
       ${list?.videos?.length
-        ? `<p class="note">所属${listKind(list)} · ${escapeHtml(list.title)}</p>
-           <button class="btn ghost" type="button" id="li-collection">查看整套 ${list.videos.length} 节</button>`
-        : '<p class="note">想导入整套？请粘贴合集或系列页链接。</p>'}`;
+        ? `<p class="note">${escapeHtml(t("lib.belongsTo", { kind: listKind(list), title: list.title }))}</p>
+           <button class="btn ghost" type="button" id="li-collection">${escapeHtml(t("lib.viewCollection", { n: list.videos.length }))}</button>`
+        : `<p class="note">${escapeHtml(t("lib.wantCollectionNote"))}</p>`}`;
   }
 
   function saveLabel(draft) {
-    if (draft.saving) return "保存中…";
-    if (draft.manual) return `保存这 ${draft.rows.length} 节`;
-    if (draft.scope === "single") return "只导入这一集";
-    if (draft.scope === "full") return `导入整套 ${draft.selected.size} 节`;
-    if (draft.scope === "subset") return `保存所选 ${draft.selected.size} 节`;
-    return "放进片库";
+    if (draft.saving) return t("common.saving");
+    if (draft.manual) return t("lib.saveManual", { n: draft.rows.length });
+    if (draft.scope === "single") return t("lib.saveSingle");
+    if (draft.scope === "full") return t("lib.saveFull", { n: draft.selected.size });
+    if (draft.scope === "subset") return t("lib.saveSubset", { n: draft.selected.size });
+    return t("lib.saveLibrary");
   }
 
   function updateSaveControls(root, draft) {
@@ -4581,31 +4558,31 @@
     const fallback = !d.manual && d.lookupError && d.fallbackLink;
     const fallbackVideo = fallback ? manualVideo(d.fallbackLink) : null;
     root.innerHTML = `<fieldset ${d.saving ? "disabled" : ""}>
-      <div class="li-head"><h2>${d.manual ? "添加 B 站视频" : "添加片单"}</h2>
-        ${d.manual ? '<button class="linkish" type="button" id="li-mode">返回链接预览</button>' : ""}
+      <div class="li-head"><h2>${escapeHtml(d.manual ? t("lib.addBiliTitle") : t("lib.addTitle"))}</h2>
+        ${d.manual ? `<button class="linkish" type="button" id="li-mode">${escapeHtml(t("lib.backToPreview"))}</button>` : ""}
       </div>
       ${d.manual ? `<form id="li-add">
-        <label>${d.rows.length ? "继续添加视频链接" : "粘贴 B 站视频页链接"}
+        <label>${escapeHtml(d.rows.length ? t("lib.pasteMoreBiliLabel") : t("lib.pasteBiliLabel"))}
           <textarea id="li-links" rows="3" placeholder="https://www.bilibili.com/video/BV…">${escapeHtml(d.links)}</textarea>
         </label>
-        <p class="note">在 B 站打开想添加的视频，复制地址栏里带 BV 的链接。添加多集时，每行粘贴一个链接。</p>
-        <button class="btn ghost" type="submit">加入待保存清单</button>
+        <p class="note">${escapeHtml(t("lib.pasteBiliNote"))}</p>
+        <button class="btn ghost" type="submit">${escapeHtml(t("lib.addToQueue"))}</button>
       </form>` : `<form class="import-box" id="li-lookup">
-        <input id="parse-url" type="text" aria-label="视频链接或分享文案" autocomplete="off"
-          value="${escapeHtml(d.url)}" placeholder="YouTube 链接，或 B 站视频、片单、分享文案" />
-        <button class="btn primary" id="parse-btn" ${d.lookup ? "disabled" : ""}>${d.lookup ? "查看中…" : "查看"}</button>
+        <input id="parse-url" type="text" aria-label="${escapeHtml(t("lib.urlAria"))}" autocomplete="off"
+          value="${escapeHtml(d.url)}" placeholder="${escapeHtml(t("lib.urlPh"))}" />
+        <button class="btn primary" id="parse-btn" ${d.lookup ? "disabled" : ""}>${escapeHtml(d.lookup ? t("lib.lookingUp") : t("lib.lookupBtn"))}</button>
       </form>`}
       <div class="li-error" role="alert" ${error ? "" : "hidden"}><span>${escapeHtml(error)}</span>
-        ${fallback ? `<button class="btn ghost" type="button" id="li-error-manual">${fallbackVideo ? "填写标题后添加" : "用单集链接添加"}</button>` : ""}
+        ${fallback ? `<button class="btn ghost" type="button" id="li-error-manual">${escapeHtml(fallbackVideo ? t("lib.manualWithTitle") : t("lib.manualByLinks"))}</button>` : ""}
       </div>
       ${preview ? `<form class="li-preview" id="li-preview">${preview}
         ${d.manual || d.scope !== "youtube" ? destinationHtml(d) : ""}
         <div class="li-actions">
           <button class="btn primary" type="submit" id="li-save">${saveLabel(d)}</button>
-          ${d.manual ? "" : '<button class="btn ghost" type="button" id="parse-clear">换一个链接</button>'}
+          ${d.manual ? "" : `<button class="btn ghost" type="button" id="parse-clear">${escapeHtml(t("lib.changeUrl"))}</button>`}
         </div></form>` : ""}
-      ${saved ? `<div class="li-saved" role="status">已保存到「${escapeHtml(saved.displayName || saved.title || saved.id)}」
-        <button type="button" class="linkish" id="li-follow">${saved.following ? "查看跟练片单" : "去开启跟练"}</button></div>` : ""}
+      ${saved ? `<div class="li-saved" role="status">${escapeHtml(t("lib.savedBanner", { name: saved.displayName || saved.title || saved.id }))}
+        <button type="button" class="linkish" id="li-follow">${escapeHtml(saved.following ? t("lib.viewFollowing") : t("lib.goFollow"))}</button></div>` : ""}
     </fieldset>`;
     updateSaveControls(root, d);
 
@@ -4623,7 +4600,7 @@
         if (index < 0) index = d.rows.push(fallbackVideo) - 1;
         focus = `[data-row="${index}"] [data-field="title"]`;
       }
-      if (!d.title) d.title = "我的 B 站片单";
+      if (!d.title) d.title = t("lib.defaultBiliTitle");
       renderImport(focus);
     });
     if (d.manual) bindManual(root, d);
@@ -4657,7 +4634,7 @@
       $(".li-saved", root)?.remove();
       $(".li-error", root).hidden = true;
       $("#parse-btn", root).disabled = false;
-      $("#parse-btn", root).textContent = "查看";
+      $("#parse-btn", root).textContent = t("lib.lookupBtn");
     };
     $("#li-lookup", root).onsubmit = async (e) => {
       e.preventDefault();
@@ -4677,18 +4654,18 @@
           method: "POST", signal: request.signal, body: JSON.stringify({ url, intent: "library" }),
         });
         if (d.lookup !== request) return;
-        if (!parsed.videos?.length) throw new Error("这个链接里没有可导入的视频");
+        if (!parsed.videos?.length) throw new Error(t("lib.noImportable"));
         const bili = parsed.videos.some(v => splitId(v.id)[0] === "bili") || !!parsed.previewToken;
-        if (bili && !parsed.previewToken) throw new Error("自动预览暂不可用");
+        if (bili && !parsed.previewToken) throw new Error(t("lib.previewUnavailable"));
         d.parsed = parsed;
         d.scope = !bili ? "youtube" : parsed.type === "playlist" ? "full" : "single";
         d.selected = new Set(previewList(d)?.videos.map(v => v.id));
         d.destinationId = "";
-        d.title = parsed.title || "我的 B 站片单";
+        d.title = parsed.title || t("lib.defaultBiliTitle");
       } catch (err) {
         if (d.lookup !== request) return;
         d.fallbackLink = biliLinkFromPaste(url);
-        const msg = String(err.message || "无法读取这个链接").replace(/[。.]+$/, "");
+        const msg = String(err.message || t("lib.cannotReadUrl")).replace(/[。.]+$/, "");
         d.lookupError = `${msg}。`;
       } finally {
         if (d.lookup === request) {
@@ -4736,7 +4713,7 @@
         if (!lines[i].trim()) continue;
         const row = manualVideo(lines[i]);
         if (!row || known.has(row.native)) {
-          d.error = `第 ${i + 1} 行` + (row ? "与清单中的视频重复。" : "需要 BV 视频直达链接及有效的分 P 编号。");
+          d.error = row ? t("lib.lineDup", { n: i + 1 }) : t("lib.lineInvalid", { n: i + 1 });
           return renderImport("#li-links");
         }
         known.add(row.native);
@@ -4830,7 +4807,7 @@
         if (d.destinationId) body.destinationId = d.destinationId;
         else if (d.title.trim()) body.title = d.title.trim();
         else {
-          d.error = "请填写新片单名称。";
+          d.error = t("lib.needPlaylistName");
           return renderImport("#li-title");
         }
       }
@@ -4868,7 +4845,7 @@
         libraryDraft.savedId = pid;
         if (!state.openPicks.includes(pid)) state.openPicks = [...state.openPicks, pid];
       }
-      toast(pid ? `已保存到「${playlistName(pid)}」` : "已放进片库");
+      toast(pid ? t("lib.savedToast", { name: playlistName(pid) }) : t("lib.savedFallbackToast"));
       render();
     } catch (err) {
       if (d !== libraryDraft) return;
@@ -4882,7 +4859,7 @@
     const mount = $("#library-starters");
     if (!mount) return;
     if (!state.starters) {
-      mount.innerHTML = `<h2>精选入门片单</h2><p class="review-empty">加载中…</p>`;
+      mount.innerHTML = `<h2>${escapeHtml(t("lib.startersTitle"))}</h2><p class="review-empty">${escapeHtml(t("common.loading"))}</p>`;
       try {
         const res = await fetch("/api/library/starters", { credentials: "same-origin" });
         const data = await res.json().catch(() => ({}));
@@ -4897,19 +4874,19 @@
     }
     mount.hidden = false;
     const existing = playlists();
-    mount.innerHTML = `<div class="card-head"><h2>精选入门片单</h2><span class="pill acid">零门槛开练</span></div>
+    mount.innerHTML = `<div class="card-head"><h2>${escapeHtml(t("lib.startersTitle"))}</h2><span class="pill acid">${escapeHtml(t("lib.startersPill"))}</span></div>
       <div class="starter-grid">${state.starters
         .map((s) => {
           const imported = !!existing[s.id];
           return `<div class="starter-card">
             <h3>${escapeHtml(s.displayName || s.title)}</h3>
             <div class="starter-meta">
-              <span class="pill acid">${escapeHtml(s.level || "入门")}</span>
-              <span class="pill sky">${escapeHtml(s.equipment || "无器械")}</span>
-              <span class="pill">${Number(s.videoCount || 0)} 节 · 约 ${Number(s.avgMinutes || 20)} 分钟</span>
+              <span class="pill acid">${escapeHtml(s.level || t("lib.starterLevelDefault"))}</span>
+              <span class="pill sky">${escapeHtml(s.equipment || t("lib.starterEquipDefault"))}</span>
+              <span class="pill">${escapeHtml(t("lib.startersMeta", { count: Number(s.videoCount || 0), min: Number(s.avgMinutes || 20) }))}</span>
             </div>
             <p class="starter-desc">${escapeHtml(s.description || "")}</p>
-            <button class="btn ${imported ? "ghost" : "primary"}" type="button" data-import-starter="${escapeHtml(s.id)}">${imported ? "已导入 · 再次同步" : "一键导入并跟练"}</button>
+            <button class="btn ${imported ? "ghost" : "primary"}" type="button" data-import-starter="${escapeHtml(s.id)}">${escapeHtml(imported ? t("lib.startersImported") : t("lib.startersImport"))}</button>
           </div>`;
         })
         .join("")}</div>`;
@@ -4922,7 +4899,7 @@
             method: "POST",
             body: JSON.stringify({ follow: true }),
           });
-          toast("已导入入门片单并开启跟练！");
+          toast(t("lib.startersToast"));
           render();
         } catch (e) {
           btn.disabled = false;
@@ -4935,13 +4912,13 @@
   function renderLibrary() {
     $("#view-library").innerHTML = `
       <div class="topbar"><div>
-        <h1>片库</h1>
-        <p>收藏 YouTube 和 B 站的课程。打开片单的「跟练」，就会排进日历。</p>
+        <h1>${escapeHtml(t("lib.title"))}</h1>
+        <p>${escapeHtml(t("lib.subtitle"))}</p>
       </div></div>
       <div class="stack">
         <div class="card" id="library-import"></div>
         <div class="card" id="library-starters"></div>
-        <div class="card"><h2>片单</h2>${libraryPlaylistsHtml()}</div>
+        <div class="card"><h2>${escapeHtml(t("lib.playlistsHeading"))}</h2>${libraryPlaylistsHtml()}</div>
       </div>`;
     renderImport();
     renderStartersCard();
@@ -4962,48 +4939,48 @@
           .map(
             (item) => `<div class="fact-row">
               <strong class="fact-name">${escapeHtml(IDENTITY_LABELS[item.provider] || item.provider)}</strong>
-              <span class="fact-meta account-identity">${escapeHtml(item.label || "已绑定")}
-              ${authInfo.passwordEnabled ? `<button type="button" class="linkish" data-unlink="${escapeHtml(item.provider)}" data-binding="${escapeHtml(item.bindingId)}">解绑</button>` : ""}</span>
+              <span class="fact-meta account-identity">${escapeHtml(item.label || t("acc.bound"))}
+              ${authInfo.passwordEnabled ? `<button type="button" class="linkish" data-unlink="${escapeHtml(item.provider)}" data-binding="${escapeHtml(item.bindingId)}">${escapeHtml(t("acc.unlink"))}</button>` : ""}</span>
             </div>`,
           )
           .join("")
-      : `<p class="review-empty">当前尚未绑定第三方登录方式。</p>`;
+      : `<p class="review-empty">${escapeHtml(t("acc.noIdentities"))}</p>`;
 
     const bindButtons = [
       ...bindableOauth.map(
-        (p) => `<a class="btn ghost" href="${escapeHtml(p.href)}?bind=1">绑定 ${escapeHtml(IDENTITY_LABELS[p.id] || p.id)}</a>`,
+        (p) => `<a class="btn ghost" href="${escapeHtml(p.href)}?bind=1">${escapeHtml(t("acc.bindProvider", { name: IDENTITY_LABELS[p.id] || p.id }))}</a>`,
       ),
-      ...(canBindXhs ? [`<button class="btn ghost" type="button" id="bind-xhs-btn">绑定小红书</button>`] : []),
+      ...(canBindXhs ? [`<button class="btn ghost" type="button" id="bind-xhs-btn">${escapeHtml(t("acc.bindXhs"))}</button>`] : []),
     ].join("");
 
     $("#view-account").innerHTML = `
       <div class="topbar">
         <div>
-          <h1>账号</h1>
-          <p>个人资料、登录方式与训练数据备份。</p>
+          <h1>${escapeHtml(t("acc.title"))}</h1>
+          <p>${escapeHtml(t("acc.subtitle"))}</p>
         </div>
         ${authInfo.authRequired && authInfo.authenticated
-          ? '<button class="btn danger" type="button" id="logout-btn">退出登录</button>'
-          : '<span class="pill acid">无需登录</span>'}
+          ? `<button class="btn danger" type="button" id="logout-btn">${escapeHtml(t("acc.logout"))}</button>`
+          : `<span class="pill acid">${escapeHtml(t("acc.noAuthPill"))}</span>`}
       </div>
       <div class="stack">
-        ${canViewStats() ? '<button type="button" class="btn" id="account-stats">站点统计 →</button>' : ""}
+        ${canViewStats() ? `<button type="button" class="btn" id="account-stats">${escapeHtml(t("acc.statsBtn"))}</button>` : ""}
         ${
           authInfo.authRequired && authInfo.authenticated
             ? `${profilePanel(authInfo)}<div class="card">
-                <h2>其他登录方式</h2>
+                <h2>${escapeHtml(t("acc.otherLogins"))}</h2>
                 ${identitiesHtml}
                 ${bindButtons ? `<div class="top-actions" style="margin-top:12px">${bindButtons}</div>` : ""}
                 <div id="bind-xhs-panel" hidden></div>
                 ${
                   canBindSms
                     ? `<form data-sms-form style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
-                        <div class="field"><label for="bind-sms-phone">绑定手机号</label>
-                          <div style="display:flex;gap:8px;flex-wrap:wrap"><input id="bind-sms-phone" data-sms-phone type="tel" inputmode="tel" placeholder="11 位大陆手机号" style="flex:1;min-width:180px" />
-                          <button class="btn ghost" type="button" data-sms-send>获取验证码</button></div>
+                        <div class="field"><label for="bind-sms-phone">${escapeHtml(t("acc.bindPhone"))}</label>
+                          <div style="display:flex;gap:8px;flex-wrap:wrap"><input id="bind-sms-phone" data-sms-phone type="tel" inputmode="tel" placeholder="${escapeHtml(t("acc.phonePh"))}" style="flex:1;min-width:180px" />
+                          <button class="btn ghost" type="button" data-sms-send>${escapeHtml(t("acc.getCode"))}</button></div>
                         </div>
-                        <div class="field"><input data-sms-code type="text" inputmode="numeric" maxlength="8" placeholder="输入短信验证码" /></div>
-                        <button class="btn primary" type="submit" data-sms-submit>确认绑定手机号</button>
+                        <div class="field"><input data-sms-code type="text" inputmode="numeric" maxlength="8" placeholder="${escapeHtml(t("acc.codePh"))}" /></div>
+                        <button class="btn primary" type="submit" data-sms-submit>${escapeHtml(t("acc.confirmBindPhone"))}</button>
                         <p data-sms-msg role="alert" style="font-size:12px;margin:6px 0 0"></p>
                       </form>`
                     : ""
@@ -5012,8 +4989,8 @@
             : ""
         }
         <div class="card">
-          <h2>功能模块开关</h2>
-          <p style="color:var(--muted);font-size:13px">按需开启或关闭进阶模块，让首页保持清爽专注。</p>
+          <h2>${escapeHtml(t("acc.modulesTitle"))}</h2>
+          <p style="color:var(--muted);font-size:13px">${escapeHtml(t("acc.modulesDesc"))}</p>
           <div class="module-grid">${MODULE_META.map((item) => {
             const on = !!modules()[item.key];
             return `<label class="module-item">
@@ -5024,10 +5001,10 @@
         </div>
         ${!state.demoMode && (!authInfo.authRequired || authInfo.authenticated) ? '<div id="account-integrations"></div>' : ""}
         <div class="card">
-          <h2>下载训练数据备份</h2>
-          <p style="color:var(--muted);font-size:13px">训练数据保存在服务器；可下载一份备份文件自行保存。</p>
+          <h2>${escapeHtml(t("acc.backupTitle"))}</h2>
+          <p style="color:var(--muted);font-size:13px">${escapeHtml(t("acc.backupDesc"))}</p>
           <div class="top-actions" style="margin-top:12px">
-            <button class="btn" type="button" id="dl-store">下载备份</button>
+            <button class="btn" type="button" id="dl-store">${escapeHtml(t("acc.backupBtn"))}</button>
           </div>
         </div>
       </div>`;
@@ -5042,7 +5019,7 @@
           try {
             const latest = await api("/api/auth/status");
             if (latest.recentLogin) location.assign(link.href);
-            else toast("请重新登录后在 10 分钟内绑定", 5000);
+            else toast(t("acc.recentLoginToast"), 5000);
           } catch (err) { toast(err.message); }
         };
       }
@@ -5050,14 +5027,14 @@
     if (canBindXhs) {
       $("#bind-xhs-btn", accRoot).onclick = () =>
         startXhsQrFlow($("#bind-xhs-panel", accRoot), "bind", async () => {
-          toast("已绑定小红书账号");
+          toast(t("acc.xhsBound"));
           state.auth = await api("/api/auth/status");
           renderAccount();
         });
     }
     if (canBindSms) {
       bindSmsWidget(accRoot, "bind", async () => {
-        toast("已绑定手机号");
+        toast(t("acc.phoneBound"));
         state.auth = await api("/api/auth/status");
         renderAccount();
       });
@@ -5071,7 +5048,7 @@
         window.location.reload();
       } catch (error) {
         button.disabled = false;
-        toast(error.message || "退出失败，请重试");
+        toast(error.message || t("acc.logoutFailed"));
       }
     });
     $$("[data-mod-toggle]", accRoot).forEach((box) => {
@@ -5081,7 +5058,7 @@
         box.disabled = true;
         try {
           await planApi("/api/settings", "PATCH", { modules: { [key]: val } });
-          toast(val ? "已开启模块" : "已关闭模块");
+          toast(val ? t("acc.modOn") : t("acc.modOff"));
         } catch (e) {
           box.checked = !val;
           box.disabled = false;
@@ -5100,7 +5077,7 @@
         a.download = `forgeboard-store-${state.data?.today || "backup"}.json`;
         a.click();
         URL.revokeObjectURL(a.href);
-        toast("已下载");
+        toast(t("acc.backupDone"));
       } catch (e) {
         toast(e.message);
       }
@@ -5128,17 +5105,17 @@
     const cacheKey = muscleKeys.join(",") || "full_body";
     let rec = state.warmupCache[cacheKey];
     if (!rec) {
-      mount.innerHTML = `<div class="card"><div class="card-head"><h3>热身与拉伸建议</h3></div><p class="review-empty">加载动作建议…</p></div>`;
+      mount.innerHTML = `<div class="card"><div class="card-head"><h3>${escapeHtml(t("today.warmupTitle"))}</h3></div><p class="review-empty">${escapeHtml(t("today.warmupLoading"))}</p></div>`;
       try {
         const qs = new URLSearchParams({ warmupCount: "3", cooldownCount: "3" });
         if (muscleKeys.length) qs.set("muscles", muscleKeys.join(","));
         const res = await fetch(`/api/exercises/recommend?${qs.toString()}`, { credentials: "same-origin" });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || "无法加载动作建议");
+        if (!res.ok) throw new Error(data.error || t("today.warmupError"));
         rec = data;
         state.warmupCache[cacheKey] = rec;
       } catch (e) {
-        mount.innerHTML = `<div class="card"><div class="card-head"><h3>热身与拉伸建议</h3></div><p class="review-empty">${escapeHtml(e.message)}</p></div>`;
+        mount.innerHTML = `<div class="card"><div class="card-head"><h3>${escapeHtml(t("today.warmupTitle"))}</h3></div><p class="review-empty">${escapeHtml(e.message)}</p></div>`;
         return;
       }
     }
@@ -5146,22 +5123,22 @@
     const renderList = (items) =>
       (items || [])
         .map((ex) => {
-          const dose = ex.reps ? escapeHtml(String(ex.reps)) : ex.durationSec ? `${Number(ex.durationSec)}秒` : "";
+          const dose = ex.reps ? escapeHtml(String(ex.reps)) : ex.durationSec ? escapeHtml(t("today.warmupSec", { n: Number(ex.durationSec) })) : "";
           const cue = Array.isArray(ex.cues) && ex.cues.length ? ex.cues[0] : "";
           return `<div class="fact-row" style="align-items:flex-start;gap:10px">
             <div style="min-width:0">
-              <strong class="fact-name">${escapeHtml(ex.nameZh || ex.nameEn || "")}</strong>
+              <strong class="fact-name">${escapeHtml(isEn() ? (ex.nameEn || ex.nameZh || "") : (ex.nameZh || ex.nameEn || ""))}</strong>
               ${cue ? `<div style="font-size:12px;color:var(--muted);margin-top:2px">${escapeHtml(cue)}</div>` : ""}
             </div>
             ${dose ? `<span class="pill" style="flex-shrink:0">${dose}</span>` : ""}
           </div>`;
         })
-        .join("") || emptyLine("暂无推荐");
+        .join("") || emptyLine(t("today.warmupEmpty"));
     mount.innerHTML = `<div class="card">
-      <div class="card-head"><h3>热身与拉伸建议</h3><span class="pill acid">今日匹配</span></div>
-      <div style="font-size:12px;color:var(--faint);margin:4px 0 6px;font-weight:600">练前热身</div>
+      <div class="card-head"><h3>${escapeHtml(t("today.warmupTitle"))}</h3><span class="pill acid">${escapeHtml(t("today.warmupMatch"))}</span></div>
+      <div style="font-size:12px;color:var(--faint);margin:4px 0 6px;font-weight:600">${escapeHtml(t("today.warmupPre"))}</div>
       ${renderList(rec.warmup)}
-      <div style="font-size:12px;color:var(--faint);margin:12px 0 6px;font-weight:600">练后拉伸</div>
+      <div style="font-size:12px;color:var(--faint);margin:12px 0 6px;font-weight:600">${escapeHtml(t("today.warmupPost"))}</div>
       ${renderList(rec.cooldown)}
     </div>`;
   }
@@ -5174,15 +5151,15 @@
       return;
     }
     if (state.demoMode) {
-      mount.innerHTML = `<div class="card"><div class="card-head"><h2>AI 教练周报</h2><span class="pill">预览</span></div><p class="review-empty">登录后可基于近期训练与恢复数据生成 AI 教练周报。</p></div>`;
+      mount.innerHTML = `<div class="card"><div class="card-head"><h2>${escapeHtml(t("review.coachTitle"))}</h2><span class="pill">${escapeHtml(t("review.coachPreview"))}</span></div><p class="review-empty">${escapeHtml(t("review.coachDemo"))}</p></div>`;
       return;
     }
     if (force || !state.coachReview) {
-      mount.innerHTML = `<div class="card"><div class="card-head"><h2>AI 教练周报</h2></div><p class="review-empty">正在生成本周复盘…</p></div>`;
+      mount.innerHTML = `<div class="card"><div class="card-head"><h2>${escapeHtml(t("review.coachTitle"))}</h2></div><p class="review-empty">${escapeHtml(t("review.coachLoading"))}</p></div>`;
       try {
         state.coachReview = await api("/api/coach/weekly");
       } catch (e) {
-        mount.innerHTML = `<div class="card"><div class="card-head"><h2>AI 教练周报</h2></div><p class="review-empty">${escapeHtml(e.message)}</p></div>`;
+        mount.innerHTML = `<div class="card"><div class="card-head"><h2>${escapeHtml(t("review.coachTitle"))}</h2></div><p class="review-empty">${escapeHtml(e.message)}</p></div>`;
         return;
       }
     }
@@ -5190,10 +5167,10 @@
     const payload = state.coachReview || {};
     const rev = payload.review;
     if (!payload.enabled || !rev) {
-      mount.innerHTML = `<div class="card"><div class="card-head"><h2>AI 教练周报</h2></div><p class="review-empty">请在账号页开启「AI 教练周报」模块后刷新。</p></div>`;
+      mount.innerHTML = `<div class="card"><div class="card-head"><h2>${escapeHtml(t("review.coachTitle"))}</h2></div><p class="review-empty">${escapeHtml(t("review.coachDisabled"))}</p></div>`;
       return;
     }
-    const modeLabel = rev.mode === "llm" ? "AI 增强" : "规则引擎";
+    const modeLabel = rev.mode === "llm" ? t("review.coachLlm") : t("review.coachRule");
     const listHtml = (title, items) =>
       Array.isArray(items) && items.length
         ? `<div style="margin-top:10px"><div style="font-size:12px;color:var(--faint);font-weight:600;margin-bottom:4px">${title}</div><ul style="margin:0;padding-left:18px;display:grid;gap:4px;font-size:13px;color:var(--text)">${items
@@ -5202,16 +5179,16 @@
         : "";
     mount.innerHTML = `<div class="card">
       <div class="card-head">
-        <h2>AI 教练周报</h2>
+        <h2>${escapeHtml(t("review.coachTitle"))}</h2>
         <div style="display:flex;gap:8px;align-items:center">
           <span class="pill sky">${escapeHtml(modeLabel)}</span>
-          <button class="btn ghost" type="button" id="coach-refresh-btn">刷新周报</button>
+          <button class="btn ghost" type="button" id="coach-refresh-btn">${escapeHtml(t("review.coachRefresh"))}</button>
         </div>
       </div>
-      <p style="margin:6px 0 4px;font-size:15px;font-weight:600">${escapeHtml(rev.headline || "本周训练复盘")}</p>
-      ${listHtml("本周亮点", rev.highlights)}
-      ${listHtml("调整建议", rev.suggestions)}
-      ${listHtml("下周重点", rev.nextWeekFocus)}
+      <p style="margin:6px 0 4px;font-size:15px;font-weight:600">${escapeHtml(rev.headline || t("review.coachDefaultHeadline"))}</p>
+      ${listHtml(escapeHtml(t("review.coachHighlights")), rev.highlights)}
+      ${listHtml(escapeHtml(t("review.coachSuggestions")), rev.suggestions)}
+      ${listHtml(escapeHtml(t("review.coachNextWeek")), rev.nextWeekFocus)}
     </div>`;
     $("#coach-refresh-btn", mount)?.addEventListener("click", () => renderCoachCard(true));
   }
@@ -5244,7 +5221,7 @@
     const mount = $("#account-integrations");
     if (!mount) return;
     if (force || state.webhooks === null || state.apiTokens === null) {
-      mount.innerHTML = `<div class="card"><h2>AI 助手接入</h2><p class="review-empty">加载中…</p></div>`;
+      mount.innerHTML = `<div class="card"><h2>${escapeHtml(t("int.title"))}</h2><p class="review-empty">${escapeHtml(t("common.loading"))}</p></div>`;
       try {
         const [whRes, tokRes] = await Promise.all([
           api("/api/integrations/webhooks"),
@@ -5253,7 +5230,7 @@
         state.webhooks = Array.isArray(whRes.webhooks) ? whRes.webhooks : [];
         state.apiTokens = Array.isArray(tokRes.tokens) ? tokRes.tokens : [];
       } catch (e) {
-        mount.innerHTML = `<div class="card"><h2>AI 助手接入</h2><p class="review-empty">${escapeHtml(e.message)}</p></div>`;
+        mount.innerHTML = `<div class="card"><h2>${escapeHtml(t("int.title"))}</h2><p class="review-empty">${escapeHtml(e.message)}</p></div>`;
         return;
       }
     }
@@ -5263,19 +5240,19 @@
     const origin = window.location.origin || "";
     function buildAgentPrompt(rawToken) {
       return [
-        "请帮我接入 DailyFit 居家跟练账号，并按下面的规则管理我的训练：",
+        t("int.agentPromptHeader"),
         "",
-        `1. 先阅读并遵守接入说明：${origin}/api/agent/skill.md`,
-        `2. 我的专属口令：${rawToken}`,
-        "3. 你可以帮我查看今日训练安排和训练回顾，也可以导入片单、调整后续排课和打卡。修改前请先向我确认。",
+        t("int.agentPromptStep1", { origin }),
+        t("int.agentPromptStep2", { token: rawToken }),
+        t("int.agentPromptStep3"),
         "",
-        "收到后请回复“已接入”，并告诉我今天练什么。",
+        t("int.agentPromptFooter"),
       ].join("\n");
     }
     async function createAgentToken() {
       const res = await api("/api/integrations/tokens", {
         method: "POST",
-        body: JSON.stringify({ name: "AI 助手", scope: "read_write" }),
+        body: JSON.stringify({ name: t("int.agentTokenName"), scope: "read_write" }),
       });
       if (Array.isArray(res.tokens)) state.apiTokens = res.tokens;
       if (res.token?.token) state.agentPrompt = buildAgentPrompt(res.token.token);
@@ -5289,11 +5266,11 @@
     }
     const banner = state.lastSecretBanner
       ? `<div style="margin:10px 0 14px;padding:12px;border-radius:10px;border:1px solid var(--acid);background:rgba(198,255,61,.08)">
-          <div style="font-size:12px;font-weight:600;color:var(--acid);margin-bottom:4px">${escapeHtml(state.lastSecretBanner.title)}（仅展示一次，请立即保存）</div>
+          <div style="font-size:12px;font-weight:600;color:var(--acid);margin-bottom:4px">${escapeHtml(t("int.secretOnce", { title: state.lastSecretBanner.title }))}</div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
             <code style="font-size:12px;word-break:break-all;flex:1">${escapeHtml(state.lastSecretBanner.value)}</code>
-            <button class="btn ghost" type="button" id="int-copy-secret">复制</button>
-            <button class="btn ghost" type="button" id="int-close-secret">知道了</button>
+            <button class="btn ghost" type="button" id="int-copy-secret">${escapeHtml(t("common.copy"))}</button>
+            <button class="btn ghost" type="button" id="int-close-secret">${escapeHtml(t("common.gotIt"))}</button>
           </div>
         </div>`
       : "";
@@ -5303,66 +5280,66 @@
             (w) => `<div class="fact-row" style="gap:8px;align-items:center">
               <div style="min-width:0">
                 <strong class="fact-name" style="word-break:break-all">${escapeHtml(w.url)}</strong>
-                <div style="font-size:12px;color:var(--muted);margin-top:2px">${(w.events || []).map((ev) => escapeHtml(ev)).join(" · ")} · 密钥 ${escapeHtml(w.secretPreview || "***")}</div>
+                <div style="font-size:12px;color:var(--muted);margin-top:2px">${(w.events || []).map((ev) => escapeHtml(ev)).join(" · ")} · ${escapeHtml(t("int.whSecret", { preview: w.secretPreview || "***" }))}</div>
               </div>
-              <button class="btn ghost" type="button" data-del-wh="${escapeHtml(w.id)}">删除</button>
+              <button class="btn ghost" type="button" data-del-wh="${escapeHtml(w.id)}">${escapeHtml(t("common.delete"))}</button>
             </div>`
           )
           .join("")
-      : `<p class="review-empty">尚未配置 Webhook。</p>`;
+      : `<p class="review-empty">${escapeHtml(t("int.whEmpty"))}</p>`;
     const tokHtml = state.apiTokens.length
       ? state.apiTokens
           .map(
             (t) => `<div class="fact-row" style="gap:8px;align-items:center">
               <div style="min-width:0">
                 <strong class="fact-name">${escapeHtml(t.name)}</strong>
-                <div style="font-size:12px;color:var(--muted);margin-top:2px">前缀 ${escapeHtml(t.prefix || "")}… · 权限 ${t.scope === "read_write" ? "读写" : "只读"}</div>
+                <div style="font-size:12px;color:var(--muted);margin-top:2px">${escapeHtml(t("int.tokMeta", { prefix: t.prefix || "", scope: t.scope === "read_write" ? t("int.scopeRW") : t("int.scopeR") }))}</div>
               </div>
-              <button class="btn ghost" type="button" data-del-tok="${escapeHtml(t.id)}">吊销</button>
+              <button class="btn ghost" type="button" data-del-tok="${escapeHtml(t.id)}">${escapeHtml(t("int.revoke"))}</button>
             </div>`
           )
           .join("")
-      : `<p class="review-empty">尚未创建 API Token。</p>`;
+      : `<p class="review-empty">${escapeHtml(t("int.tokEmpty"))}</p>`;
     const promptHtml = agentOn
       ? state.agentPrompt
         ? `<div class="agent-prompt-box">
             <div class="agent-prompt-top">
-              <span class="agent-prompt-label">复制下面这段口令发送给你的 AI 助手</span>
-              <button class="btn" type="button" id="agent-copy-prompt">复制口令</button>
+              <span class="agent-prompt-label">${escapeHtml(t("int.promptLabel"))}</span>
+              <button class="btn" type="button" id="agent-copy-prompt">${escapeHtml(t("int.copyPrompt"))}</button>
             </div>
             <pre class="agent-prompt-text" id="agent-prompt-text">${escapeHtml(state.agentPrompt)}</pre>
             <div class="agent-prompt-foot">
-              <span>口令相当于授权钥匙。如果不再使用，或想换成另一个助手，点击“重新生成口令”，旧口令会立即失效。</span>
-              <button class="btn ghost" type="button" id="agent-rotate-token">重新生成口令</button>
+              <span>${escapeHtml(t("int.promptFoot"))}</span>
+              <button class="btn ghost" type="button" id="agent-rotate-token">${escapeHtml(t("int.rotateToken"))}</button>
             </div>
           </div>`
         : `<div class="agent-prompt-box agent-prompt-empty">
             <div class="agent-prompt-top">
-              <span class="agent-prompt-label">已开启。为保护安全，完整口令只在生成时显示一次</span>
-              <button class="btn" type="button" id="agent-rotate-token">重新生成口令并复制</button>
+              <span class="agent-prompt-label">${escapeHtml(t("int.emptyPromptLabel"))}</span>
+              <button class="btn" type="button" id="agent-rotate-token">${escapeHtml(t("int.rotateAndCopy"))}</button>
             </div>
-            <p class="agent-prompt-desc">点击后会生成新口令，之前的旧口令立即失效。生成后即可复制完整口令发给你的 AI 助手。</p>
+            <p class="agent-prompt-desc">${escapeHtml(t("int.emptyPromptDesc"))}</p>
           </div>`
-      : `<p class="agent-prompt-closed">开启后，这里会生成一段可直接复制的口令，里面已经包含接入规则和你的专属授权。把它发送给你的 AI 助手即可开始使用。</p>`;
+      : `<p class="agent-prompt-closed">${escapeHtml(t("int.closedDesc"))}</p>`;
     mount.innerHTML = `<div class="card">
       <div class="agent-connect-head">
         <div>
-          <h2>让 AI 助手帮我管理训练</h2>
-          <p>开启后，把生成的口令发给你的 AI 助手，就可以让它查看训练安排、导入片单、调整后续排课或打卡。</p>
+          <h2>${escapeHtml(t("int.cardTitle"))}</h2>
+          <p>${escapeHtml(t("int.cardDesc"))}</p>
         </div>
         <label class="agent-switch">
-          <span id="agent-switch-state">${agentOn ? "已开启" : "未开启"}</span>
+          <span id="agent-switch-state">${escapeHtml(agentOn ? t("int.stateOn") : t("int.stateOff"))}</span>
           <input id="agent-toggle" type="checkbox" role="switch" ${agentOn ? "checked" : ""} />
           <span class="agent-switch-track"></span>
         </label>
       </div>
       ${promptHtml}
       <details class="agent-advanced"${state.lastSecretBanner ? " open" : ""}>
-        <summary>高级选项（面向开发者）</summary>
+        <summary>${escapeHtml(t("int.advanced"))}</summary>
         <div class="agent-advanced-body">
           <div class="agent-advanced-block">
-            <h3>Webhook 通知</h3>
-            <p class="agent-advanced-desc">在训练完成后自动通知另一个服务或自动化工具。</p>
+            <h3>${escapeHtml(t("int.whTitle"))}</h3>
+            <p class="agent-advanced-desc">${escapeHtml(t("int.whDesc"))}</p>
             ${banner}
             ${whHtml}
             <form id="wh-create-form" style="margin-top:10px;display:grid;gap:8px">
@@ -5372,16 +5349,16 @@
                 <label><input type="checkbox" name="wh-ev" value="streak.milestone" checked /> streak.milestone</label>
                 <label><input type="checkbox" name="wh-ev" value="round.completed" /> round.completed</label>
               </div>
-              <div><button class="btn" type="submit">添加 Webhook</button></div>
+              <div><button class="btn" type="submit">${escapeHtml(t("int.whAdd"))}</button></div>
             </form>
           </div>
           <div class="agent-advanced-block">
-            <h3>手动配置 API Token</h3>
-            <p class="agent-advanced-desc">用于 Raycast、快捷指令或自建脚本等需要单独填写 Token 的场景。</p>
+            <h3>${escapeHtml(t("int.tokTitle"))}</h3>
+            <p class="agent-advanced-desc">${escapeHtml(t("int.tokDesc"))}</p>
             ${tokHtml}
             <form id="tok-create-form" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
-              <input id="tok-name-input" type="text" placeholder="Token 名称（如 Raycast / Shortcuts）" maxlength="60" required style="flex:1;min-width:180px" />
-              <button class="btn" type="submit">生成只读 Token</button>
+              <input id="tok-name-input" type="text" placeholder="${escapeHtml(t("int.tokNamePh"))}" maxlength="60" required style="flex:1;min-width:180px" />
+              <button class="btn" type="submit">${escapeHtml(t("int.tokCreate"))}</button>
             </form>
           </div>
         </div>
@@ -5396,23 +5373,23 @@
         if (toggle.checked) {
           if (!current.length) {
             await createAgentToken();
-            toast("已开启，复制口令发给你的 AI 助手即可");
+            toast(t("int.enabledToast"));
           }
         } else {
           state.agentPrompt = null;
           await revokeTokenIds(current.map((t) => t.id));
-          toast("已关闭授权，原口令已失效");
+          toast(t("int.disabledToast"));
         }
         await renderIntegrationsCard(true);
       } catch (err) {
         toggle.disabled = false;
-        toast(err.message || "操作失败，请重试");
+        toast(err.message || t("int.opFailed"));
         await renderIntegrationsCard(true);
       }
     });
     $("#agent-copy-prompt", mount)?.addEventListener("click", async () => {
       const ok = await copyTextToClipboard(state.agentPrompt || "");
-      toast(ok ? "已复制，发给你的 AI 助手即可" : "请手动选中文字复制");
+      toast(ok ? t("int.copiedPrompt") : t("int.copyManual"));
     });
     $("#agent-rotate-token", mount)?.addEventListener("click", async () => {
       const btn = $("#agent-rotate-token", mount);
@@ -5423,17 +5400,17 @@
         const res = await createAgentToken();
         const newId = res.token?.id;
         await revokeTokenIds(oldIds.filter((id) => id !== newId));
-        toast(oldIds.length ? "新口令已生成，旧口令已失效" : "新口令已生成");
+        toast(oldIds.length ? t("int.rotatedToast") : t("int.createdToast"));
         await renderIntegrationsCard(true);
       } catch (err) {
         if (btn) btn.disabled = false;
-        toast(err.message || "生成失败，请重试");
+        toast(err.message || t("int.opFailed"));
         await renderIntegrationsCard(true);
       }
     });
     $("#int-copy-secret", mount)?.addEventListener("click", async () => {
       const ok = await copyTextToClipboard(state.lastSecretBanner?.value || "");
-      toast(ok ? "已复制到剪贴板" : "请手动复制");
+      toast(ok ? t("int.copiedClip") : t("int.copyManualShort"));
     });
     $("#int-close-secret", mount)?.addEventListener("click", () => {
       state.lastSecretBanner = null;
@@ -5444,7 +5421,7 @@
         btn.disabled = true;
         try {
           await api(`/api/integrations/webhooks/${encodeURIComponent(btn.dataset.delWh)}`, { method: "DELETE" });
-          toast("已删除 Webhook");
+          toast(t("int.whDeleted"));
           await renderIntegrationsCard(true);
         } catch (e) {
           btn.disabled = false;
@@ -5457,7 +5434,7 @@
         btn.disabled = true;
         try {
           await api(`/api/integrations/tokens/${encodeURIComponent(btn.dataset.delTok)}`, { method: "DELETE" });
-          toast("已吊销 Token");
+          toast(t("int.tokRevoked"));
           await renderIntegrationsCard(true);
         } catch (e) {
           btn.disabled = false;
@@ -5470,7 +5447,7 @@
       const url = ($("#wh-url-input", mount)?.value || "").trim();
       const events = $$('input[name="wh-ev"]:checked', mount).map((el) => el.value);
       if (!url || !events.length) {
-        toast("请填写 HTTPS 地址并至少选择一个事件");
+        toast(t("int.whNeedFields"));
         return;
       }
       try {
@@ -5479,9 +5456,9 @@
           body: JSON.stringify({ url, events }),
         });
         if (res.webhook?.secret) {
-          state.lastSecretBanner = { title: "Webhook 签名密钥 (HMAC-SHA256)", value: res.webhook.secret };
+          state.lastSecretBanner = { title: t("int.whSecretTitle"), value: res.webhook.secret };
         }
-        toast("已添加 Webhook");
+        toast(t("int.whAdded"));
         await renderIntegrationsCard(true);
       } catch (err) {
         toast(err.message);
@@ -5497,9 +5474,9 @@
           body: JSON.stringify({ name, scope: "read" }),
         });
         if (res.token?.token) {
-          state.lastSecretBanner = { title: `只读 API Token (${res.token.name || name})`, value: res.token.token };
+          state.lastSecretBanner = { title: t("int.tokReadTitle", { name: res.token.name || name }), value: res.token.token };
         }
-        toast("已生成只读 Token");
+        toast(t("int.tokCreated"));
         await renderIntegrationsCard(true);
       } catch (err) {
         toast(err.message);
@@ -5526,7 +5503,7 @@
     if (button.disabled) return;
     const input = $("#login-password");
     button.disabled = true;
-    button.textContent = "正在登录…";
+    button.textContent = t("login.signingIn");
     $("#login-error").textContent = "";
     try {
       await api("/api/auth/login", {
@@ -5536,11 +5513,11 @@
       input.value = "";
       await checkAuthAndLoad();
     } catch (e) {
-      $("#login-error").textContent = e.message || "登录失败";
+      $("#login-error").textContent = e.message || t("login.failed");
       input.focus();
     } finally {
       button.disabled = false;
-      button.textContent = "登录";
+      button.textContent = t("login.signIn");
     }
   });
 
@@ -5561,6 +5538,16 @@
     if (document.visibilityState !== "visible" || !state.data || state.demoMode) return;
     if (localDateStr() !== state.data.today) {
       refresh().catch(() => {});
+    }
+  });
+
+  window.addEventListener("dailyfit:langchange", () => {
+    if (state.auth && !state.auth.authenticated && !state.demoMode) {
+      renderCredentials(state.auth);
+    }
+    if (state.data) {
+      render();
+      if (state.drawerDate) openDrawer(state.drawerDate);
     }
   });
 

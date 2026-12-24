@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-page-key="index">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -8,6 +8,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#101411" />
   <script src="/static/theme.js"></script>
+  <script src="/static/locales/zh.js"></script>
+  <script src="/static/locales/en.js"></script>
+  <script src="/static/i18n.js"></script>
   <link rel="stylesheet" href="/static/theme.css" />
   <title>DailyFit · B 站和 YouTube 健身跟练排课、打卡与训练日历</title>
   <script type="application/ld+json">
@@ -51,40 +54,46 @@
     <main class="login-card" aria-labelledby="login-title">
       <div class="login-header">
         <p class="login-wordmark">DailyFit</p>
-        <div class="theme-switch" role="group" aria-label="主题">
-          <button type="button" data-theme-choice="auto" aria-label="跟随系统" aria-pressed="true">自动</button>
-          <button type="button" data-theme-choice="light" aria-pressed="false">浅色</button>
-          <button type="button" data-theme-choice="dark" aria-pressed="false">深色</button>
+        <div class="header-controls">
+          <div class="lang-switch" role="group" aria-label="Language" data-i18n-aria="lang.group">
+            <button type="button" data-lang-choice="zh" aria-pressed="false">中文</button>
+            <button type="button" data-lang-choice="en" aria-pressed="false">English</button>
+          </div>
+          <div class="theme-switch" role="group" aria-label="主题" data-i18n-aria="theme.group">
+            <button type="button" data-theme-choice="auto" aria-label="跟随系统" data-i18n-aria="theme.autoAria" data-i18n="theme.auto" aria-pressed="true">自动</button>
+            <button type="button" data-theme-choice="light" data-i18n="theme.light" aria-pressed="false">浅色</button>
+            <button type="button" data-theme-choice="dark" data-i18n="theme.dark" aria-pressed="false">深色</button>
+          </div>
         </div>
       </div>
       <div class="login-guide">
-        <strong>把 B 站和 YouTube 健身视频排进日历</strong>
-        <noscript>登录和演示需要启用 JavaScript。你仍可以直接阅读指南。</noscript>
+        <strong data-i18n="login.tagline">把 B 站和 YouTube 健身视频排进日历</strong>
+        <noscript data-i18n="login.noscript">登录和演示需要启用 JavaScript。你仍可以直接阅读指南。</noscript>
       </div>
       <div class="demo-entry" id="demo-entry">
         <button class="btn ghost login-submit" type="button" id="enter-demo-btn">
-          先逛逛，免登录体验 <span aria-hidden="true">→</span>
+          <span data-i18n="login.demoBtn">先逛逛，免登录体验</span> <span aria-hidden="true">→</span>
         </button>
-        <p class="demo-divider" id="demo-divider">或登录保存记录</p>
+        <p class="demo-divider" id="demo-divider" data-i18n="login.demoDivider">或登录保存记录</p>
       </div>
-      <h1 id="login-title" tabindex="-1">登录或注册</h1>
+      <h1 id="login-title" tabindex="-1" data-i18n="login.title">登录或注册</h1>
       <p class="login-intro" id="login-intro" hidden></p>
       <div class="login-providers" id="login-providers"></div>
       <div id="credential-panel"></div>
       <details class="owner-login" id="owner-login" hidden>
-        <summary>站主登录</summary>
+        <summary data-i18n="login.ownerSummary">站主登录</summary>
         <form id="password-login">
           <div class="field">
-            <label for="login-password">站主密码</label>
+            <label for="login-password" data-i18n="login.ownerPassword">站主密码</label>
             <input type="password" id="login-password" name="password" autocomplete="current-password"
                    aria-describedby="login-error" required />
           </div>
-          <button class="btn primary login-submit" type="submit" id="login-btn">登录</button>
+          <button class="btn primary login-submit" type="submit" id="login-btn" data-i18n="login.signIn">登录</button>
           <p class="login-feedback" id="login-error" role="alert"></p>
         </form>
       </details>
       <footer class="login-footer" id="login-footer">
-        <a href="/week.html">一周跟练计划模板</a> · <a href="/about.html#guides">导入与打卡指南</a> · <a href="/about.html">了解 DailyFit</a>
+        <a href="/week.html" data-i18n-href="/week.html" data-i18n="login.footerWeek">一周跟练计划模板</a> · <a href="/about.html#guides" data-i18n-href="/about.html#guides" data-i18n="login.footerGuides">导入与打卡指南</a> · <a href="/about.html" data-i18n-href="/about.html" data-i18n="login.footerAbout">了解 DailyFit</a>
       </footer>
     </main>
   </div>
@@ -109,57 +118,63 @@
             <span>Training OS</span>
           </div>
         </div>
-        <div class="theme-switch" role="group" aria-label="主题">
-          <button type="button" data-theme-choice="auto" aria-label="跟随系统" aria-pressed="true">自动</button>
-          <button type="button" data-theme-choice="light" aria-pressed="false">浅色</button>
-          <button type="button" data-theme-choice="dark" aria-pressed="false">深色</button>
+        <div class="header-controls">
+          <div class="lang-switch" role="group" aria-label="Language" data-i18n-aria="lang.group">
+            <button type="button" data-lang-choice="zh" aria-pressed="false">中文</button>
+            <button type="button" data-lang-choice="en" aria-pressed="false">English</button>
+          </div>
+          <div class="theme-switch" role="group" aria-label="主题" data-i18n-aria="theme.group">
+            <button type="button" data-theme-choice="auto" aria-label="跟随系统" data-i18n-aria="theme.autoAria" data-i18n="theme.auto" aria-pressed="true">自动</button>
+            <button type="button" data-theme-choice="light" data-i18n="theme.light" aria-pressed="false">浅色</button>
+            <button type="button" data-theme-choice="dark" data-i18n="theme.dark" aria-pressed="false">深色</button>
+          </div>
         </div>
       </div>
-      <nav class="nav" id="nav" aria-label="主导航">
+      <nav class="nav" id="nav" aria-label="主导航" data-i18n-aria="nav.aria">
         <button class="active" data-view="today" type="button">
           <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 15a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-7a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg></span>
-          <span>今日</span>
+          <span data-i18n="nav.today">今日</span>
         </button>
         <button data-view="plan" type="button">
           <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V10h14v10zm0-12H5V6h14v2z"/></svg></span>
-          <span>计划</span>
+          <span data-i18n="nav.plan">计划</span>
         </button>
         <button data-view="log" type="button">
           <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 13h2v-2H4v2zm0 4h2v-2H4v2zm0-8h2V7H4v2zm4 4h12v-2H8v2zm0 4h12v-2H8v2zM8 7v2h12V7H8z"/></svg></span>
-          <span>记录</span>
+          <span data-i18n="nav.log">记录</span>
         </button>
         <button data-view="review" type="button">
           <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 10h3v9H5v-9zm5.5-5h3v14h-3V5zm5.5 8h3v6h-3v-6z"/></svg></span>
-          <span>回顾</span>
+          <span data-i18n="nav.review">回顾</span>
         </button>
         <button data-view="library" type="button">
           <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6H2v14a2 2 0 0 0 2 2h14v-2H4V6zm16-4H8a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zm-8 12.5v-9l6 4.5-6 4.5z"/></svg></span>
-          <span>片库</span>
+          <span data-i18n="nav.library">片库</span>
         </button>
         <button data-view="account" type="button">
           <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg></span>
-          <span>账号</span>
+          <span data-i18n="nav.account">账号</span>
         </button>
         <button data-view="analytics" id="stats-nav" type="button" hidden>
           <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 3h2v16h16v2H3zm4 10 4-5 4 3 5-7 2 1.5-6.5 9L11 11l-2 3z"/></svg></span>
-          <span>站点统计</span>
+          <span data-i18n="nav.analytics">站点统计</span>
         </button>
       </nav>
       <div class="sidebar-foot">
-        <strong>训练数据</strong><br />
-        日程和记录保存在服务器<br />
-        点日期看详情 · 拖拽或「交换」换天
+        <strong data-i18n="sidebar.footTitle">训练数据</strong><br />
+        <span data-i18n="sidebar.footLine1">日程和记录保存在服务器</span><br />
+        <span data-i18n="sidebar.footLine2">点日期看详情 · 拖拽或「交换」换天</span>
       </div>
     </aside>
 
     <main class="main">
       <div class="proto-banner">
-        <span><b>DailyFit</b> · 你的训练计划与记录</span>
+        <span><b>DailyFit</b> · <span data-i18n="banner.subtitle">你的训练计划与记录</span></span>
         <span id="banner-today">—</span>
       </div>
       <div class="demo-banner" id="demo-banner" role="status">
-        <span>正在体验示例计划，登录后可保存自己的记录。</span>
-        <button class="btn primary" type="button" id="exit-demo-btn">登录或注册</button>
+        <span data-i18n="demo.banner">正在体验示例计划，登录后可保存自己的记录。</span>
+        <button class="btn primary" type="button" id="exit-demo-btn" data-i18n="demo.exitBtn">登录或注册</button>
       </div>
 
       <section class="view active" id="view-today"></section>

@@ -36,7 +36,7 @@ input, textarea, button {
   min-width: 0;
 }
 input[type=number] { width: 4.5rem; }
-button { width: auto; margin-left: .5rem; background: var(--acid); color: var(--cta-text); cursor: pointer; }
+form button { width: auto; margin-left: .5rem; background: var(--acid); color: var(--cta-text); cursor: pointer; }
 textarea { margin-top: .75rem; }
 @media print {
   header, nav, aside, button { display: none; }

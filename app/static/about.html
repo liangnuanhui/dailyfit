@@ -1,10 +1,13 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-page-key="about">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101411">
   <script src="/static/theme.js"></script>
+  <script src="/static/locales/zh.js"></script>
+  <script src="/static/locales/en.js"></script>
+  <script src="/static/i18n.js"></script>
   <link rel="stylesheet" href="/static/theme.css">
   <title>关于 DailyFit · 居家健身跟练计划与打卡工具</title>
   <meta name="description" content="DailyFit 是一个健身跟练计划与训练记录工具。把 B 站、YouTube 健身视频整理成片库，按日安排训练，打卡后回顾进度。">
@@ -75,44 +78,48 @@
 </head>
 <body>
   <header>
-    <a href="/">DailyFit</a>
+    <a href="/" data-i18n-href="/">DailyFit</a>
     <div class="about-actions">
-      <div class="theme-switch" role="group" aria-label="主题">
-        <button type="button" data-theme-choice="auto" aria-label="跟随系统" aria-pressed="true">自动</button>
-        <button type="button" data-theme-choice="light" aria-pressed="false">浅色</button>
-        <button type="button" data-theme-choice="dark" aria-pressed="false">深色</button>
+      <div class="lang-switch" role="group" aria-label="Language" data-i18n-aria="lang.group">
+        <button type="button" data-lang-choice="zh" aria-pressed="false">中文</button>
+        <button type="button" data-lang-choice="en" aria-pressed="false">English</button>
       </div>
-      <a href="/">登录或注册</a>
+      <div class="theme-switch" role="group" aria-label="主题" data-i18n-aria="theme.group">
+        <button type="button" data-theme-choice="auto" aria-label="跟随系统" data-i18n-aria="theme.autoAria" data-i18n="theme.auto" aria-pressed="true">自动</button>
+        <button type="button" data-theme-choice="light" data-i18n="theme.light" aria-pressed="false">浅色</button>
+        <button type="button" data-theme-choice="dark" data-i18n="theme.dark" aria-pressed="false">深色</button>
+      </div>
+      <a href="/" data-i18n-href="/" data-i18n="about.signIn">登录或注册</a>
     </div>
   </header>
   <main>
-    <h1>把健身跟练视频排进自己的课表</h1>
-    <p>DailyFit 是一个健身跟练计划与训练记录工具，适合已经收藏了健身视频、想自己安排居家训练的人。把常练的视频集中整理，提前安排每天练什么，练完再打卡。</p>
+    <h1 data-i18n="about.h1">把健身跟练视频排进自己的课表</h1>
+    <p data-i18n="about.lead">DailyFit 是一个健身跟练计划与训练记录工具，适合已经收藏了健身视频、想自己安排居家训练的人。把常练的视频集中整理，提前安排每天练什么，练完再打卡。</p>
     <section aria-labelledby="workflow">
-      <h2 id="workflow">从收藏视频到训练打卡</h2>
+      <h2 id="workflow" data-i18n="about.h2Flow">从收藏视频到训练打卡</h2>
       <ol>
-        <li><strong>整理片库。</strong>导入 B 站或 YouTube 的健身视频链接，需要排课时可以直接从片库选择。</li>
-        <li><strong>安排计划。</strong>按日期安排训练和休息，时间变动时可以调整课表。</li>
-        <li><strong>记录完成情况。</strong>练完打卡，在回顾页查看训练记录和计划进度。</li>
+        <li data-i18n-html="about.step1"><strong>整理片库。</strong>导入 B 站或 YouTube 的健身视频链接，需要排课时可以直接从片库选择。</li>
+        <li data-i18n-html="about.step2"><strong>安排计划。</strong>按日期安排训练和休息，时间变动时可以调整课表。</li>
+        <li data-i18n-html="about.step3"><strong>记录完成情况。</strong>练完打卡，在回顾页查看训练记录和计划进度。</li>
       </ol>
     </section>
     <section aria-labelledby="guides">
-      <h2 id="guides">跟练指南</h2>
-      <p>想先看效果？回到<a href="/">首页</a>选择「先逛逛，免登录体验」，用示例数据浏览课表和回顾。演示模式只读，登录后可以保存自己的计划。</p>
+      <h2 id="guides" data-i18n="about.h2Guides">跟练指南</h2>
+      <p data-i18n-html="about.guidesLead">想先看效果？回到<a href="/">首页</a>选择「先逛逛，免登录体验」，用示例数据浏览课表和回顾。演示模式只读，登录后可以保存自己的计划。</p>
       <ul>
-        <li><a href="/bilibili.html">B 站健身视频怎么导入？分 P、合集和收藏夹的区别</a></li>
-        <li><a href="/youtube.html">YouTube 播放列表怎么变成跟练片单？</a></li>
-        <li><a href="/week.html">一周居家跟练课表模板与临时换课示例</a></li>
-        <li><a href="/review.html">健身打卡怎么记？用时长、次数和体感做周回顾</a></li>
+        <li><a href="/bilibili.html" data-i18n-href="/bilibili.html" data-i18n="about.guideBili">B 站健身视频怎么导入？分 P、合集和收藏夹的区别</a></li>
+        <li><a href="/youtube.html" data-i18n-href="/youtube.html" data-i18n="about.guideYt">YouTube 播放列表怎么变成跟练片单？</a></li>
+        <li><a href="/week.html" data-i18n-href="/week.html" data-i18n="about.guideWeek">一周居家跟练课表模板与临时换课示例</a></li>
+        <li><a href="/review.html" data-i18n-href="/review.html" data-i18n="about.guideReview">健身打卡怎么记？用时长、次数和体感做周回顾</a></li>
       </ul>
-      <p>了解实现方式或反馈问题，请访问 <a href="https://github.com/liangnuanhui/dailyfit">DailyFit 的 GitHub 公开仓库</a>。</p>
+      <p><a href="https://github.com/liangnuanhui/dailyfit">GitHub · liangnuanhui/dailyfit</a></p>
     </section>
     <section aria-labelledby="faq">
-      <h2 id="faq">常见问题</h2>
-      <h3>可以用自己的跟练视频排课吗？</h3>
-      <p>可以。把 B 站或 YouTube 的健身视频链接导入片库，再从片库选择视频安排训练。</p>
-      <h3>需要登录才能记录训练吗？</h3>
-      <p>需要。你可以使用用户名和密码、Google、GitHub 或手机短信验证码登录，训练计划和打卡记录会保存在你的账号下。</p>
+      <h2 id="faq" data-i18n="about.h2Faq">常见问题</h2>
+      <h3 data-i18n="about.faq1Q">可以用自己的跟练视频排课吗？</h3>
+      <p data-i18n="about.faq1A">可以。把 B 站或 YouTube 的健身视频链接导入片库，再从片库选择视频安排训练。</p>
+      <h3 data-i18n="about.faq2Q">需要登录才能记录训练吗？</h3>
+      <p data-i18n="about.faq2A">需要。你可以使用用户名和密码、Google、GitHub 或手机短信验证码登录，训练计划和打卡记录会保存在你的账号下。</p>
     </section>
   </main>
 </body>

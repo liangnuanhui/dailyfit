@@ -103,8 +103,16 @@ html {
   color: var(--md-sys-color-on-surface);
 }
 
-/* M3 Segmented Button for Theme Switch */
-.theme-switch {
+/* M3 Segmented Button for Theme Switch & Language Switch */
+.header-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.theme-switch,
+.lang-switch {
   display: inline-flex;
   width: max-content;
   align-items: center;
@@ -115,7 +123,8 @@ html {
   background: var(--md-sys-color-surface);
 }
 
-.theme-switch button {
+.theme-switch button,
+.lang-switch button {
   position: relative;
   appearance: none;
   border: 0;
@@ -133,24 +142,28 @@ html {
     color var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-standard);
 }
 
-.theme-switch button:hover {
+.theme-switch button:hover,
+.lang-switch button:hover {
   color: var(--md-sys-color-on-surface);
   background: rgb(var(--md-sys-color-on-surface-rgb) / var(--md-sys-state-hover-opacity));
 }
 
-.theme-switch button[aria-pressed="true"] {
+.theme-switch button[aria-pressed="true"],
+.lang-switch button[aria-pressed="true"] {
   background: var(--md-sys-color-secondary-container);
   color: var(--md-sys-color-on-secondary-container);
   font-weight: 600;
 }
 
-.theme-switch button:focus-visible {
+.theme-switch button:focus-visible,
+.lang-switch button:focus-visible {
   outline: 2px solid var(--md-sys-color-primary);
   outline-offset: 2px;
 }
 
 @media (pointer: coarse) {
-  .theme-switch button {
+  .theme-switch button,
+  .lang-switch button {
     min-width: 44px;
     min-height: 40px;
   }

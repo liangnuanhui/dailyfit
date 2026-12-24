@@ -15,6 +15,9 @@
   <meta property="og:image" content="https://dailyfit.cc/static/dailyfit-share.png">
   <meta name="twitter:card" content="summary_large_image">
   <script src="/static/theme.js"></script>
+  <script src="/static/locales/zh.js"></script>
+  <script src="/static/locales/en.js"></script>
+  <script src="/static/i18n.js"></script>
   <link rel="stylesheet" href="/static/theme.css">
   <link rel="stylesheet" href="/static/guide.css">
   <script type="application/ld+json">
@@ -30,7 +33,7 @@
   </script>
 </head>
 <body>
-  <header><a href="/">DailyFit</a><a href="/about.html#guides">全部跟练指南</a></header>
+  <header><a href="/" data-i18n-href="/">DailyFit</a><div class="header-controls"><a href="/about.html#guides" data-i18n="week.allGuides" data-i18n-href="/about.html#guides">全部跟练指南</a><div class="lang-switch" role="group" aria-label="Language" data-i18n-aria="lang.group"><button type="button" data-lang-choice="zh" aria-pressed="true">中文</button><button type="button" data-lang-choice="en" aria-pressed="false">English</button></div></div></header>
   <main>
     <article>
       <h1>B 站跟练视频怎么导入？分 P、合集与收藏夹</h1>
@@ -46,9 +49,9 @@
       <h2>自动预览失败怎么办？</h2>
       <p>先把短链接换成浏览器里的完整视频地址。若出现「用单集链接添加」，可以每行粘贴一条 BV 视频链接，点「加入待保存清单」，补好标题再保存。这样也方便跳过片头介绍或重复上传的课程。</p>
     </article>
-    <aside><strong>在 DailyFit 看看实际课表</strong>
-      <p>首页点「先逛逛」即可浏览只读示例。登录后可以保存个人计划和打卡记录。</p>
-      <a href="/">打开 DailyFit →</a>
+    <aside><strong data-i18n="week.asideTitle">在 DailyFit 看看实际课表</strong>
+      <p data-i18n="week.asideDesc">首页点「先逛逛」即可浏览只读示例。登录后可以保存个人计划和打卡记录。</p>
+      <a href="/" data-i18n="week.asideCta" data-i18n-href="/">打开 DailyFit →</a>
     </aside>
     <nav aria-label="相关指南">
       <a href="/youtube.html">YouTube 片单排课</a>

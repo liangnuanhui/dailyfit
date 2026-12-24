@@ -33,11 +33,11 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app import avatars
+from app import avatars, i18n
 from app.api.deps import unlocked
 from app.days_ops import DuplicateExtra
 from app.models import UnknownUserError
@@ -281,7 +281,39 @@ class ForgeBoardStatic(StaticFiles):
         return response
 
 
-def serve_static(rel: str) -> Response:
+def serve_html_page(
+    page: str,
+    request: Request | None = None,
+    path_locale: str | None = None,
+) -> Response:
+    """Serve a public HTML page with hreflang tags and optional URL-prefix localization."""
+    root = STATIC_DIR.resolve()
+    target = (root / page).resolve()
+    if not target.is_relative_to(root):
+        return json_error(403, {"error": "forbidden"})
+    if not target.is_file():
+        return json_error(404, {"error": "not found"})
+
+    raw_html = target.read_text(encoding="utf-8")
+    detected = (
+        i18n.extract_headers_locale(request.headers, request.cookies)
+        if request is not None
+        else i18n.DEFAULT_LOCALE
+    )
+    active = path_locale if path_locale in i18n.SUPPORTED_LOCALES else detected
+    html = i18n.localize_html(
+        raw_html,
+        page=page,
+        locale=active,
+        detected_locale=detected,
+        explicit_prefix=path_locale in i18n.SUPPORTED_LOCALES,
+    )
+    response = HTMLResponse(html, headers={"Cache-Control": "no-store", "Vary": "Accept-Language"})
+    response.headers["Content-Type"] = "text/html; charset=utf-8"
+    return response
+
+
+def serve_static(rel: str, request: Request | None = None) -> Response:
     """Serve `rel` from STATIC_DIR. `..` never escapes it.
 
     A prefix string compare would also accept a sibling like `static-evil/`,
@@ -289,8 +321,11 @@ def serve_static(rel: str) -> Response:
     （照搬 `app/server.py:609-622`：逃逸 → 403，不是文件 → 404。）
     """
     rel = rel or "index.html"
+    clean_rel = rel.lstrip("/")
+    if clean_rel in i18n.HTML_PAGES:
+        return serve_html_page(clean_rel, request=request, path_locale=None)
     root = STATIC_DIR.resolve()
-    target = (root / rel.lstrip("/")).resolve()
+    target = (root / clean_rel).resolve()
     if not target.is_relative_to(root):
         return json_error(403, {"error": "forbidden"})
     if not target.is_file():
@@ -308,23 +343,57 @@ app.mount("/static", ForgeBoardStatic(directory=STATIC_DIR), name="static")
 @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
 @app.api_route("/index.html", methods=["GET", "HEAD"], include_in_schema=False)
 @unlocked
-def index() -> Response:
+def index(request: Request) -> Response:
     """spec §5 第 1/2 行：**无锁**。
 
     `@unlocked` 在这里是**签字**，不是装饰：静态文件必须留在锁外，否则一次长导入
     能让页面本身都打不开（`app/server.py:198-199`）。打上标记，§13.3 那条「遍历
     所有路由、每条都要有锁形态」的断言才盖得住这两行。
     """
-    return serve_static("index.html")
+    return serve_html_page("index.html", request=request, path_locale=None)
+
+
+@app.api_route("/en", methods=["GET", "HEAD"], include_in_schema=False)
+@app.api_route("/en/", methods=["GET", "HEAD"], include_in_schema=False)
+@unlocked
+def index_en(request: Request) -> Response:
+    """English home route (/en/)."""
+    return serve_html_page("index.html", request=request, path_locale="en")
+
+
+@app.api_route("/zh", methods=["GET", "HEAD"], include_in_schema=False)
+@app.api_route("/zh/", methods=["GET", "HEAD"], include_in_schema=False)
+@unlocked
+def index_zh(request: Request) -> Response:
+    """Chinese home route (/zh/)."""
+    return serve_html_page("index.html", request=request, path_locale="zh")
+
+
+@app.api_route("/en/{page}", methods=["GET", "HEAD"], include_in_schema=False)
+@unlocked
+def page_en(page: str, request: Request) -> Response:
+    """Localized English public pages (/en/about.html, /en/week.html, etc.)."""
+    if page not in i18n.HTML_PAGES:
+        return json_error(404, {"error": "not found"})
+    return serve_html_page(page, request=request, path_locale="en")
+
+
+@app.api_route("/zh/{page}", methods=["GET", "HEAD"], include_in_schema=False)
+@unlocked
+def page_zh(page: str, request: Request) -> Response:
+    """Localized Chinese public pages (/zh/about.html, /zh/week.html, etc.)."""
+    if page not in i18n.HTML_PAGES:
+        return json_error(404, {"error": "not found"})
+    return serve_html_page(page, request=request, path_locale="zh")
 
 
 @app.get("/{rel:path}", include_in_schema=False)
 @app.head("/{rel}", include_in_schema=False)
 @unlocked
-def bare_asset(rel: str) -> Response:
+def bare_asset(rel: str, request: Request) -> Response:
     """裸路径兜底（`/favicon.svg`、`/app.js`）—— **必须是最后注册的路由**。
 
     它匹配一切。任何注册在它后面的路由都永远收不到请求，而所有 `/api/*` 的 404
     也会变成「static 目录里找不到这个文件」。位置就是行为，别挪。
     """
-    return serve_static(rel)
+    return serve_static(rel, request=request)
