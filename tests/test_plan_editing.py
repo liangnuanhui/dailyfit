@@ -116,8 +116,10 @@ def test_the_start_date_control_is_not_offered_when_it_cannot_be_used():
     assert "<input" not in locked, "锁住时还在渲染输入框"
     assert "plan-start-save" not in locked, "锁住时还在渲染保存按钮"
     assert "plan-start-date" not in locked
-    assert "已固定" in locked
-    assert "为什么" in locked
+    import re
+    zh_map = dict(re.findall(r'"([^"]+)"\s*:\s*"([^"]*)"', (ROOT / "app" / "static" / "locales" / "zh.js").read_text(encoding="utf-8")))
+    assert 't("plan.startFixed"' in locked and "已固定" in zh_map["plan.startFixed"]
+    assert 't("plan.startWhy")' in locked and "为什么" in zh_map["plan.startWhy"]
     assert "plan-start-date" in open_
     assert "plan-start-save" in open_
 
@@ -153,21 +155,25 @@ def test_the_page_no_longer_says_the_words_that_went_with_tracks():
 def test_every_button_that_moves_the_plan_says_what_it_does():
     """P6 spec §4.5（用户要求）：每个会影响排课的按钮，旁边一句话说明点下去的结果。
     文案和 spec 建议不同的地方（今天 / 这天、加练那句）见交接文档与 spec 的修订框。"""
+    import re
+    zh_map = dict(re.findall(r'"([^"]+)"\s*:\s*"([^"]*)"', (ROOT / "app" / "static" / "locales" / "zh.js").read_text(encoding="utf-8")))
     drawer = _js().split("function openDrawer(")[1].split("\n  function closeDrawer")[0]
-    for button, hint in (
-        ("休息", "不练，这节课挪到${w.next}。"),
-        ("取消休息", "照常练，后面的课都提前一天。"),
-        ("改主课视频", "换个视频练，原来这节课挪到${w.next}。"),
-        ("拆开", "只练一节，多出来的那节挪到${w.next}。"),
-        ("＋ 加练", "的课照常，另外多练一节；练过的课之后不再重复排。"),
-        ("恢复自动排课", "改回按片单自动排的课，后面的课可能跟着挪。"),
+    for btn_key, button, hint_key, hint in (
+        ("common.rest", "休息", "drawer.restHint", "不练，这节课挪到{next}。"),
+        ("drawer.cancelRest", "取消休息", "drawer.cancelRestHint", "照常练，后面的课都提前一天。"),
+        ("drawer.override", "改主课视频", "drawer.overrideHint", "换个视频练，原来这节课挪到{next}。"),
+        ("drawer.split", "拆开", "drawer.splitHint", "只练一节，多出来的那节挪到{next}。"),
+        ("drawer.addExtra", "＋ 加练", "drawer.addExtraHint", "的课照常，另外多练一节；练过的课之后不再重复排。"),
+        ("drawer.restoreAuto", "恢复自动排课", "drawer.restoreAutoHint", "改回按片单自动排的课，后面的课可能跟着挪。"),
     ):
-        assert f">{button}</button>`" in drawer, button
-        assert hint in drawer, (button, hint)
+        assert f't("{btn_key}")' in drawer, btn_key
+        assert zh_map[btn_key] == button, (btn_key, zh_map[btn_key])
+        assert f't("{hint_key}"' in drawer, hint_key
+        assert hint in zh_map[hint_key], (hint_key, zh_map[hint_key])
     assert 'data-act="merge-into-prev"' in drawer
-    assert '"放在前一天训练"' in drawer
-    assert "这节课挪到前一天一起练，后面的课都提前一天。" in drawer
-    assert "拖到另一天：交换或插入" in drawer
+    assert 't("drawer.mergePrev")' in drawer and zh_map["drawer.mergePrev"] == "放在前一天训练"
+    assert 't("drawer.mergePrevHint")' in drawer and "这节课挪到前一天一起练，后面的课都提前一天。" in zh_map["drawer.mergePrevHint"]
+    assert 't("drawer.subDrag"' in drawer and "拖到另一天：交换或插入" in zh_map["drawer.subDrag"]
     assert "跳过今日课" not in drawer and "rest-skip" not in drawer
 
 
@@ -249,11 +255,13 @@ def test_the_button_hides_when_the_two_days_would_pass_ten_courses():
 def test_dropping_or_picking_a_second_day_asks_swap_or_insert():
     """P9 spec §6 第 1 条（用户裁定）：放下之后弹出两个按钮，手机上的「交换」模式点完两天
     之后也弹出同样两个按钮——两条路都先 `askMove`，不再直接交换。"""
+    import re
+    zh_map = dict(re.findall(r'"([^"]+)"\s*:\s*"([^"]*)"', (ROOT / "app" / "static" / "locales" / "zh.js").read_text(encoding="utf-8")))
     js = _js()
     ask = js.split("function askMove(")[1].split("\n  function ")[0]
-    assert '>和这天交换</button>' in ask and 'data-move="swap"' in ask
-    assert '>插到这天</button>' in ask and 'data-move="insert"' in ask
-    assert "两天的课互换，别的日子不变。" in ask
+    assert 'data-move="swap"' in ask and 't("move.swapBtn")' in ask and zh_map["move.swapBtn"] == "和这天交换"
+    assert 'data-move="insert"' in ask and 't("move.insertBtn")' in ask and zh_map["move.insertBtn"] == "插到这天"
+    assert 't("move.swapHint")' in ask and "两天的课互换，别的日子不变。" in zh_map["move.swapHint"]
     assert "insertHint(from, to)" in ask
     # 放下之后补发的 click 没有按下，不能把弹窗当成「点了遮罩」关掉。
     assert "pressedOnWrap = e.target === wrap" in ask
@@ -276,8 +284,11 @@ def test_insert_goes_to_the_insert_route_with_from_and_to():
 
 def test_the_insert_hint_says_which_way_the_days_between_move():
     """「只写结果」：往前插，中间的课往后挪；往后插，往前挪；相邻两天和交换一样。"""
+    import re
+    zh_map = dict(re.findall(r'"([^"]+)"\s*:\s*"([^"]*)"', (ROOT / "app" / "static" / "locales" / "zh.js").read_text(encoding="utf-8")))
     hint = _js().split("function insertHint(")[1].split("\n  function ")[0]
-    assert "的课各往后挪一天。" in hint and "的课各往前挪一天。" in hint
+    assert 't("move.insertBack"' in hint and "的课各往后挪一天。" in zh_map["move.insertBack"]
+    assert 't("move.insertForward"' in hint and "的课各往前挪一天。" in zh_map["move.insertForward"]
     assert "from > to" in hint
 
 

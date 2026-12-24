@@ -85,6 +85,12 @@ SPEC_TABLE: dict[tuple[str, str], str] = {
     # #   方法      路径                              鉴权  锁
     ("GET", "/"): FREE,                                 # 1  否  无锁   asgi
     ("GET", "/index.html"): FREE,                       # 2  否  无锁   asgi
+    ("GET", "/en"): FREE,                               # i18n 否 无锁 asgi
+    ("GET", "/en/"): FREE,                              # i18n 否 无锁 asgi
+    ("GET", "/en/{page}"): FREE,                        # i18n 否 无锁 asgi
+    ("GET", "/zh"): FREE,                               # i18n 否 无锁 asgi
+    ("GET", "/zh/"): FREE,                              # i18n 否 无锁 asgi
+    ("GET", "/zh/{page}"): FREE,                        # i18n 否 无锁 asgi
     ("GET", "/{rel:path}"): FREE,                       # 4  否  无锁   asgi（必须最后注册）
     ("GET", "/api/auth/status"): FREE,                  # 5  否  无锁   api/auth
     # P3-B 新增的两条 Google 登录路由。**路径逐字符不许改**——已经登记在 Google

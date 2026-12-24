@@ -24,6 +24,8 @@ FastAPI 的默认行为**两条都不满足**（`{"detail": ...}` / 422），
 
 from __future__ import annotations
 
+import hashlib
+
 import mimetypes
 import traceback
 from pathlib import Path
@@ -308,7 +310,11 @@ def serve_html_page(
         detected_locale=detected,
         explicit_prefix=path_locale in i18n.SUPPORTED_LOCALES,
     )
-    response = HTMLResponse(html, headers={"Cache-Control": "no-store", "Vary": "Accept-Language"})
+    etag = f'"{hashlib.md5(html.encode("utf-8")).hexdigest()}"'
+    response = HTMLResponse(
+        html,
+        headers={"Cache-Control": "no-store", "Vary": "Accept-Language", "ETag": etag},
+    )
     response.headers["Content-Type"] = "text/html; charset=utf-8"
     return response
 

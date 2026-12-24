@@ -41,6 +41,7 @@ const context = {
   $$: (sel, el) => el.querySelectorAll(sel),
   shortDateCn: x => x,
   escapeHtml: x => x,
+  t: key => key,
   actionRow: x => x,
   insertHint: () => 'hint'
 };

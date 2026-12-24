@@ -281,6 +281,12 @@ LEAK_TABLE: dict[tuple[str, str], list[Probe]] = {
     ("GET", "/api/owner/analytics"): [Probe("站点统计", "GET", "/api/owner/analytics", status=401)],
     ("POST", "/api/owner/analytics"): [Probe("刷新站点统计", "POST", "/api/owner/analytics", status=401)],
     ("GET", "/index.html"): [Probe("index.html", "GET", "/index.html", status=None)],
+    ("GET", "/en"): [Probe("英文首页", "GET", "/en", status=None)],
+    ("GET", "/en/"): [Probe("英文首页斜杠", "GET", "/en/", status=None)],
+    ("GET", "/en/{page}"): [Probe("英文公开页", "GET", "/en/about.html", status=None)],
+    ("GET", "/zh"): [Probe("中文首页", "GET", "/zh", status=None)],
+    ("GET", "/zh/"): [Probe("中文首页斜杠", "GET", "/zh/", status=None)],
+    ("GET", "/zh/{page}"): [Probe("中文公开页", "GET", "/zh/about.html", status=None)],
     ("GET", "/{rel:path}"): [Probe("裸路径兜底", "GET", "/app.js", status=None)],
     ("GET", "/api/auth/status"): [Probe("登录状态", "GET", "/api/auth/status")],
     ("GET", "/api/auth/oauth/google"): [

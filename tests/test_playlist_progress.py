@@ -367,7 +367,16 @@ def test_the_page_only_says_bian_about_how_many_times_a_playlist_was_practised()
     offenders = [(no, line.strip()) for no, line in _js_code_lines(text)
                  if "遍" in line and no not in allowed]
     assert offenders == [], offenders
-    assert any("遍" in line for no, line in _js_code_lines(text) if no in allowed)
+    assert 't("today.roundText"' in text[text.index("function roundText("):text.index("\n  }\n", text.index("function roundText("))]
+
+    zh_text = (ROOT / "app" / "static" / "locales" / "zh.js").read_text(encoding="utf-8")
+    zh_bian_keys = {k for k, v in re.findall(r'"([^"]+)"\s*:\s*"([^"]*)"', zh_text) if "遍" in v}
+    allowed_zh_keys = {
+        "today.statRemaining", "today.statRemainingSub", "today.roundText", "today.missingCount",
+        "review.roundsTitle", "review.roundsNth", "review.roundsMore", "review.roundsEmpty",
+        "lib.picksSummary", "lib.picksNote",
+    }
+    assert zh_bian_keys and zh_bian_keys <= allowed_zh_keys, zh_bian_keys - allowed_zh_keys
 
     html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
     assert "遍" not in re.sub(r"<!--.*?-->", "", html, flags=re.S)

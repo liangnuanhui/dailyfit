@@ -417,15 +417,23 @@ def test_a_past_made_only_of_custom_days_still_locks_the_start_date():
 
 
 def test_the_start_date_step_has_a_single_reason_in_the_page():
+    import re
     from pathlib import Path
 
-    js = (Path(__file__).resolve().parents[1] / "app" / "static" / "app.js").read_text(
-        encoding="utf-8")
+    root = Path(__file__).resolve().parents[1]
+    js = (root / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    zh = (root / "app" / "static" / "locales" / "zh.js").read_text(encoding="utf-8")
+    zh_map = dict(re.findall(r'"([^"]+)"\s*:\s*"([^"]*)"', zh))
+
     body = js.split("function startDateStepHtml(")[1].split("\n  function ")[0]
     locked = body.split("/* 没锁：真能改的时候才给控件 */")[0]
-    assert locked.count("为什么？") == 1, "锁住的理由只有一个"
-    assert "完成标记" not in locked and "整张日历的起点" not in locked
-    reason = locked.split("为什么？")[1]
+    assert locked.count('t("plan.startWhy")') == 1, "锁住的理由只有一个"
+    assert 't("plan.startWhyBody")' in locked
+    assert zh_map["plan.startWhy"] == "为什么？"
+    fixed_text = zh_map["plan.startFixed"]
+    reason = zh_map["plan.startWhyBody"]
+    assert "完成标记" not in fixed_text and "整张日历的起点" not in fixed_text
+    assert "完成标记" not in reason and "整张日历的起点" not in reason
     for word in ("固定", "记录"):
         assert word not in reason, word
 

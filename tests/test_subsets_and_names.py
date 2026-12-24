@@ -574,12 +574,16 @@ def test_the_library_card_says_nothing_about_renaming_unless_it_has_to():
     之后，那一行一个字的信息量都没有。一眼扫过去该看到的是：片单名 + 跟练开关 +
     进度 + 节数。只有真的需要提醒时（没起名字、而全名长到日历格子放不下）才说话。"""
     card = _library_card_js()
+    zh = (ROOT / "app" / "static" / "locales" / "zh.js").read_text(encoding="utf-8")
+    zh_map = dict(re.findall(r'"([^"]+)"\s*:\s*"([^"]*)"', zh))
     assert "起个短名字，页面各处都用它" not in card, "常驻那行说明还在"
+    assert "起个短名字，页面各处都用它" not in zh, "常驻那行说明还在语言包里"
     # 唯一还留着的那句提醒必须挂在条件上，不是常驻。
-    hint = "这个名字在日历格子里放不下"
-    assert hint in card
-    before = card.split(hint)[0]
-    assert "tooLong" in before.rsplit("${", 1)[-1] or "tooLong ?" in before[-200:], \
+    hint_key = 't("lib.renameTooLong")'
+    assert hint_key in card
+    assert "这个名字在日历格子里放不下" in zh_map["lib.renameTooLong"]
+    before = card.split(hint_key)[0]
+    assert re.search(r"tooLong\s*\?", before[-200:]), \
         "提醒没有挂在「放不下」这个条件上"
     assert "const tooLong = !p.displayName" in card and "CELL_NAME_MAX" in card
 
