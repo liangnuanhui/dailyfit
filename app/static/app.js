@@ -5,12 +5,21 @@
     const api = I18N();
     return api ? api.t(key, vars, fallback) : (fallback ?? key);
   };
-  const currentLang = () => (I18N() ? I18N().getLang() : "zh");
+  const currentLang = () => (I18N() ? I18N().lang() : "zh");
   const isEn = () => currentLang() === "en";
   const fmtShortDate = (d) => (I18N() ? I18N().formatShortDate(d) : d);
   const fmtMonthYear = (y, m) => (I18N() ? I18N().formatMonthYear(y, m) : `${y}年 ${m + 1}月`);
   const fmtMonthLong = (ym) => (I18N() ? I18N().formatMonthLong(ym) : ym);
   const fmtWeekday = (d) => (I18N() ? I18N().formatWeekday(d) : "");
+  const fmtKeyword = (k) => (I18N()?.translateKeyword ? I18N().translateKeyword(k) : String(k || ""));
+  const fmtRestReason = (r) => (I18N()?.translateRestReason ? I18N().translateRestReason(r) : (r || t("common.rest")));
+  const fmtHeroDate = (dateStr, fallbackLabel) => {
+    if (isEn() && dateStr && dateStr.length >= 10) {
+      const wd = fmtWeekday(dateStr);
+      return wd ? `${fmtShortDate(dateStr)} (${wd})` : fmtShortDate(dateStr);
+    }
+    return fallbackLabel || dateStr || "";
+  };
 
   const VIEWS = ["today", "plan", "log", "review", "library", "account", "analytics"];
   const canViewStats = () => state.auth.isOwner && state.auth.authenticated && !state.demoMode;
@@ -1575,7 +1584,7 @@
   }
 
   function kws(main) {
-    return (main?.keywords || []).map((k) => `<span>${escapeHtml(k)}</span>`).join("");
+    return (main?.keywords || []).map((k) => `<span>${escapeHtml(fmtKeyword(k))}</span>`).join("");
   }
 
   function escapeHtml(s) {
@@ -1708,7 +1717,7 @@
   }
 
   function mainsKeywords(row) {
-    return mainsOf(row).flatMap((m) => m.video?.keywords || []);
+    return mainsOf(row).flatMap((m) => (m.video?.keywords || []).map(fmtKeyword));
   }
 
   /**
@@ -1751,12 +1760,12 @@
     if (row.kind === "rest") {
       if (row.extrasOnly) {
         const exKws = (row.extras || [])
-          .flatMap((ex) => ex.keywords || [])
+          .flatMap((ex) => (ex.keywords || []).map(fmtKeyword))
           .slice(0, 2)
           .join(" ");
         return `<b>${escapeHtml(t("common.extra"))}</b>${exKws ? `<br/>${escapeHtml(exKws)}` : ""}`;
       }
-      return escapeHtml(row.restReason || t("common.rest"));
+      return escapeHtml(fmtRestReason(row.restReason));
     }
     const list = mainsOf(row);
     if (list.length > 1) {
@@ -1984,7 +1993,7 @@
         ${
           isRest
             ? `<p style="color:var(--muted);font-size:13px">${
-                extrasOnly ? escapeHtml(t("drawer.restExtrasOnly")) : escapeHtml(row.restReason || t("common.rest"))
+                extrasOnly ? escapeHtml(t("drawer.restExtrasOnly")) : escapeHtml(fmtRestReason(row.restReason))
               }</p>`
             : mainCards
                 .map(
@@ -2511,7 +2520,7 @@
             r.extrasOnly
               ? escapeHtml(t("common.extraDay"))
               : r.kind === "rest"
-                ? escapeHtml(r.restReason || t("common.rest"))
+                ? escapeHtml(fmtRestReason(r.restReason))
                 : escapeHtml(mainsHeadline(r))
           }</strong>
           <span class="tl-desc">${
@@ -2563,7 +2572,7 @@
               }</span>${multi ? `<span class="pill sky">${mainsCountLabel(mainCards.length)}</span>` : ""}
             </div>
             <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
-              <div class="hero-date" style="margin-bottom:0">${escapeHtml(row?.dateLabel || dateStr)}</div>
+              <div class="hero-date" style="margin-bottom:0">${escapeHtml(fmtHeroDate(row?.date || dateStr, row?.dateLabel || dateStr))}</div>
               ${miniMuscleHtml}
             </div>
             ${
@@ -2573,7 +2582,7 @@
                 ? `<p style="color:var(--muted)">${
                      extrasOnly
                        ? escapeHtml(t("today.restExtrasOnly", { note: extrasOnlyNote(row) }))
-                       : escapeHtml(row.restReason || t("common.rest"))
+                       : escapeHtml(fmtRestReason(row.restReason))
                    }</p>
                    ${
                      extrasOnly
@@ -3191,7 +3200,7 @@
             r.extrasOnly
               ? escapeHtml(t("common.extraDay"))
               : r.kind === "rest"
-                ? escapeHtml(t("common.rest")) + " · " + escapeHtml(r.restReason || "")
+                ? escapeHtml(t("common.rest")) + " · " + escapeHtml(fmtRestReason(r.restReason))
                 : escapeHtml(mainsHeadline(r))
           }</strong>
           <span class="tl-desc">${
@@ -3399,7 +3408,7 @@
               r.extrasOnly
                 ? escapeHtml((r.extras || []).length > 1 ? t("log.extraItems", { title: (r.extras || [])[0]?.title || t("common.extra"), n: r.extras.length }) : ((r.extras || [])[0]?.title || t("common.extra")))
                 : r.kind === "rest"
-                  ? escapeHtml(r.restReason || t("common.rest"))
+                  ? escapeHtml(fmtRestReason(r.restReason))
                   : escapeHtml(mainsHeadline(r))
             }</strong>
             <span class="tl-desc">${
@@ -3604,7 +3613,7 @@
       // 加练日 has no main — count its extras so a training day still shows up.
       const kws = mainsOf(r).length
         ? mainsKeywords(r)
-        : (r.extras || []).flatMap((ex) => ex.keywords || []);
+        : (r.extras || []).flatMap((ex) => (ex.keywords || []).map(fmtKeyword));
       for (const k of kws) heat[k] = (heat[k] || 0) + 1;
     }
     const tags =

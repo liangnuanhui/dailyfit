@@ -312,6 +312,118 @@
     });
   }
 
+  var KEYWORD_ZH_TO_EN = {
+    // app/keywords.py rule-based tags
+    "hiit": "HIIT",
+    "hyrox": "HYROX",
+    "tabata": "Tabata",
+    "dropset": "Dropset",
+    "有氧": "Cardio",
+    "单侧": "Unilateral",
+    "无重复": "No Repeat",
+    "无跳跃": "No Jumping",
+    "活动度": "Mobility",
+    "拉伸": "Stretch",
+    "柔韧": "Flexibility",
+    "恢复": "Recovery",
+    "组合": "Combo",
+    "高强度": "High Intensity",
+    "低冲击": "Low Impact",
+    "全身": "Full Body",
+    "下肢": "Lower Body",
+    "上肢": "Upper Body",
+    "臀": "Glutes",
+    "腘绳肌": "Hamstrings",
+    "股四头": "Quads",
+    "小腿": "Calves",
+    "背": "Back",
+    "二头": "Biceps",
+    "推类": "Push",
+    "手臂": "Arms",
+    "肩膀": "Shoulders",
+    "胸部": "Chest",
+    "深层核心": "Deep Core",
+    "核心": "Core",
+    "腹肌": "Abs",
+    "徒手": "Bodyweight",
+    "负重": "Weights",
+    "弹力带": "Mini Band",
+    "力量": "Strength",
+    "燃脂": "Fat Burn",
+    // Common ModelScope / free-form Chinese tags
+    "全身训练": "Full Body",
+    "力量训练": "Strength",
+    "有氧训练": "Cardio",
+    "燃脂塑形": "Fat Burn & Tone",
+    "全身燃脂": "Full Body Burn",
+    "塑形": "Toning",
+    "增肌": "Muscle Build",
+    "减脂": "Fat Loss",
+    "核心训练": "Core",
+    "腹肌训练": "Abs",
+    "腰腹": "Core & Abs",
+    "上肢训练": "Upper Body",
+    "下肢训练": "Lower Body",
+    "臀腿": "Glutes & Legs",
+    "臀部": "Glutes",
+    "腿": "Legs",
+    "腿部": "Legs",
+    "背部": "Back",
+    "肩部": "Shoulders",
+    "胸": "Chest",
+    "三头": "Triceps",
+    "哑铃": "Dumbbells",
+    "壶铃": "Kettlebell",
+    "自重": "Bodyweight",
+    "无器械": "No Equipment",
+    "无冲击": "No Impact",
+    "不重复": "No Repeat",
+    "灵活性": "Mobility",
+    "灵活度": "Mobility",
+    "柔韧性": "Flexibility",
+    "热身": "Warm-up",
+    "冷身": "Cooldown",
+    "放松": "Recovery",
+    "平衡": "Balance",
+    "爆发力": "Explosive",
+    "耐力": "Endurance",
+    "瑜伽": "Yoga",
+    "普拉提": "Pilates",
+    "站立": "Standing",
+    "垫上": "Mat",
+    "居家": "At Home",
+    "跟练": "Follow-Along",
+    "初学者": "Beginner",
+    "入门": "Beginner",
+    "进阶": "Advanced",
+    "跳绳": "Jump Rope",
+    "休息": "Rest",
+    "休息日": "Rest Day"
+  };
+
+  function translateKeyword(tag) {
+    var raw = String(tag == null ? "" : tag).trim();
+    if (!raw) return "";
+    if (currentLang === "en") {
+      if (Object.prototype.hasOwnProperty.call(KEYWORD_ZH_TO_EN, raw)) {
+        return KEYWORD_ZH_TO_EN[raw];
+      }
+      var lower = raw.toLowerCase();
+      if (Object.prototype.hasOwnProperty.call(KEYWORD_ZH_TO_EN, lower)) {
+        return KEYWORD_ZH_TO_EN[lower];
+      }
+    }
+    return raw;
+  }
+
+  function translateRestReason(reason) {
+    var raw = String(reason == null ? "" : reason).trim();
+    if (!raw || raw === "休息" || raw === "Rest") {
+      return t("common.rest");
+    }
+    return raw;
+  }
+
   global.DailyFitI18n = {
     STORAGE_KEY: STORAGE_KEY,
     COOKIE_NAME: COOKIE_NAME,
@@ -319,6 +431,7 @@
     DEFAULT_LOCALE: DEFAULT_LOCALE,
     LOCALE_LABELS: LOCALE_LABELS,
     lang: function () { return currentLang; },
+    getLang: function () { return currentLang; },
     isEn: function () { return currentLang === "en"; },
     isZh: function () { return currentLang === "zh"; },
     t: t,
@@ -331,6 +444,8 @@
     formatMonthYear: formatMonthYear,
     formatMonthLong: formatMonthLong,
     formatNumber: formatNumber,
+    translateKeyword: translateKeyword,
+    translateRestReason: translateRestReason,
     getCatalog: getCatalog
   };
 })(typeof window !== "undefined" ? window : globalThis);
