@@ -519,7 +519,7 @@ def resolve_identity(conn: sqlite3.Connection, sub: str, email: str | None,
         if not can_create:
             raise RegistrationClosedError("当前暂未开放新用户注册")
         user_id = db.new_user_id()
-        db.create_user(conn, user_id, name or key or provider)
+        db.create_user(conn, user_id, name or key or provider, signup_method=provider)
         if email_verified and key is not None and db.user_by_email(conn, key) is None:
             db.set_user_email(conn, user_id, key)
 

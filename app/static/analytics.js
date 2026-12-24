@@ -6,7 +6,7 @@ window.DailyFitStats = (() => {
   const shift = (day, offset) => new Date(Date.parse(day) + offset * 86400000).toISOString().slice(0, 10);
   const short = day => day.slice(5).replace("-", "/");
   const stamp = value => value.replace("T", " ").replace(/[+-]\d\d:\d\d$/, "");
-  const metrics = ["访客人日", "页面浏览", "演示人日", "新增账号"];
+  const metrics = ["访客人日", "页面浏览", "演示人日", "新增注册"];
   const ai = ["ChatGPT", "Perplexity", "Gemini", "Claude", "Copilot"];
   const channels = {xiaohongshu:"小红书", wechat:"微信", zhihu:"知乎", x:"X", bilibili:"B站",
     youtube:"YouTube", github:"GitHub", google:"Google", bing:"Bing", baidu:"百度",
@@ -97,16 +97,27 @@ window.DailyFitStats = (() => {
   }
 
   function dashboard(data, selection) {
-    const records = new Map(data.rows.map(row => [row.date, {...row, values:[
-      sum(row.sources), sum(row.pages), row.demo, row.accounts
-    ]}]));
+    const records = new Map(data.rows.map(row => [row.date, row]));
+    const {methods, daily} = data.registrations;
+    const names = {password:"用户名密码", phone:"手机验证码", google:"Google", github:"GitHub",
+      wechat:"微信", xiaohongshu:"小红书", unknown:"历史未知"};
+    const methodKeys = Object.keys(methods).sort((a,b) => methods[b] - methods[a]);
+    const label = key => Object.hasOwn(names, key) ? names[key] : "其他";
+    const breakdown = counts => {
+      const groups = new Map();
+      for (const [key, count] of Object.entries(counts)) {
+        const name = label(key);
+        groups.set(name, (groups.get(name) || 0) + count);
+      }
+      return Object.fromEntries(groups);
+    };
     const today = data.today;
     const first = shift(today, -365);
     let begin = shift(today, -6), end = today, metric = 0;
     if (selection) metric = selection.metric;
     const latest = data.rows.at(-1);
     root.innerHTML = `<div class="df-heading"><div><h1>站点统计</h1>
-      <p>DailyFit · ${latest?.updated ? "更新于 " + stamp(latest.updated) : "数据截至 " + latest.date} · UTC+8</p>
+      <p>DailyFit · ${latest?.updated ? "更新于 " + stamp(latest.updated) : latest ? "数据截至 " + latest.date : "暂无流量日报"} · UTC+8</p>
       <p class="df-refresh-status" id="df-refresh-status" role="status" aria-live="polite"></p></div>
       <div class="df-tools"><select aria-label="统计时间">
         <option value="1">今天</option><option value="-1">昨天</option><option value="7" selected>近 7 天</option>
@@ -120,7 +131,13 @@ window.DailyFitStats = (() => {
     const [from, to] = range.querySelectorAll("input");
     const download = root.querySelector("#df-download");
     const builder = linkBuilder();
-    const read = date => records.get(date) || {date};
+    function read(date) {
+      const traffic = records.get(date);
+      const signups = daily[date] || {};
+      const values = traffic ? [sum(traffic.sources), sum(traffic.pages), traffic.demo] : [null,null,null];
+      values.push(date < first ? null : sum(signups));
+      return {...traffic, date, signups, values};
+    }
     function draw() {
       previousSelection = {period: selector.value, begin, end, metric};
       const length = (Date.parse(end) - Date.parse(begin)) / 86400000 + 1;
@@ -131,18 +148,13 @@ window.DailyFitStats = (() => {
         return;
       }
       const rows = Array.from({length}, (_, index) => read(shift(begin, index)));
-      const available = rows.filter(row => row.values);
-      download.disabled = !available.length;
-      if (!available.length) {
-        result.textContent = "所选时段暂无数据，请调整日期。";
-        return;
-      }
+      const available = rows.filter(row => row.pages);
       const previous = rows.map(row => read(shift(row.date, -length)));
-      const complete = available.length === length && previous.every(row => row.values);
       const totals = (list, index) => list.reduce((total, row) => total + row.values[index], 0);
+      const coverage = index => index === 3 ? length : available.length;
       const collect = (key, label = name => name) => {
         const counts = new Map();
-        for (const row of available) for (const [raw, count] of Object.entries(row[key] || {})) {
+        for (const row of rows) for (const [raw, count] of Object.entries(row[key] || {})) {
           const name = label(raw);
           counts.set(name, (counts.get(name) || 0) + count);
         }
@@ -151,23 +163,30 @@ window.DailyFitStats = (() => {
       const sources = collect("sources", name => labels.get(name) || name);
       const referrals = Object.fromEntries(ai.map(name => [name, sources[name] || 0]));
       result.innerHTML = `<div class="df-kpis">${metrics.map((label,index) => {
-        const count = totals(available,index);
+        const count = totals(rows,index);
+        const complete = coverage(index) === length && previous.every(row => row.values[index] != null);
         const baseline = complete && totals(previous,index);
         const delta = baseline ? (count / baseline - 1) * 100 : null;
         return `<button type="button" aria-pressed="${metric === index}"><span>${label}</span>
-          <strong>${format(count)}</strong><small>${delta == null ? "暂无可比数据" :
+          <strong>${coverage(index) ? format(count) : "—"}</strong><small>${delta == null ? "暂无可比数据" :
             `较上期 ${delta > 0 ? "+" : ""}${delta.toFixed(1)}%`}</small></button>`;
       }).join("")}</div>
-      <section class="df-panel"><h2>${metrics[metric]}趋势<small>${short(begin)} – ${short(end)} · ${available.length}/${length} 天</small></h2>
-        ${chart(rows,metric)}
+      <div class="df-grid df-registrations">
+        ${ranking("全部注册用户", breakdown(methods), "人")}
+        ${ranking("所选时段新增注册", breakdown(collect("signups")), "人")}
+      </div>
+      <p>按首次注册方式统计，每个账号计一次，不含站主。早期账号根据建号时的绑定和密码记录推断，无法确认的归入「历史未知」。</p>
+      <section class="df-panel"><h2>${metrics[metric]}趋势<small>${short(begin)} – ${short(end)} · ${coverage(metric)}/${length} 天</small></h2>
+        ${coverage(metric) ? chart(rows,metric) : "<p>所选时段暂无流量日报</p>"}
         <details><summary>查看每日明细</summary>
           <table><thead><tr><th>日期</th><th>访客</th><th>浏览</th><th>演示</th><th>注册</th></tr></thead>
           <tbody>${rows.map(row => `<tr><td>${short(row.date)}</td>${metrics.map((_,index) => `<td>${row.values?.[index] ?? "—"}</td>`).join("")}</tr>`).join("")}</tbody></table>
         </details></section>
-      <div class="df-grid">${ranking("流量来源",collect("sources",group),"人日")}${ranking("热门页面",collect("pages"),"次")}
+      <div class="df-grid" id="df-traffic">${ranking("流量来源",collect("sources",group),"人日")}${ranking("热门页面",collect("pages"),"次")}
         ${ranking("来源明细",sources,"人日")}<div class="df-promotion">${ranking("UTM 推广渠道",collect("utm"),"人日")}</div>
         ${ranking("AI 引荐",referrals,"人日")}${ranking("爬虫请求",collect("crawlers"),"次")}</div>
-      <p>访客和演示按 IP 与浏览器标识每日估算去重，跨日累加为人日。每天首次访问优先按有效 UTM 渠道归类，其次看来源网站。AI 引荐已计入来源。直接访问含来源被隐藏的访问，站内跳转来自本站页面，历史数据为早期未记录来源的访问。爬虫按标识分类。缺失日期留空，今天的数据尚未完整。</p>`;
+      <p>访客和演示按 IP 与浏览器标识每日估算去重，跨日累加为人日。每天首次访问优先按有效 UTM 渠道归类，其次看来源网站。AI 引荐已计入来源。直接访问含来源被隐藏的访问，站内跳转来自本站页面，历史数据为早期未记录来源的访问。爬虫按标识分类。缺失的流量数据留空，今天的数据尚未完整。</p>`;
+      if (!available.length) result.querySelector("#df-traffic").hidden = true;
       const promotion = result.querySelector(".df-promotion section");
       const note = document.createElement("p");
       note.textContent = "按带标记链接的访问统计。同一访客每天在每个渠道计一次，跨渠道分别计数。";
@@ -180,7 +199,10 @@ window.DailyFitStats = (() => {
         };
       });
       download.onclick = () => {
-        const csv = [["日期", ...metrics], ...rows.map(row => [row.date, ...(row.values || ["","","",""])])];
+        const csv = [
+          ["日期", ...metrics, ...methodKeys.map(key => "注册-" + label(key))],
+          ...rows.map(row => [row.date, ...row.values, ...methodKeys.map(key => row.signups[key] || 0)])
+        ];
         const link = document.createElement("a");
         link.href = URL.createObjectURL(new Blob(["\uFEFF",csv.map(row => row.join(",")).join("\r\n")], {type:"text/csv;charset=utf-8"}));
         link.download = `dailyfit-${begin}-${end}.csv`;
@@ -245,12 +267,8 @@ window.DailyFitStats = (() => {
       const data = await api("/api/owner/analytics", manual ? {method: "POST"} : undefined);
       if (request !== generation) return;
       refreshing = false;
-      if (data.rows.length) {
-        dashboard(data, previousSelection || selection);
-        root.querySelector("#df-refresh").onclick = () => open(api, true);
-      } else {
-        root.textContent = "站点统计 · 暂无汇总数据，请检查统计任务。";
-      }
+      dashboard(data, previousSelection || selection);
+      root.querySelector("#df-refresh").onclick = () => open(api, true);
     } catch (error) {
       if (request !== generation) return;
       refreshing = false;

@@ -58,7 +58,7 @@ def register(request: Request, body: CredentialsIn):
         accounts.normalize_name(body.username)
         hashed = accounts.password_hash(body.password)
         conn.execute("BEGIN IMMEDIATE")
-        uid = db.create_user(conn, db.new_user_id())
+        uid = db.create_user(conn, db.new_user_id(), signup_method="password")
         accounts.set_name(conn, uid, body.username)
         conn.execute("UPDATE account_names SET password_hash=? WHERE user_id=?", (hashed, uid))
         token = auth.issue_session(conn, uid, "password")

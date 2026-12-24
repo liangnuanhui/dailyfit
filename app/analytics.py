@@ -1,5 +1,6 @@
 import json
 import socket
+from collections import Counter
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -29,12 +30,16 @@ def refresh():
 def snapshot():
     today = datetime.now(ZONE).date()
     first = today - timedelta(days=365)
+    methods = Counter()
+    daily = {}
     with closing(db.connect(models.DB_PATH)) as conn:
-        accounts = dict(conn.execute(
-            "SELECT substr(created_at,1,10), count(*) FROM users "
-            "WHERE id != ? AND created_at >= ? GROUP BY 1",
-            (db.owner_id(conn), first.isoformat()),
-        ))
+        for day, method, count in conn.execute(
+            "SELECT substr(created_at,1,10), coalesce(signup_method,'unknown'), count(*) "
+            "FROM users WHERE id != ? GROUP BY 1,2", (db.owner_id(conn),)
+        ):
+            methods[method] += count
+            if day and first.isoformat() <= day <= today.isoformat():
+                daily.setdefault(day, {})[method] = count
     rows = []
     files = list(ARCHIVE.glob("????-??-??.json")) + [ARCHIVE / "current.json"]
     for path in sorted(files):
@@ -51,8 +56,9 @@ def snapshot():
         rows.append({
             "date": day, "pages": data["pages"], "sources": data["sources"],
             "utm": data.get("utm", {}),
-            "demo": data["demo"], "accounts": accounts.get(day, 0),
+            "demo": data["demo"], "accounts": sum(daily.get(day, {}).values()),
             "crawlers": data.get("crawlers", {"未分类": data["bots"]}),
             "updated": data.get("updated"),
         })
-    return {"today": today.isoformat(), "rows": rows}
+    return {"today": today.isoformat(), "rows": rows,
+            "registrations": {"total": sum(methods.values()), "methods": methods, "daily": daily}}

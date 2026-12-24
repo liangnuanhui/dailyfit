@@ -138,7 +138,7 @@ def test_webhook_and_api_token_crud_and_schema_v6():
         db_path = Path(tmp) / "test_v6.sqlite3"
         with contextlib.closing(db.connect(db_path)) as conn:
             (ver,) = conn.execute("PRAGMA user_version").fetchone()
-            assert ver == 6
+            assert ver == db.SCHEMA_VERSION
             # Idempotency check
             assert db.migrate_schema_v6(conn) is False
             ensure_integration_tables(conn)

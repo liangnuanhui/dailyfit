@@ -56,7 +56,8 @@ from pathlib import Path
 #   4 = 用户名、密码、改名次数与验证来源
 #   5 = body_metrics 身体指标表（Phase 4）
 #   6 = user_webhooks 与 api_tokens 表（Phase 6）
-SCHEMA_VERSION = 6
+#   7 = 首次注册方式
+SCHEMA_VERSION = 7
 
 # 用户表。**`email` 不写在这里**，由 `migrate_schema_v3` 的 `ALTER TABLE` 补上——
 # 一个列只能有一个出处，两处写就会有一天对不上。新库照样走一遍那段迁移（列不在
@@ -117,6 +118,7 @@ def connect(path: Path) -> sqlite3.Connection:
     migrate_schema_v4(conn)
     migrate_schema_v5(conn)               # Phase 4：body_metrics 表
     migrate_schema_v6(conn)               # Phase 6：user_webhooks / api_tokens 表
+    migrate_schema_v7(conn)
     conn.executescript(_SCHEMA)           # 新库：直接建成多用户形状
     (version,) = conn.execute("PRAGMA user_version").fetchone()
     if version < SCHEMA_VERSION:
@@ -136,12 +138,15 @@ def new_user_id() -> str:
 
 
 def create_user(conn: sqlite3.Connection, user_id: str,
-                display_name: str | None = None) -> str:
+                display_name: str | None = None, *, signup_method: str | None = None) -> str:
     """建一个用户，已存在就什么都不做。调用方负责事务（或用 autocommit）。"""
-    conn.execute(
+    inserted = conn.execute(
         "INSERT OR IGNORE INTO users(id, display_name, created_at) VALUES(?,?,?)",
         (user_id, display_name, datetime.now().isoformat(timespec="seconds")),
     )
+    # 旧库升级时会在 v7 之前创建站主。
+    if inserted.rowcount and signup_method:
+        conn.execute("UPDATE users SET signup_method=? WHERE id=?", (signup_method, user_id))
     return user_id
 
 
@@ -472,6 +477,36 @@ def migrate_schema_v6(conn: sqlite3.Connection) -> bool:
         if conn.in_transaction:
             conn.execute("ROLLBACK")
         raise
+
+
+def migrate_schema_v7(conn: sqlite3.Connection) -> None:
+    """仅升级时推断旧账号的注册方式，后续绑定与解绑不再影响归属。"""
+    if "signup_method" in _table_columns(conn, "users"):
+        return
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if "signup_method" in _table_columns(conn, "users"):
+            return
+        conn.execute("ALTER TABLE users ADD COLUMN signup_method TEXT")
+        # 第三方注册在同一事务写入身份，秒级时间戳可能跨秒。
+        conn.execute("""
+            WITH initial AS (
+                SELECT u.id, min(i.provider) AS method
+                FROM identities i JOIN users u ON u.id=i.user_id
+                WHERE strftime('%s', i.created_at) - strftime('%s', u.created_at) BETWEEN 0 AND 1
+                GROUP BY u.id HAVING count(DISTINCT i.provider)=1
+            )
+            UPDATE users SET signup_method=(SELECT method FROM initial WHERE initial.id=users.id)
+        """)
+        conn.execute("""
+            UPDATE users SET signup_method='password'
+            WHERE signup_method IS NULL
+              AND id IN (SELECT user_id FROM account_names WHERE password_hash IS NOT NULL)
+              AND id NOT IN (SELECT user_id FROM unlinked_providers)
+              AND id NOT IN (SELECT user_id FROM identities)
+        """)
+        if conn.execute("PRAGMA user_version").fetchone()[0] < 7:
+            conn.execute("PRAGMA user_version=7")
 
 
 def normalize_email(value: str | None) -> str | None:

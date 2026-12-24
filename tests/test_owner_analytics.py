@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from app import analytics, auth, db, models
+from app import analytics, auth, db, models, oauth
 from tests.boot import Boot
 
 
@@ -58,6 +58,46 @@ def test_analytics_requires_authenticated_owner():
                 assert b"private" not in body
             server.request("POST", "/api/auth/logout", {}, headers=headers)
             assert server.request("GET", endpoint, headers=headers)[0] == 401
+
+
+def test_registrations_without_traffic_reports():
+    from tests.test_accounts import password, server
+
+    with server() as srv, tempfile.TemporaryDirectory() as folder, patch.object(analytics, "ARCHIVE", Path(folder)):
+        password(srv, "register")
+        today = datetime.now(analytics.ZONE).date().isoformat()
+        with closing(db.connect(models.DB_PATH)) as conn, conn:
+            uid = oauth.resolve_identity(conn, "first", None, False, provider="phone")
+            db.bind_identity(conn, "google", "second", uid)
+            conn.execute("DELETE FROM identities WHERE provider='phone'")
+            conn.execute("UPDATE users SET created_at=?", (today,))
+            old = db.create_user(conn, db.new_user_id())
+            conn.execute("UPDATE users SET created_at='2020-01-01' WHERE id=?", (old,))
+        data = analytics.snapshot()
+        assert data["rows"] == []
+        assert data["registrations"] == {
+            "total": 3, "methods": {"phone": 1, "password": 1, "unknown": 1},
+            "daily": {today: {"phone": 1, "password": 1}},
+        }
+
+
+def test_signup_method_backfill_runs_once():
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "old.db"
+        with closing(db.connect(path)) as conn, conn:
+            conn.execute("ALTER TABLE users DROP COLUMN signup_method")
+            conn.execute("PRAGMA user_version=6")
+            db.create_user(conn, "external")
+            db.create_user(conn, "local")
+            db.link_identity(conn, "github", "first", "external", None)
+            conn.execute("INSERT INTO account_names(user_id,name_key,password_hash,month) "
+                         "VALUES('local','runner','test','2026-01')")
+        with closing(db.connect(path)) as conn, conn:
+            conn.execute("DELETE FROM identities")
+        with closing(db.connect(path)) as conn:
+            assert dict(conn.execute("SELECT id, signup_method FROM users WHERE id != ?", (db.owner_id(conn),))) == {
+                "external": "github", "local": "password",
+            }
 
 
 def test_analytics_refresh_protocol():
