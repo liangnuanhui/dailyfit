@@ -569,7 +569,7 @@
       bindHoverSync();
     }
 
-    for (var t = 0; t < tabDefs.length; t++) {
+    for (var tabIndex = 0; tabIndex < tabDefs.length; tabIndex++) {
       (function (def) {
         var btn = document.createElement('button');
         btn.type = 'button';
@@ -583,7 +583,7 @@
           renderActiveTab();
         });
         tabsEl.appendChild(btn);
-      })(tabDefs[t]);
+      })(tabDefs[tabIndex]);
     }
 
     renderActiveTab();

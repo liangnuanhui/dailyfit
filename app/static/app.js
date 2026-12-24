@@ -2039,7 +2039,7 @@
     d.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
         <div>
-          <h2 id="drawer-title">${escapeHtml(row.dateLabel || dateStr)}</h2>
+          <h2 id="drawer-title">${escapeHtml(fmtHeroDate(dateStr, row.dateLabel))}</h2>
           <div class="sub">${escapeHtml(settled ? t("drawer.sub", { date: dateStr }) : t("drawer.subDrag", { date: dateStr }))}</div>
         </div>
         <button class="btn ghost" type="button" data-close>${escapeHtml(t("common.close"))}</button>
