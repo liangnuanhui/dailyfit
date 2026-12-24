@@ -486,10 +486,10 @@
   }
 
   function hasQuickAuth(info) {
+    const en = isEn();
     return !!(
       (Array.isArray(info?.providers) && info.providers.length) ||
-      info?.smsEnabled ||
-      info?.xhsEnabled
+      (!en && (info?.smsEnabled || info?.xhsEnabled))
     );
   }
 
@@ -913,7 +913,63 @@
     if (footer) footer.hidden = false;
     if (ownerLogin) ownerLogin.hidden = !info.ownerLoginEnabled;
 
+    const en = isEn();
     const effectiveMode = mode === "primary" && !quick && pwEnabled ? "password-login" : mode;
+
+    const mountPasswordBlock = (register, { showBack = false, showDivider = false } = {}) => {
+      const switchHtml = open
+        ? `<div class="auth-switch" role="group" aria-label="${escapeHtml(t("login.title"))}">
+            <button type="button" data-auth-tab="password-login" aria-pressed="${!register}">${escapeHtml(t("login.tabSignIn"))}</button>
+            <button type="button" data-auth-tab="password-register" aria-pressed="${register}">${escapeHtml(t("login.tabSignUp"))}</button>
+          </div>`
+        : "";
+      root.innerHTML = `${showDivider ? `<div class="auth-divider">${escapeHtml(t("login.orUsername"))}</div>` : ""}
+        ${showBack ? `<button class="linkish auth-back" type="button" id="back-to-primary">${escapeHtml(t("login.backToPrimary"))}</button>` : ""}
+        ${switchHtml}
+        ${accountForm(nameField("", register) + (register ? newSecrets(t("id.password")) : secretField("password", t("id.password"), true)),
+                       register ? t("login.registerAndLogin") : t("login.signIn"))}
+        ${register ? "" : `<div class="auth-links">
+          <span></span>
+          <button class="linkish" type="button" id="forgot-password">${escapeHtml(t("login.forgotPassword"))}</button>
+        </div>`}
+        <p class="auth-note" id="recover-help" hidden>${escapeHtml(t("login.recoverHelp"))}</p>`;
+      $("#back-to-primary", root)?.addEventListener("click", () => {
+        renderCredentials(info, "primary");
+        $("#login-title")?.focus();
+      });
+      $$("[data-auth-tab]", root).forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const target = btn.dataset.authTab;
+          if ((target === "password-register") === register) return;
+          renderCredentials(info, target);
+          $(".account-form input", root)?.focus();
+        });
+      });
+      $("#forgot-password", root)?.addEventListener("click", () => {
+        const p = $("#recover-help", root);
+        p.hidden = !p.hidden;
+      });
+      wireForm(root, async data => {
+        await authPost(register ? "password/register" : "password/login", data);
+        if (register) {
+          await checkAuthAndLoad();
+          toast(t("login.regSuccessToast"), 6500);
+        } else location.replace("/");
+      });
+    };
+
+    // English UI: unified card with Google/GitHub on top and inline Sign in / Sign up tabs below
+    if (en) {
+      const register = effectiveMode === "password-register" && open;
+      title.textContent = open ? t("login.title") : t("login.titleSignIn");
+      title.classList.remove("visually-hidden-auth");
+      if (intro) intro.hidden = true;
+      renderLoginProviders(info, true);
+      if (pwEnabled) {
+        mountPasswordBlock(register, { showBack: false, showDivider: quick });
+      }
+      return;
+    }
 
     if (effectiveMode === "primary") {
       title.textContent = open ? t("login.title") : t("login.titleSignIn");
@@ -926,11 +982,17 @@
       if (pwEnabled) {
         root.innerHTML = `<div class="auth-secondary-entry">
           <button class="linkish" type="button" id="use-password-login">${escapeHtml(t("login.usePassword"))}</button>
+          ${open ? `<span class="auth-secondary-sep" aria-hidden="true">·</span>
+          <button class="linkish linkish-primary" type="button" id="use-password-register">${escapeHtml(t("login.usePasswordRegister"))}</button>` : ""}
         </div>`;
         $("#use-password-login", root).onclick = () => {
           renderCredentials(info, "password-login");
           $(".account-form input", root)?.focus();
         };
+        $("#use-password-register", root)?.addEventListener("click", () => {
+          renderCredentials(info, "password-register");
+          $(".account-form input", root)?.focus();
+        });
       }
       return;
     }
@@ -945,33 +1007,7 @@
     title.classList.remove("visually-hidden-auth");
     if (intro) intro.hidden = true;
     renderLoginProviders(info, false);
-    root.innerHTML = `${quick ? `<button class="linkish auth-back" type="button" id="back-to-primary">${escapeHtml(t("login.backToPrimary"))}</button>` : ""}
-      ${accountForm(nameField("", register) + (register ? newSecrets(t("id.password")) : secretField("password", t("id.password"), true)),
-                     register ? t("login.registerAndLogin") : t("login.signIn"))}
-      <div class="auth-links">
-        ${open ? `<button class="linkish" type="button" id="toggle-password-mode">${escapeHtml(register ? t("login.hasAccount") : t("login.noAccount"))}</button>` : "<span></span>"}
-        ${register ? "" : `<button class="linkish" type="button" id="forgot-password">${escapeHtml(t("login.forgotPassword"))}</button>`}
-      </div>
-      <p class="auth-note" id="recover-help" hidden>${escapeHtml(t("login.recoverHelp"))}</p>`;
-    $("#back-to-primary", root)?.addEventListener("click", () => {
-      renderCredentials(info, "primary");
-      $("#login-title")?.focus();
-    });
-    $("#toggle-password-mode", root)?.addEventListener("click", () => {
-      renderCredentials(info, register ? "password-login" : "password-register");
-      $(".account-form input", root)?.focus();
-    });
-    $("#forgot-password", root)?.addEventListener("click", () => {
-      const p = $("#recover-help", root);
-      p.hidden = !p.hidden;
-    });
-    wireForm(root, async data => {
-      await authPost(register ? "password/register" : "password/login", data);
-      if (register) {
-        await checkAuthAndLoad();
-        toast(t("login.regSuccessToast"), 6500);
-      } else location.replace("/");
-    });
+    mountPasswordBlock(register, { showBack: quick, showDivider: false });
   }
 
   function avatarImage(info) {
@@ -1162,6 +1198,16 @@
   }
 
 
+  function providerIconSvg(id) {
+    if (id === "google") {
+      return '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"/><path fill="#FBBC05" d="M5.27 14.29A7.12 7.12 0 0 1 4.9 12c0-.8.14-1.57.37-2.29V6.62H1.29A11.99 11.99 0 0 0 0 12c0 1.94.46 3.77 1.29 5.38l3.98-3.09z"/><path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/></svg>';
+    }
+    if (id === "github") {
+      return '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.1 11.1 0 0 1 5.79 0c2.21-1.49 3.18-1.18 3.18-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.07.78 2.15 0 1.55-.01 2.8-.01 3.18 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg>';
+    }
+    return "";
+  }
+
   function renderLoginProviders(authInfo, show = true) {
     stopXhsPoll();
     stopLoginSmsTimer();
@@ -1173,10 +1219,11 @@
       box.replaceChildren();
       return;
     }
+    const en = isEn();
     const list = Array.isArray(authInfo?.providers) ? authInfo.providers : [];
-    const xhs = !!authInfo?.xhsEnabled;
-    const sms = !!authInfo?.smsEnabled;
-    const smsPaused = !!authInfo?.smsPaused;
+    const xhs = !en && !!authInfo?.xhsEnabled;
+    const sms = !en && !!authInfo?.smsEnabled;
+    const smsPaused = !en && !!authInfo?.smsPaused;
     if (!list.length && !xhs && !sms && !smsPaused) {
       box.innerHTML = "";
       box.classList.remove("show");
@@ -1188,7 +1235,8 @@
       const label = name
         ? t(provider.id === "wechat" ? "login.continueWithScan" : "login.continueWith", { name })
         : provider.label || t("login.continueWithThirdParty");
-      return `<a class="btn ghost login-provider" href="${escapeHtml(provider.href || "#")}">${escapeHtml(label)}</a>`;
+      const ico = providerIconSvg(provider.id);
+      return `<a class="btn ghost login-provider" href="${escapeHtml(provider.href || "#")}">${ico ? `<span class="login-provider-ico" aria-hidden="true">${ico}</span>` : ""}<span>${escapeHtml(label)}</span></a>`;
     });
     if (xhs) {
       oauthBtns.push(`<button class="btn ghost login-provider" type="button" id="login-xhs-btn">${escapeHtml(t("login.continueWithXhs"))}</button>`);
@@ -1203,7 +1251,7 @@
       parts.push(`<div class="auth-divider">${escapeHtml(t("login.or"))}</div>`);
     }
     if (oauthBtns.length) {
-      parts.push(`<div class="login-oauth-grid">${oauthBtns.join("")}</div>`);
+      parts.push(`<div class="login-oauth-grid${en ? " is-stacked" : ""}">${oauthBtns.join("")}</div>`);
       if (xhs) parts.push(`<div id="login-xhs-panel" hidden></div>`);
     }
     box.innerHTML = parts.join("");
@@ -4940,8 +4988,8 @@
     const identities = Array.isArray(state.auth?.identities) ? state.auth.identities : [];
     const boundProviders = new Set(identities.map((i) => i.provider));
     const bindableOauth = (state.auth?.providers || []).filter((p) => !boundProviders.has(p.id));
-    const canBindXhs = !!state.auth?.xhsEnabled && !boundProviders.has("xiaohongshu");
-    const canBindSms = !!state.auth?.smsEnabled && !boundProviders.has("phone");
+    const canBindXhs = !isEn() && !!state.auth?.xhsEnabled && !boundProviders.has("xiaohongshu");
+    const canBindSms = !isEn() && !!state.auth?.smsEnabled && !boundProviders.has("phone");
 
     const identitiesHtml = identities.length
       ? identities
