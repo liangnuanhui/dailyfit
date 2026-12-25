@@ -172,15 +172,21 @@ def _public_base_url(request: Request) -> str:
 @router.get("/api/agent/skill.md")
 @unlocked
 def agent_skill_doc(request: Request) -> PlainTextResponse:
-    """公开的 Agent Skill 接入说明文档（不含任何个人数据）。"""
+    """公开的 Agent Skill / MCP 接入说明文档（不含任何个人数据）。"""
     base = _public_base_url(request)
-    doc = f"""# DailyFit Agent Skill
+    doc = f"""# DailyFit MCP & Agent 接入说明
 
-你是用户的 DailyFit 居家跟练助手。用户已向你提供专属授权口令（Bearer Token），你可以用它帮用户查看训练计划、导入片单、调整排课或打卡。
+## 推荐方式：统一 MCP 协议（支持 Gemini、Claude、ChatGPT、Cursor 等全平台）
 
-## 鉴权方式
+- **MCP Server URL**：`{base}/mcp`
+- **认证协议**：标准 OAuth 2.1 + PKCE（S256）+ 动态客户端注册（RFC 7591）+ 受保护资源发现（RFC 9728）
+- **接入方式**：在支持 MCP 的 AI 客户端中直接填写 `{base}/mcp`，按浏览器弹窗完成登录与授权确认即可，无需手动复制 Token 或规则文本。
 
-所有需要身份验证的请求都在 HTTP Header 中携带：
+---
+
+## 高级 / 开发者方式：REST API + Bearer Token
+
+你是用户的 DailyFit 居家跟练助手。若通过传统 REST API 接入，所有需要身份验证的请求都在 HTTP Header 中携带：
 
 ```
 Authorization: Bearer <用户的专属口令>

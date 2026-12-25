@@ -89,6 +89,8 @@
     bodyMetrics: null,
     coachReview: null,
     warmupCache: {},
+    mcpUrl: null,
+    mcpGrants: null,
     webhooks: null,
     apiTokens: null,
     lastSecretBanner: null,
@@ -5321,13 +5323,16 @@
   async function renderIntegrationsCard(force = false) {
     const mount = $("#account-integrations");
     if (!mount) return;
-    if (force || state.webhooks === null || state.apiTokens === null) {
+    if (force || state.mcpGrants === null || state.webhooks === null || state.apiTokens === null) {
       mount.innerHTML = `<div class="card"><h2>${escapeHtml(t("int.title"))}</h2><p class="review-empty">${escapeHtml(t("common.loading"))}</p></div>`;
       try {
-        const [whRes, tokRes] = await Promise.all([
+        const [mcpRes, whRes, tokRes] = await Promise.all([
+          api("/api/integrations/mcp/grants"),
           api("/api/integrations/webhooks"),
           api("/api/integrations/tokens"),
         ]);
+        state.mcpUrl = mcpRes.mcpUrl || `${window.location.origin || ""}/mcp`;
+        state.mcpGrants = Array.isArray(mcpRes.grants) ? mcpRes.grants : [];
         state.webhooks = Array.isArray(whRes.webhooks) ? whRes.webhooks : [];
         state.apiTokens = Array.isArray(tokRes.tokens) ? tokRes.tokens : [];
       } catch (e) {
@@ -5336,35 +5341,26 @@
       }
     }
     if (!document.contains(mount)) return;
-    const agentTokens = state.apiTokens.filter((t) => t.scope === "read_write");
-    const agentOn = agentTokens.length > 0;
-    const origin = window.location.origin || "";
-    function buildAgentPrompt(rawToken) {
-      return [
-        t("int.agentPromptHeader"),
-        "",
-        t("int.agentPromptStep1", { origin }),
-        t("int.agentPromptStep2", { token: rawToken }),
-        t("int.agentPromptStep3"),
-        "",
-        t("int.agentPromptFooter"),
-      ].join("\n");
+    const mcpUrl = state.mcpUrl || `${window.location.origin || ""}/mcp`;
+    function formatGrantTime(iso) {
+      if (!iso) return "";
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+      return d.toLocaleDateString(undefined, { year: "numeric", month: "2-digit", day: "2-digit" });
     }
-    async function createAgentToken() {
-      const res = await api("/api/integrations/tokens", {
-        method: "POST",
-        body: JSON.stringify({ name: t("int.agentTokenName"), scope: "read_write" }),
-      });
-      if (Array.isArray(res.tokens)) state.apiTokens = res.tokens;
-      if (res.token?.token) state.agentPrompt = buildAgentPrompt(res.token.token);
-      return res;
-    }
-    async function revokeTokenIds(ids) {
-      for (const id of ids) {
-        await api(`/api/integrations/tokens/${encodeURIComponent(id)}`, { method: "DELETE" });
-        state.apiTokens = state.apiTokens.filter((t) => t.id !== id);
-      }
-    }
+    const grantsHtml = state.mcpGrants.length
+      ? state.mcpGrants
+          .map(
+            (g) => `<div class="fact-row" style="gap:8px;align-items:center">
+              <div style="min-width:0">
+                <strong class="fact-name">${escapeHtml(g.clientName || g.clientId)}</strong>
+                <div style="font-size:12px;color:var(--muted);margin-top:2px">${escapeHtml(t("int.mcpGrantMeta", { scope: g.canWrite ? t("int.scopeRW") : t("int.scopeR"), date: formatGrantTime(g.lastUsedAt || g.createdAt) }))}</div>
+              </div>
+              <button class="btn ghost" type="button" data-del-grant="${escapeHtml(g.id)}">${escapeHtml(t("int.revoke"))}</button>
+            </div>`
+          )
+          .join("")
+      : `<p class="review-empty">${escapeHtml(t("int.mcpGrantsEmpty"))}</p>`;
     const banner = state.lastSecretBanner
       ? `<div style="margin:10px 0 14px;padding:12px;border-radius:10px;border:1px solid var(--acid);background:rgba(198,255,61,.08)">
           <div style="font-size:12px;font-weight:600;color:var(--acid);margin-bottom:4px">${escapeHtml(t("int.secretOnce", { title: state.lastSecretBanner.title }))}</div>
@@ -5391,50 +5387,46 @@
     const tokHtml = state.apiTokens.length
       ? state.apiTokens
           .map(
-            (t) => `<div class="fact-row" style="gap:8px;align-items:center">
+            (tok) => `<div class="fact-row" style="gap:8px;align-items:center">
               <div style="min-width:0">
-                <strong class="fact-name">${escapeHtml(t.name)}</strong>
-                <div style="font-size:12px;color:var(--muted);margin-top:2px">${escapeHtml(t("int.tokMeta", { prefix: t.prefix || "", scope: t.scope === "read_write" ? t("int.scopeRW") : t("int.scopeR") }))}</div>
+                <strong class="fact-name">${escapeHtml(tok.name)}</strong>
+                <div style="font-size:12px;color:var(--muted);margin-top:2px">${escapeHtml(t("int.tokMeta", { prefix: tok.prefix || "", scope: tok.scope === "read_write" ? t("int.scopeRW") : t("int.scopeR") }))}</div>
               </div>
-              <button class="btn ghost" type="button" data-del-tok="${escapeHtml(t.id)}">${escapeHtml(t("int.revoke"))}</button>
+              <button class="btn ghost" type="button" data-del-tok="${escapeHtml(tok.id)}">${escapeHtml(t("int.revoke"))}</button>
             </div>`
           )
           .join("")
       : `<p class="review-empty">${escapeHtml(t("int.tokEmpty"))}</p>`;
-    const promptHtml = agentOn
-      ? state.agentPrompt
-        ? `<div class="agent-prompt-box">
-            <div class="agent-prompt-top">
-              <span class="agent-prompt-label">${escapeHtml(t("int.promptLabel"))}</span>
-              <button class="btn" type="button" id="agent-copy-prompt">${escapeHtml(t("int.copyPrompt"))}</button>
-            </div>
-            <pre class="agent-prompt-text" id="agent-prompt-text">${escapeHtml(state.agentPrompt)}</pre>
-            <div class="agent-prompt-foot">
-              <span>${escapeHtml(t("int.promptFoot"))}</span>
-              <button class="btn ghost" type="button" id="agent-rotate-token">${escapeHtml(t("int.rotateToken"))}</button>
-            </div>
-          </div>`
-        : `<div class="agent-prompt-box agent-prompt-empty">
-            <div class="agent-prompt-top">
-              <span class="agent-prompt-label">${escapeHtml(t("int.emptyPromptLabel"))}</span>
-              <button class="btn" type="button" id="agent-rotate-token">${escapeHtml(t("int.rotateAndCopy"))}</button>
-            </div>
-            <p class="agent-prompt-desc">${escapeHtml(t("int.emptyPromptDesc"))}</p>
-          </div>`
-      : `<p class="agent-prompt-closed">${escapeHtml(t("int.closedDesc"))}</p>`;
     mount.innerHTML = `<div class="card">
       <div class="agent-connect-head">
         <div>
-          <h2>${escapeHtml(t("int.cardTitle"))}</h2>
-          <p>${escapeHtml(t("int.cardDesc"))}</p>
+          <h2>${escapeHtml(t("int.mcpCardTitle"))}</h2>
+          <p>${escapeHtml(t("int.mcpCardDesc"))}</p>
         </div>
-        <label class="agent-switch">
-          <span id="agent-switch-state">${escapeHtml(agentOn ? t("int.stateOn") : t("int.stateOff"))}</span>
-          <input id="agent-toggle" type="checkbox" role="switch" ${agentOn ? "checked" : ""} />
-          <span class="agent-switch-track"></span>
-        </label>
       </div>
-      ${promptHtml}
+      <div class="mcp-badges">
+        <span class="mcp-badge">Gemini Cloud MCP</span>
+        <span class="mcp-badge">Claude</span>
+        <span class="mcp-badge">ChatGPT</span>
+        <span class="mcp-badge">Cursor / VS Code</span>
+      </div>
+      <div class="mcp-url-box">
+        <div class="mcp-url-label">${escapeHtml(t("int.mcpUrlLabel"))}</div>
+        <div class="mcp-url-row">
+          <code class="mcp-url-code" id="mcp-server-url">${escapeHtml(mcpUrl)}</code>
+          <button class="btn" type="button" id="mcp-copy-url">${escapeHtml(t("int.mcpCopyUrl"))}</button>
+        </div>
+        <p class="mcp-protocol-note">${escapeHtml(t("int.mcpProtocolNote"))}</p>
+      </div>
+      <ol class="mcp-steps">
+        <li>${escapeHtml(t("int.mcpStep1"))}</li>
+        <li>${escapeHtml(t("int.mcpStep2"))}</li>
+        <li>${escapeHtml(t("int.mcpStep3"))}</li>
+      </ol>
+      <div class="mcp-grants-block">
+        <h3 class="mcp-grants-title">${escapeHtml(t("int.mcpGrantsTitle"))}</h3>
+        ${grantsHtml}
+      </div>
       <details class="agent-advanced"${state.lastSecretBanner ? " open" : ""}>
         <summary>${escapeHtml(t("int.advanced"))}</summary>
         <div class="agent-advanced-body">
@@ -5466,48 +5458,22 @@
       </details>
     </div>`;
 
-    $("#agent-toggle", mount)?.addEventListener("change", async (e) => {
-      const toggle = e.currentTarget;
-      toggle.disabled = true;
-      try {
-        const current = state.apiTokens.filter((t) => t.scope === "read_write");
-        if (toggle.checked) {
-          if (!current.length) {
-            await createAgentToken();
-            toast(t("int.enabledToast"));
-          }
-        } else {
-          state.agentPrompt = null;
-          await revokeTokenIds(current.map((t) => t.id));
-          toast(t("int.disabledToast"));
+    $("#mcp-copy-url", mount)?.addEventListener("click", async () => {
+      const ok = await copyTextToClipboard(mcpUrl);
+      toast(ok ? t("int.mcpCopiedUrl") : t("int.copyManual"));
+    });
+    $$("[data-del-grant]", mount).forEach((btn) => {
+      btn.onclick = async () => {
+        btn.disabled = true;
+        try {
+          await api(`/api/integrations/mcp/grants/${encodeURIComponent(btn.dataset.delGrant)}`, { method: "DELETE" });
+          toast(t("int.mcpGrantRevoked"));
+          await renderIntegrationsCard(true);
+        } catch (e) {
+          btn.disabled = false;
+          toast(e.message || t("int.opFailed"));
         }
-        await renderIntegrationsCard(true);
-      } catch (err) {
-        toggle.disabled = false;
-        toast(err.message || t("int.opFailed"));
-        await renderIntegrationsCard(true);
-      }
-    });
-    $("#agent-copy-prompt", mount)?.addEventListener("click", async () => {
-      const ok = await copyTextToClipboard(state.agentPrompt || "");
-      toast(ok ? t("int.copiedPrompt") : t("int.copyManual"));
-    });
-    $("#agent-rotate-token", mount)?.addEventListener("click", async () => {
-      const btn = $("#agent-rotate-token", mount);
-      if (btn) btn.disabled = true;
-      try {
-        const oldIds = state.apiTokens.filter((t) => t.scope === "read_write").map((t) => t.id);
-        state.agentPrompt = null;
-        const res = await createAgentToken();
-        const newId = res.token?.id;
-        await revokeTokenIds(oldIds.filter((id) => id !== newId));
-        toast(oldIds.length ? t("int.rotatedToast") : t("int.createdToast"));
-        await renderIntegrationsCard(true);
-      } catch (err) {
-        if (btn) btn.disabled = false;
-        toast(err.message || t("int.opFailed"));
-        await renderIntegrationsCard(true);
-      }
+      };
     });
     $("#int-copy-secret", mount)?.addEventListener("click", async () => {
       const ok = await copyTextToClipboard(state.lastSecretBanner?.value || "");

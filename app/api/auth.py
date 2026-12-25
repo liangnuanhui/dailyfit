@@ -205,7 +205,15 @@ def _check_browser(request, state):
         raise oauth.OAuthError("请在发起登录的浏览器中重新验证")
 
 
-def _external_response(session, pending, *, redirect=False):
+def _post_login_next(request: Request | None) -> str | None:
+    if request is None:
+        return None
+    from app import mcp_oauth
+    candidate = request.cookies.get(mcp_oauth.POST_LOGIN_NEXT_COOKIE)
+    return candidate if mcp_oauth.is_safe_post_login_next(candidate) else None
+
+
+def _external_response(session, pending, *, redirect=False, next_path: str | None = None):
     if pending:
         response = (RedirectResponse("/#signup", status_code=302) if redirect
                     else JSONResponse({"ok": True, "state": "authorized", "pending": True}))
@@ -213,13 +221,18 @@ def _external_response(session, pending, *, redirect=False):
         return response
     headers = {"Set-Cookie": _set_cookie_header(session)}
     if redirect:
-        return RedirectResponse("/", status_code=302, headers=headers)
+        target = next_path or "/"
+        response = RedirectResponse(target, status_code=302, headers=headers)
+        if next_path:
+            from app import mcp_oauth
+            response.delete_cookie(mcp_oauth.POST_LOGIN_NEXT_COOKIE, path="/")
+        return response
     return JSONResponse({"ok": True, "state": "authorized", **auth.auth_status(session)}, headers=headers)
 
 
 def _finish_oauth(
     provider: str, ident: dict, *, bind_user_id=None, expected_session_hash=None,
-    current_token=None, redirect=True, utm_source=None,
+    current_token=None, redirect=True, utm_source=None, next_path: str | None = None,
 ) -> Response:
     conn = db.connect(models.DB_PATH)
     try:
@@ -245,7 +258,7 @@ def _finish_oauth(
                                              utm_source=utm_source)
     finally:
         conn.close()
-    return _external_response(*result, redirect=redirect)
+    return _external_response(*result, redirect=redirect, next_path=next_path)
 
 
 # ---------------------------------------------------------------------------
@@ -289,7 +302,7 @@ def oauth_google_callback(
     return _finish_oauth(
         oauth.PROVIDER, ident,
         bind_user_id=bind_uid, expected_session_hash=shash, current_token=current_token,
-        utm_source=_utm_from_request(request),
+        utm_source=_utm_from_request(request), next_path=_post_login_next(request),
     )
 
 
@@ -334,7 +347,7 @@ def oauth_github_callback(
     return _finish_oauth(
         oauth_github.PROVIDER, ident,
         bind_user_id=bind_uid, expected_session_hash=shash, current_token=current_token,
-        utm_source=_utm_from_request(request),
+        utm_source=_utm_from_request(request), next_path=_post_login_next(request),
     )
 
 
@@ -376,7 +389,7 @@ def oauth_wechat_callback(
     return _finish_oauth(
         oauth_wechat.PROVIDER, ident,
         bind_user_id=bind_uid, expected_session_hash=shash, current_token=current_token,
-        utm_source=_utm_from_request(request),
+        utm_source=_utm_from_request(request), next_path=_post_login_next(request),
     )
 
 

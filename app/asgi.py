@@ -242,7 +242,7 @@ async def _unhandled(request: Request, exc: Exception) -> Response:
 # 一个叫 `api/state` 的文件，而不是进 router。spec §5 第 4 行、§15。
 
 from app.api import auth as auth_routes  # noqa: E402
-from app.api import accounts, days, exercises, integrations, library, metrics, plan, starters, state  # noqa: E402
+from app.api import accounts, days, exercises, integrations, library, mcp, metrics, plan, starters, state  # noqa: E402
 
 app.include_router(auth_routes.router)
 app.include_router(accounts.router)
@@ -255,6 +255,7 @@ app.include_router(starters.public_router)
 app.include_router(starters.authed_router)
 app.include_router(exercises.router)
 app.include_router(integrations.router)
+app.include_router(mcp.router)
 
 
 # ---------------------------------------------------------------------------
