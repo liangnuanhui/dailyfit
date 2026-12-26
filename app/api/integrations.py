@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from app import db, models
+from app import db, mcp_oauth, models
 from app.api.deps import bearer_token_from, require_auth, store_guard, unlocked
 from app.coach import generate_weekly_review
 from app.exercises import recommend_for_muscles
@@ -26,6 +26,7 @@ from app.webhooks import (
     delete_webhook,
     list_api_tokens,
     list_webhooks,
+    rename_api_token,
     resolve_api_token,
     revoke_api_token,
 )
@@ -48,6 +49,12 @@ class ApiTokenCreateIn(BaseModel):
 
     name: str = Field(..., min_length=1, max_length=64)
     scope: str = Field(default="read")
+
+
+class ConnectionNameIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=64)
 
 
 class PreviewRestIn(BaseModel):
@@ -147,6 +154,32 @@ def post_token(
     with contextlib.closing(db.connect(Path(models.DB_PATH))) as conn:
         created = create_api_token(conn, user_id, name=body.name, scope=body.scope)
         return {"token": created, "tokens": list_api_tokens(conn, user_id)}
+
+
+@router.patch("/api/integrations/tokens/{token_id}")
+@store_guard
+def patch_token(
+    token_id: str,
+    body: ConnectionNameIn,
+    user_id: str = Depends(require_auth),
+) -> dict[str, Any]:
+    with contextlib.closing(db.connect(Path(models.DB_PATH))) as conn:
+        if not rename_api_token(conn, user_id, token_id, body.name):
+            raise HTTPException(status_code=404, detail="API Token 不存在或已吊销")
+        return {"tokens": list_api_tokens(conn, user_id)}
+
+
+@router.patch("/api/integrations/mcp/grants/{grant_id}")
+@store_guard
+def patch_mcp_grant(
+    grant_id: str,
+    body: ConnectionNameIn,
+    user_id: str = Depends(require_auth),
+) -> dict[str, Any]:
+    with contextlib.closing(db.connect(Path(models.DB_PATH))) as conn:
+        if not mcp_oauth.rename_user_grant(conn, user_id, grant_id, body.name):
+            raise HTTPException(status_code=404, detail="MCP 授权不存在或已撤销")
+        return {"grants": mcp_oauth.list_user_grants(conn, user_id)}
 
 
 @router.delete("/api/integrations/tokens/{token_id}")

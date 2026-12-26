@@ -94,7 +94,6 @@
     webhooks: null,
     apiTokens: null,
     lastSecretBanner: null,
-    agentPrompt: null,
   };
 
   const DEFAULT_MODULES = {
@@ -1333,10 +1332,11 @@
       state.data = data;
       state.bodyMetrics = null;
       state.coachReview = null;
+      state.mcpGrants = null;
+      state.mcpUrl = null;
       state.webhooks = null;
       state.apiTokens = null;
       state.lastSecretBanner = null;
-      state.agentPrompt = null;
       showLogin(false);
       syncCalToToday();
       render();
@@ -1356,10 +1356,11 @@
     state.data = null;
     state.bodyMetrics = null;
     state.coachReview = null;
+    state.mcpGrants = null;
+    state.mcpUrl = null;
     state.webhooks = null;
     state.apiTokens = null;
     state.lastSecretBanner = null;
-    state.agentPrompt = null;
     $("#demo-banner")?.classList.remove("show");
     window.DailyFitTimer?.setVisible(false);
     clearDemoEntryUrl();
@@ -5184,7 +5185,7 @@
         toast(e.message);
       }
     });
-    renderIntegrationsCard();
+    renderIntegrationsCard(true);
   }
 
   async function renderTodayWarmupCard(row, isRest, mains) {
@@ -5323,44 +5324,67 @@
   async function renderIntegrationsCard(force = false) {
     const mount = $("#account-integrations");
     if (!mount) return;
+    const developerOpen = $("#assistant-developer-settings", mount)?.open || state.lastSecretBanner;
     if (force || state.mcpGrants === null || state.webhooks === null || state.apiTokens === null) {
-      mount.innerHTML = `<div class="card"><h2>${escapeHtml(t("int.title"))}</h2><p class="review-empty">${escapeHtml(t("common.loading"))}</p></div>`;
+      mount.innerHTML = `<div class="card"><h2>${escapeHtml(t("int.mcpCardTitle"))}</h2><p class="review-empty">${escapeHtml(t("common.loading"))}</p></div>`;
       try {
         const [mcpRes, whRes, tokRes] = await Promise.all([
           api("/api/integrations/mcp/grants"),
           api("/api/integrations/webhooks"),
           api("/api/integrations/tokens"),
         ]);
+        if (!document.contains(mount)) return;
         state.mcpUrl = mcpRes.mcpUrl || `${window.location.origin || ""}/mcp`;
         state.mcpGrants = Array.isArray(mcpRes.grants) ? mcpRes.grants : [];
         state.webhooks = Array.isArray(whRes.webhooks) ? whRes.webhooks : [];
         state.apiTokens = Array.isArray(tokRes.tokens) ? tokRes.tokens : [];
       } catch (e) {
-        mount.innerHTML = `<div class="card"><h2>${escapeHtml(t("int.title"))}</h2><p class="review-empty">${escapeHtml(e.message)}</p></div>`;
+        mount.innerHTML = `<div class="card"><h2>${escapeHtml(t("int.mcpCardTitle"))}</h2><p class="review-empty">${escapeHtml(e.message)}</p></div>`;
         return;
       }
     }
     if (!document.contains(mount)) return;
     const mcpUrl = state.mcpUrl || `${window.location.origin || ""}/mcp`;
-    function formatGrantTime(iso) {
-      if (!iso) return "";
-      const d = new Date(iso);
-      if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
-      return d.toLocaleDateString(undefined, { year: "numeric", month: "2-digit", day: "2-digit" });
-    }
-    const grantsHtml = state.mcpGrants.length
-      ? state.mcpGrants
-          .map(
-            (g) => `<div class="fact-row" style="gap:8px;align-items:center">
-              <div style="min-width:0">
-                <strong class="fact-name">${escapeHtml(g.clientName || g.clientId)}</strong>
-                <div style="font-size:12px;color:var(--muted);margin-top:2px">${escapeHtml(t("int.mcpGrantMeta", { scope: g.canWrite ? t("int.scopeRW") : t("int.scopeR"), date: formatGrantTime(g.lastUsedAt || g.createdAt) }))}</div>
-              </div>
-              <button class="btn ghost" type="button" data-del-grant="${escapeHtml(g.id)}">${escapeHtml(t("int.revoke"))}</button>
-            </div>`
-          )
-          .join("")
-      : `<p class="review-empty">${escapeHtml(t("int.mcpGrantsEmpty"))}</p>`;
+    const connections = [
+      ...state.mcpGrants.map((grant) => ({
+        ...grant,
+        path: `/api/integrations/mcp/grants/${encodeURIComponent(grant.id)}`,
+        name: grant.clientName || grant.clientId,
+        method: t("int.connectionStandard"),
+      })),
+      ...state.apiTokens.map((token) => ({
+        ...token,
+        path: `/api/integrations/tokens/${encodeURIComponent(token.id)}`,
+        canWrite: token.scope === "read_write",
+        method: t("int.connectionKey"),
+      })),
+    ].sort((a, b) => Date.parse(b.lastUsedAt || b.createdAt) - Date.parse(a.lastUsedAt || a.createdAt));
+    const connectionRows = connections.map((connection, index) => {
+      const lastUsed = new Date(connection.lastUsedAt || "");
+      const usage = Number.isNaN(lastUsed.getTime())
+        ? t("int.connectionUnused")
+        : t("int.connectionUsed", { date: lastUsed.toLocaleString(currentLang(), {
+          dateStyle: "medium", timeStyle: "short",
+        }) });
+      const permission = t(connection.canWrite ? "int.scopeRW" : "int.scopeR");
+      return `<li class="assistant-connection" data-connection="${index}">
+        <div class="assistant-connection-row">
+          <div class="assistant-connection-info">
+            <strong>${escapeHtml(connection.name)}</strong>
+            <div class="assistant-secondary">${escapeHtml(connection.method)} · ${escapeHtml(permission)} · ${escapeHtml(usage)}</div>
+          </div>
+          <div class="assistant-actions">
+            <button class="btn ghost" type="button" data-rename aria-expanded="false" aria-controls="assistant-name-${index}">${escapeHtml(t("int.connectionRename"))}</button>
+            <button class="btn ghost" type="button" data-disconnect>${escapeHtml(t("int.connectionDisconnect"))}</button>
+          </div>
+        </div>
+        <form class="assistant-name-form" id="assistant-name-${index}" hidden>
+          <input name="name" aria-label="${escapeHtml(t("int.connectionName"))}" maxlength="64" required value="${escapeHtml(connection.name)}" />
+          <button class="btn" type="submit">${escapeHtml(t("common.save"))}</button>
+          <button class="btn ghost" type="button" data-cancel-rename>${escapeHtml(t("common.cancel"))}</button>
+        </form>
+      </li>`;
+    }).join("");
     const banner = state.lastSecretBanner
       ? `<div style="margin:10px 0 14px;padding:12px;border-radius:10px;border:1px solid var(--acid);background:rgba(198,255,61,.08)">
           <div style="font-size:12px;font-weight:600;color:var(--acid);margin-bottom:4px">${escapeHtml(t("int.secretOnce", { title: state.lastSecretBanner.title }))}</div>
@@ -5384,19 +5408,6 @@
           )
           .join("")
       : `<p class="review-empty">${escapeHtml(t("int.whEmpty"))}</p>`;
-    const tokHtml = state.apiTokens.length
-      ? state.apiTokens
-          .map(
-            (tok) => `<div class="fact-row" style="gap:8px;align-items:center">
-              <div style="min-width:0">
-                <strong class="fact-name">${escapeHtml(tok.name)}</strong>
-                <div style="font-size:12px;color:var(--muted);margin-top:2px">${escapeHtml(t("int.tokMeta", { prefix: tok.prefix || "", scope: tok.scope === "read_write" ? t("int.scopeRW") : t("int.scopeR") }))}</div>
-              </div>
-              <button class="btn ghost" type="button" data-del-tok="${escapeHtml(tok.id)}">${escapeHtml(t("int.revoke"))}</button>
-            </div>`
-          )
-          .join("")
-      : `<p class="review-empty">${escapeHtml(t("int.tokEmpty"))}</p>`;
     mount.innerHTML = `<div class="card">
       <div class="agent-connect-head">
         <div>
@@ -5404,36 +5415,27 @@
           <p>${escapeHtml(t("int.mcpCardDesc"))}</p>
         </div>
       </div>
-      <div class="mcp-badges">
-        <span class="mcp-badge">Gemini Cloud MCP</span>
-        <span class="mcp-badge">Claude</span>
-        <span class="mcp-badge">ChatGPT</span>
-        <span class="mcp-badge">Cursor / VS Code</span>
+      <div class="assistant-actions assistant-connect-actions">
+        <button class="btn" type="button" id="assistant-copy-instructions">${escapeHtml(t("int.connectionCopy"))}</button>
+        <button class="btn ghost" type="button" id="mcp-copy-url">${escapeHtml(t("int.mcpCopyUrl"))}</button>
       </div>
-      <div class="mcp-url-box">
-        <div class="mcp-url-label">${escapeHtml(t("int.mcpUrlLabel"))}</div>
-        <div class="mcp-url-row">
-          <code class="mcp-url-code" id="mcp-server-url">${escapeHtml(mcpUrl)}</code>
-          <button class="btn" type="button" id="mcp-copy-url">${escapeHtml(t("int.mcpCopyUrl"))}</button>
-        </div>
-        <p class="mcp-protocol-note">${escapeHtml(t("int.mcpProtocolNote"))}</p>
-      </div>
-      <ol class="mcp-steps">
-        <li>${escapeHtml(t("int.mcpStep1"))}</li>
-        <li>${escapeHtml(t("int.mcpStep2"))}</li>
-        <li>${escapeHtml(t("int.mcpStep3"))}</li>
-      </ol>
-      <div class="mcp-grants-block">
-        <h3 class="mcp-grants-title">${escapeHtml(t("int.mcpGrantsTitle"))}</h3>
-        ${grantsHtml}
-      </div>
-      <details class="agent-advanced"${state.lastSecretBanner ? " open" : ""}>
+      <p class="assistant-secondary assistant-platforms">${escapeHtml(t("int.connectionPlatforms"))}</p>
+      <section class="mcp-grants-block" aria-labelledby="assistant-connections-heading">
+        <h3 class="mcp-grants-title" id="assistant-connections-heading">${escapeHtml(t("int.connectionsTitle", { count: connections.length }))}</h3>
+        ${connections.length ? `<ul class="assistant-connections">${connectionRows}</ul>` : `<p class="review-empty">${escapeHtml(t("int.mcpGrantsEmpty"))}</p>`}
+      </section>
+      <details class="agent-advanced" id="assistant-developer-settings"${developerOpen ? " open" : ""}>
         <summary>${escapeHtml(t("int.advanced"))}</summary>
         <div class="agent-advanced-body">
           <div class="agent-advanced-block">
+            <h3>${escapeHtml(t("int.mcpUrlLabel"))}</h3>
+            <code class="mcp-url-code" id="mcp-server-url">${escapeHtml(mcpUrl)}</code>
+            <p class="mcp-protocol-note">${escapeHtml(t("int.mcpProtocolNote"))}</p>
+          </div>
+          ${banner}
+          <div class="agent-advanced-block">
             <h3>${escapeHtml(t("int.whTitle"))}</h3>
             <p class="agent-advanced-desc">${escapeHtml(t("int.whDesc"))}</p>
-            ${banner}
             ${whHtml}
             <form id="wh-create-form" style="margin-top:10px;display:grid;gap:8px">
               <input id="wh-url-input" type="url" placeholder="https://example.com/hook" required />
@@ -5448,7 +5450,7 @@
           <div class="agent-advanced-block">
             <h3>${escapeHtml(t("int.tokTitle"))}</h3>
             <p class="agent-advanced-desc">${escapeHtml(t("int.tokDesc"))}</p>
-            ${tokHtml}
+            <p class="agent-advanced-desc">${escapeHtml(t("int.tokDesc"))}</p>
             <form id="tok-create-form" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
               <input id="tok-name-input" type="text" placeholder="${escapeHtml(t("int.tokNamePh"))}" maxlength="60" required style="flex:1;min-width:180px" />
               <button class="btn" type="submit">${escapeHtml(t("int.tokCreate"))}</button>
@@ -5458,20 +5460,56 @@
       </details>
     </div>`;
 
-    $("#mcp-copy-url", mount)?.addEventListener("click", async () => {
-      const ok = await copyTextToClipboard(mcpUrl);
-      toast(ok ? t("int.mcpCopiedUrl") : t("int.copyManual"));
-    });
-    $$("[data-del-grant]", mount).forEach((btn) => {
-      btn.onclick = async () => {
-        btn.disabled = true;
+    async function copyConnectionText(text, message) {
+      if (await copyTextToClipboard(text)) toast(message);
+      else window.prompt(t("int.copyManualShort"), text);
+    }
+    $("#assistant-copy-instructions", mount).onclick = () =>
+      copyConnectionText(t("int.connectionInstruction", { url: mcpUrl }), t("int.connectionCopied"));
+    $("#mcp-copy-url", mount).onclick = () => copyConnectionText(mcpUrl, t("int.mcpCopiedUrl"));
+    $$("[data-connection]", mount).forEach((row) => {
+      const connection = connections[Number(row.dataset.connection)];
+      const form = $(".assistant-name-form", row);
+      const input = form.elements.name;
+      const rename = $("[data-rename]", row);
+      const disconnect = $("[data-disconnect]", row);
+      rename.onclick = () => {
+        form.hidden = false;
+        rename.setAttribute("aria-expanded", "true");
+        input.focus();
+        input.select();
+      };
+      $("[data-cancel-rename]", row).onclick = () => {
+        form.reset();
+        form.hidden = true;
+        rename.setAttribute("aria-expanded", "false");
+        rename.focus();
+      };
+      async function updateConnection(method, body, message) {
+        const controls = $$("button, input", row);
+        controls.forEach((control) => { control.disabled = true; });
         try {
-          await api(`/api/integrations/mcp/grants/${encodeURIComponent(btn.dataset.delGrant)}`, { method: "DELETE" });
-          toast(t("int.mcpGrantRevoked"));
+          await api(connection.path, { method, body });
+          toast(message);
           await renderIntegrationsCard(true);
         } catch (e) {
-          btn.disabled = false;
+          controls.forEach((control) => { control.disabled = false; });
           toast(e.message || t("int.opFailed"));
+        }
+      }
+      form.onsubmit = (event) => {
+        event.preventDefault();
+        const name = input.value.trim();
+        if (!name) {
+          input.value = "";
+          input.reportValidity();
+          return;
+        }
+        updateConnection("PATCH", JSON.stringify({ name }), t("int.connectionRenamed"));
+      };
+      disconnect.onclick = () => {
+        if (window.confirm(t("int.connectionConfirm", { name: connection.name }))) {
+          updateConnection("DELETE", undefined, t("int.connectionDisconnected"));
         }
       };
     });
@@ -5489,19 +5527,6 @@
         try {
           await api(`/api/integrations/webhooks/${encodeURIComponent(btn.dataset.delWh)}`, { method: "DELETE" });
           toast(t("int.whDeleted"));
-          await renderIntegrationsCard(true);
-        } catch (e) {
-          btn.disabled = false;
-          toast(e.message);
-        }
-      };
-    });
-    $$("[data-del-tok]", mount).forEach((btn) => {
-      btn.onclick = async () => {
-        btn.disabled = true;
-        try {
-          await api(`/api/integrations/tokens/${encodeURIComponent(btn.dataset.delTok)}`, { method: "DELETE" });
-          toast(t("int.tokRevoked"));
           await renderIntegrationsCard(true);
         } catch (e) {
           btn.disabled = false;

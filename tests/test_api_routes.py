@@ -167,6 +167,7 @@ SPEC_TABLE: dict[tuple[str, str], str] = {
     ("GET", "/api/integrations/tokens"): FULL,
     ("POST", "/api/integrations/tokens"): FULL,
     ("DELETE", "/api/integrations/tokens/{token_id}"): FULL,
+    ("PATCH", "/api/integrations/tokens/{token_id}"): FULL,
     ("GET", "/api/agent/today"): FREE,
     ("GET", "/api/agent/summary"): FREE,
     ("GET", "/api/agent/skill.md"): FREE,
@@ -186,6 +187,7 @@ SPEC_TABLE: dict[tuple[str, str], str] = {
     ("DELETE", "/mcp"): FREE,
     ("GET", "/api/integrations/mcp/grants"): FULL,
     ("DELETE", "/api/integrations/mcp/grants/{grant_id}"): FULL,
+    ("PATCH", "/api/integrations/mcp/grants/{grant_id}"): FULL,
 }
 
 # fastapi 自己注册的四条文档路由，不是我们的路由，不在表里。

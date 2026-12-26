@@ -268,11 +268,17 @@ LEAK_TABLE: dict[tuple[str, str], list[Probe]] = {
         Probe("创建令牌", "POST", "/api/integrations/tokens", {"name": "test"})],
     ("DELETE", "/api/integrations/tokens/{token_id}"): [
         Probe("吊销令牌", "DELETE", lambda _: f"/api/integrations/tokens/{_new_token()['id']}")],
+    ("PATCH", "/api/integrations/tokens/{token_id}"): [
+        Probe("重命名令牌", "PATCH", lambda _: f"/api/integrations/tokens/{_new_token()['id']}",
+              {"name": "Renamed assistant"})],
     ("GET", "/api/integrations/mcp/grants"): [
         Probe("查询 MCP 授权", "GET", "/api/integrations/mcp/grants")],
     ("DELETE", "/api/integrations/mcp/grants/{grant_id}"): [
         Probe("吊销不存在的 MCP 授权", "DELETE", "/api/integrations/mcp/grants/nonexistent",
               status=404)],
+    ("PATCH", "/api/integrations/mcp/grants/{grant_id}"): [
+        Probe("重命名不存在的 MCP 授权", "PATCH", "/api/integrations/mcp/grants/nonexistent",
+              {"name": "Renamed assistant"}, status=404)],
     ("GET", "/.well-known/oauth-protected-resource"): [
         Probe("OAuth 受保护资源元数据", "GET", "/.well-known/oauth-protected-resource")],
     ("GET", "/.well-known/oauth-protected-resource/mcp"): [

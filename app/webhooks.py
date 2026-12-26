@@ -308,6 +308,16 @@ def list_api_tokens(conn: sqlite3.Connection, user_id: str) -> list[dict[str, An
     ]
 
 
+def rename_api_token(conn: sqlite3.Connection, user_id: str, token_id: str, name: str) -> bool:
+    ensure_integration_tables(conn)
+    with conn:
+        cur = conn.execute(
+            "UPDATE api_tokens SET name = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
+            (name, token_id, user_id),
+        )
+    return cur.rowcount > 0
+
+
 def revoke_api_token(conn: sqlite3.Connection, user_id: str, token_id: str) -> bool:
     ensure_integration_tables(conn)
     now = _utc_now_iso()

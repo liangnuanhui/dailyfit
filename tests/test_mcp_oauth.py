@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlunsplit
 
-from app import db, mcp_oauth, mcp_server, models
+from app import db, mcp_oauth, mcp_server, models, webhooks
 
 TEST_BASE = urlunsplit(("http", "localhost:8000", "", "", ""))
 TEST_REDIRECT = urlunsplit(("http", "localhost:4321", "/callback", "", ""))
@@ -340,3 +340,54 @@ def test_http_mcp_oauth_end_to_end():
         # 5. Grants API
         status, grants_resp = srv.request("GET", "/api/integrations/mcp/grants")
         assert status == 200 and grants_resp["mcpUrl"] == f"{TEST_BASE}/mcp"
+
+        # Both connection types remain usable after renaming and can be revoked independently.
+        user_id = models.owner_user_id()
+        with contextlib.closing(db.connect(models.DB_PATH)) as conn:
+            code = mcp_oauth.create_authorization_code(
+                conn,
+                client_id=reg["client_id"],
+                user_id=user_id,
+                redirect_uri=TEST_REDIRECT,
+                scope=mcp_oauth.SCOPE_READ,
+                code_challenge=challenge,
+            )
+            legacy = webhooks.create_api_token(conn, user_id, name="AI Assistant", scope="read_write")
+            assert not webhooks.rename_api_token(conn, "other-user", legacy["id"], "Other name")
+
+        status, tokens = srv.post("/oauth/token", {
+            "grant_type": "authorization_code",
+            "code": code,
+            "client_id": reg["client_id"],
+            "redirect_uri": TEST_REDIRECT,
+            "code_verifier": verifier,
+        })
+        assert status == 200
+        grant = srv.request("GET", "/api/integrations/mcp/grants")[1]["grants"][0]
+        with contextlib.closing(db.connect(models.DB_PATH)) as conn:
+            assert not mcp_oauth.rename_user_grant(conn, "other-user", grant["id"], "Other name")
+
+        connections = [
+            (f"/api/integrations/tokens/{legacy['id']}", legacy["token"], "tokens", "name", "read_write"),
+            (
+                f"/api/integrations/mcp/grants/{grant['id']}",
+                tokens["access_token"],
+                "grants",
+                "clientName",
+                mcp_oauth.SCOPE_READ,
+            ),
+        ]
+        ping = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+        for path, credential, key, label, scope in connections:
+            headers = {"Authorization": f"Bearer {credential}"}
+            assert srv.request("PATCH", path, {"name": "   "})[0] == 400
+            assert srv.request("PATCH", path, {"name": "x" * 65})[0] == 400
+            status, renamed = srv.request("PATCH", path, {"name": "  My assistant  "})
+            assert status == 200
+            row = renamed[key][0]
+            assert row[label] == "My assistant" and row["scope"] == scope
+            assert "token" not in row and "access_token" not in row
+            assert srv.request("POST", "/mcp", ping, headers=headers)[0] == 200
+            assert srv.request("DELETE", path)[0] == 200
+            assert srv.request("PATCH", path, {"name": "Revoked"})[0] == 404
+            assert srv.request("POST", "/mcp", ping, headers=headers)[0] == 401

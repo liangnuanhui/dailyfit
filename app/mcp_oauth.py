@@ -790,6 +790,19 @@ def list_user_grants(conn: sqlite3.Connection, user_id: str) -> list[dict[str, A
     ]
 
 
+def rename_user_grant(conn: sqlite3.Connection, user_id: str, grant_id: str, name: str) -> bool:
+    ensure_mcp_oauth_tables(conn)
+    with conn:
+        cur = conn.execute(
+            """
+            UPDATE mcp_oauth_grants SET client_name = ?
+            WHERE grant_id = ? AND user_id = ? AND revoked_at IS NULL
+            """,
+            (name, grant_id, user_id),
+        )
+    return cur.rowcount > 0
+
+
 def revoke_user_grant(conn: sqlite3.Connection, user_id: str, grant_id: str) -> bool:
     ensure_mcp_oauth_tables(conn)
     now_iso = _now_iso()
