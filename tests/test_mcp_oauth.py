@@ -306,6 +306,18 @@ def test_http_mcp_oauth_end_to_end():
         www_auth = {k.lower(): v for k, v in headers.items()}.get("www-authenticate", "")
         assert "resource_metadata=" in www_auth
 
+        # Muse registers its hosted callback before the user can sign in.
+        for host in ("agent.meta.ai", "muse.ai"):
+            callback = urlunsplit(("https", host, "/api/hatch/oauth/callback", "", ""))
+            status, client = srv.request("POST", "/oauth/register", {
+                "client_name": "Muse",
+                "redirect_uris": [callback],
+                "scope": "dailyfit:read dailyfit:write",
+            })
+            assert status == 201 and client["redirect_uris"] == [callback]
+            assert not mcp_oauth.is_redirect_uri_allowed(callback + "/other")
+            assert not mcp_oauth.is_redirect_uri_allowed(callback + "?next=other")
+
         # 3. Dynamic Client Registration
         status, reg = srv.request(
             "POST",

@@ -39,6 +39,11 @@ REDIRECT_PREFIXES_ENV = "FORGEBOARD_MCP_OAUTH_REDIRECT_PREFIXES"
 CSRF_COOKIE_NAME = "fb_mcp_csrf"
 POST_LOGIN_NEXT_COOKIE = "fb_post_login_next"
 
+MUSE_REDIRECT_URIS = frozenset({
+    "https://agent.meta.ai/api/hatch/oauth/callback",
+    "https://muse.ai/api/hatch/oauth/callback",
+})
+
 DEFAULT_REDIRECT_PREFIXES = (
     # Google / Gemini Cloud MCP
     "https://oauth-redirect.googleusercontent.com/",
@@ -169,6 +174,8 @@ def is_redirect_uri_allowed(uri: str) -> bool:
         return False
     if parsed.scheme in ("http", "https") and not parsed.netloc:
         return False
+    if cleaned in MUSE_REDIRECT_URIS:
+        return True
     return any(cleaned.startswith(prefix) for prefix in allowed_redirect_prefixes())
 
 
