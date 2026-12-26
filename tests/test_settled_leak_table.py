@@ -267,6 +267,40 @@ LEAK_TABLE: dict[tuple[str, str], list[Probe]] = {
         Probe("创建令牌", "POST", "/api/integrations/tokens", {"name": "test"})],
     ("DELETE", "/api/integrations/tokens/{token_id}"): [
         Probe("吊销令牌", "DELETE", lambda _: f"/api/integrations/tokens/{_new_token()['id']}")],
+    ("GET", "/api/integrations/mcp/grants"): [
+        Probe("查询 MCP 授权", "GET", "/api/integrations/mcp/grants")],
+    ("DELETE", "/api/integrations/mcp/grants/{grant_id}"): [
+        Probe("吊销不存在的 MCP 授权", "DELETE", "/api/integrations/mcp/grants/nonexistent",
+              status=404)],
+    ("GET", "/.well-known/oauth-protected-resource"): [
+        Probe("OAuth 受保护资源元数据", "GET", "/.well-known/oauth-protected-resource")],
+    ("GET", "/.well-known/oauth-protected-resource/mcp"): [
+        Probe("MCP 资源元数据", "GET", "/.well-known/oauth-protected-resource/mcp")],
+    ("GET", "/.well-known/oauth-authorization-server"): [
+        Probe("OAuth 授权服务器元数据", "GET", "/.well-known/oauth-authorization-server")],
+    ("GET", "/.well-known/openid-configuration"): [
+        Probe("OIDC 发现元数据", "GET", "/.well-known/openid-configuration")],
+    ("POST", "/oauth/register"): [
+        Probe("OAuth 动态客户端注册", "POST", "/oauth/register",
+              {"client_name": "Probe MCP", "redirect_uris": ["https://example.com/cb"]},
+              status=201)],
+    ("GET", "/oauth/authorize"): [
+        Probe("OAuth 授权页缺少参数", "GET", "/oauth/authorize", status=400)],
+    ("POST", "/oauth/authorize"): [
+        Probe("OAuth 授权提交缺少 CSRF", "POST", "/oauth/authorize", {}, status=400)],
+    ("POST", "/oauth/token"): [
+        Probe("OAuth 令牌端点非法 grant_type", "POST", "/oauth/token",
+              {"grant_type": "invalid"}, status=400)],
+    ("POST", "/oauth/revoke"): [
+        Probe("OAuth 吊销令牌", "POST", "/oauth/revoke", {"token": "nonexistent"})],
+    ("GET", "/mcp"): [
+        Probe("MCP GET 端点", "GET", "/mcp", headers=_agent_headers, status=405)],
+    ("DELETE", "/mcp"): [
+        Probe("MCP DELETE 端点", "DELETE", "/mcp", headers=_agent_headers, status=204)],
+    ("POST", "/mcp"): [
+        Probe("MCP 工具列表", "POST", "/mcp",
+              {"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+              headers=_agent_headers)],
     ("GET", "/api/agent/today"): [
         Probe("今日训练", "GET", "/api/agent/today", headers=_agent_headers)],
     ("GET", "/api/agent/summary"): [

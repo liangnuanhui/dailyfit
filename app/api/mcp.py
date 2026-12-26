@@ -72,11 +72,11 @@ def _account_display_label(conn, user_id: str) -> str:
         row = accounts.profile(conn, user_id)
         if row and row[0]:
             return str(row[0])
-    user = conn.execute("SELECT email, name FROM users WHERE id = ?", (user_id,)).fetchone()
+    user = conn.execute("SELECT email, display_name FROM users WHERE id = ?", (user_id,)).fetchone()
     if user:
-        email, name = user[0], user[1]
-        if name:
-            return str(name)
+        email, display_name = user[0], user[1]
+        if display_name:
+            return str(display_name)
         if email:
             return str(email)
     return "Owner" if user_id == models.owner_user_id() else user_id[:12]
