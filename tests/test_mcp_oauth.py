@@ -316,6 +316,36 @@ def test_mcp_jsonrpc_tools_and_scope_enforcement():
             models.DB_PATH, models.STORE_PATH = old_db, old_store
 
 
+def test_gemini_connected_apps_registers_all_six_redirects_together():
+    from tests.boot import Boot
+
+    callbacks = [
+        f"https://oauth-redirect{suffix}.googleusercontent.com/{route}/user_bound_custom-mcp-example"
+        for suffix in ("", "-sandbox", "-test")
+        for route in ("r", "a")
+    ]
+    with Boot() as srv:
+        status, client = srv.post("/oauth/register", {"redirect_uris": callbacks})
+        assert status == 201, client
+        assert client["redirect_uris"] == callbacks
+        _, challenge = _pkce_pair()
+        for callback in callbacks:
+            query = (
+                f"client_id={client['client_id']}&redirect_uri={callback}"
+                f"&response_type=code&code_challenge={challenge}&code_challenge_method=S256"
+            )
+            assert srv.raw("GET", f"/oauth/authorize?{query}")[0] == 200
+
+        for invalid in (
+            callbacks[2].replace("https:", "http:"),
+            callbacks[3].replace(".com/", ".com.example.org/"),
+            callbacks[4].replace("/r/", "/other/"),
+            callbacks[5] + "#fragment",
+        ):
+            status, error = srv.post("/oauth/register", {"redirect_uris": [callbacks[0], invalid]})
+            assert status == 400 and error["error"] == "invalid_redirect_uri"
+
+
 def test_http_mcp_oauth_end_to_end():
     """Full FastAPI + uvicorn end-to-end test (skips cleanly if fastapi isn't installed)."""
     try:

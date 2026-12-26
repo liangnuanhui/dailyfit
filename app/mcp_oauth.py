@@ -47,6 +47,12 @@ MUSE_REDIRECT_URIS = frozenset({
 DEFAULT_REDIRECT_PREFIXES = (
     # Google / Gemini Cloud MCP
     "https://oauth-redirect.googleusercontent.com/",
+    # Connected Apps registers callbacks across environments in one request.
+    # https://developers.google.com/connected-apps/mcp/oauth
+    "https://oauth-redirect-sandbox.googleusercontent.com/r/",
+    "https://oauth-redirect-sandbox.googleusercontent.com/a/",
+    "https://oauth-redirect-test.googleusercontent.com/r/",
+    "https://oauth-redirect-test.googleusercontent.com/a/",
     "https://vertexaisearch.cloud.google.com/oauth-redirect",
     "https://gemini.google.com/",
     "https://generativelanguage.googleapis.com/",
