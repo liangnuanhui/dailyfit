@@ -331,6 +331,7 @@ class DayPatch(BaseModel):
     rpe: int | None = Field(default=None, ge=1, le=5)
     overrideVideo: VideoIn | None = None
     addExtra: ExtraIn | None = None
+    removeExtra: ExtraIn | None = None
 
 
 class AccountInput(BaseModel):

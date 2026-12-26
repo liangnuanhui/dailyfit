@@ -7,7 +7,7 @@
 --------------------------------------------------------------------------
 `from app.models import save_store` 这行是**约束，不是风格**：
 
-`state_payload` 里 `if hydrate_store_extras(store): save_store(store, user_id)` 这次写是
+`state_payload` 里 `if hydrate_store_extras(store) and persist_extra_repairs: save_store(store, user_id)` 这次写是
 **真的会发生的**，而 `tests/test_extras.py` 的
 `test_state_payload_does_not_network_repair_extras` 靠
 `patch("app.payloads.save_store")` 挡着它——它 patch 的就是**本模块的模块级
@@ -51,10 +51,18 @@ def schedule_payload(store: dict[str, Any]) -> list[dict[str, Any]]:
     )
 
 
-def state_payload(store: dict[str, Any], user_id: str) -> dict[str, Any]:
+def authenticated_state(store: dict[str, Any], user_id: str, token: str | None) -> dict[str, Any]:
+    """Build a REST state response after the operation has handled persistence."""
+    payload = state_payload(store, user_id, persist_extra_repairs=False)
+    payload["auth"] = auth.auth_status(token)
+    return payload
+
+
+def state_payload(store: dict[str, Any], user_id: str, *,
+                  persist_extra_repairs: bool = True) -> dict[str, Any]:
     """`user_id` 是**必需参数**：里面那次 `save_store` 必须落回**同一个人**的
     作用域。给它默认值 = 修好的 extras 静默写进别人的库（见 `app/models.py`）。"""
-    if hydrate_store_extras(store):
+    if hydrate_store_extras(store) and persist_extra_repairs:
         save_store(store, user_id)
     schedule = schedule_payload(store)
     today_date = date.today()

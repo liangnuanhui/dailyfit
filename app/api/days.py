@@ -31,7 +31,6 @@ from datetime import date, datetime
 
 from fastapi import APIRouter, Depends
 
-from app import auth
 from app.api.deps import require_auth, store_guard, token_from
 from app.api.schemas import CompleteIn, DayPatch, InsertIn, SwapIn, parse_iso_date
 from app.days_ops import (
@@ -40,6 +39,7 @@ from app.days_ops import (
     clear_rest,
     insert_day,
     override_day_course,
+    remove_day_extra,
     replace_day_extras,
     restore_auto,
     set_course_count,
@@ -49,8 +49,9 @@ from app.days_ops import (
     train_with_previous_day,
 )
 from app.models import ensure_day, load_store, save_store
-from app.payloads import state_payload
+from app.payloads import authenticated_state
 from app.plan import plan_of, plan_slots
+from app.schedule import hydrate_store_extras
 from app.settle import PLAN_KEYS, SettledDayError, settle_past
 
 router = APIRouter(tags=["days"], dependencies=[Depends(require_auth)])
@@ -66,12 +67,14 @@ def swap(body: SwapIn,
     `dateA` / `date_a` 两种写法都收（`SwapIn` 的 `AliasChoices`），日期由模型的
     `parse_iso_date` 校验器把非法值挡在 400。
     """
+    return authenticated_state(apply_swap(user_id, body.dateA, body.dateB), user_id, token)
+
+
+def apply_swap(user_id: str, date_a: str, date_b: str) -> dict:
+    """Apply and persist the operation with the store lock held."""
     store = load_store(user_id)
-    swap_days(store, body.dateA, body.dateB)
-    save_store(store, user_id)
-    payload = state_payload(store, user_id)
-    payload["auth"] = auth.auth_status(token)
-    return payload
+    swap_days(store, date_a, date_b)
+    return _save_updated_store(store, user_id)
 
 
 @router.post("/api/days/insert")
@@ -84,12 +87,14 @@ def insert(body: InsertIn,
     和 `/api/days/swap` 同一套：鉴权、全程锁、返回整份 state。已经过去的日子 409，
     不在日历上的 400（`days_ops.insert_day`）。
     """
+    return authenticated_state(apply_insert(user_id, body.from_, body.to), user_id, token)
+
+
+def apply_insert(user_id: str, source: str, destination: str) -> dict:
+    """Apply and persist the operation with the store lock held."""
     store = load_store(user_id)
-    insert_day(store, body.from_, body.to)
-    save_store(store, user_id)
-    payload = state_payload(store, user_id)
-    payload["auth"] = auth.auth_status(token)
-    return payload
+    insert_day(store, source, destination)
+    return _save_updated_store(store, user_id)
 
 
 @router.post("/api/days/complete")
@@ -98,15 +103,17 @@ def complete(body: CompleteIn,
              user_id: str = Depends(require_auth),
              token: str | None = Depends(token_from)):
     """`app/server.py:379-389`。"""
+    return authenticated_state(apply_complete(user_id, body.date), user_id, token)
+
+
+def apply_complete(user_id: str, target: str) -> dict:
+    """Apply and persist the operation with the store lock held."""
     store = load_store(user_id)
-    day = ensure_day(store, body.date)
+    day = ensure_day(store, target)
     day["completed"] = True
     day["completedAt"] = datetime.now().isoformat(timespec="seconds")
     settle_past(store)          # 打了卡的今天也固定（P5 spec §3）；别的日子是空操作
-    save_store(store, user_id)
-    payload = state_payload(store, user_id)
-    payload["auth"] = auth.auth_status(token)
-    return payload
+    return _save_updated_store(store, user_id)
 
 
 @router.patch("/api/days/{date_str}")
@@ -145,6 +152,11 @@ def patch_day(
     # 不是看得见的错误（`app/server.py:427-429`）。
     date_str = parse_iso_date(date_str)
     data = patch.model_dump(exclude_unset=True) if patch is not None else {}
+    return authenticated_state(apply_day_patch(user_id, date_str, data), user_id, token)
+
+
+def apply_day_patch(user_id: str, date_str: str, data: dict) -> dict:
+    """Apply the ordered partial update with the store lock held."""
     store = load_store(user_id)
     settled = plan_of((store.get("days") or {}).get(date_str))
     if settled is not None and not settled.get("settled"):
@@ -180,6 +192,8 @@ def patch_day(
         day["note"] = data["note"]
     if "extras" in data:
         day["extras"] = replace_day_extras(store, data["extras"] or [])
+    if data.get("removeExtra") is not None:
+        remove_day_extra(store, day, data["removeExtra"])
     if "completed" in data:
         day["completed"] = bool(data["completed"])
         day["completedAt"] = (datetime.now().isoformat(timespec="seconds")
@@ -217,10 +231,13 @@ def patch_day(
     if date_str == date.today().isoformat():
         settle_past(store)
 
+    return _save_updated_store(store, user_id)
+
+
+def _save_updated_store(store: dict, user_id: str) -> dict:
+    hydrate_store_extras(store)
     save_store(store, user_id)
-    payload = state_payload(store, user_id)
-    payload["auth"] = auth.auth_status(token)
-    return payload
+    return store
 
 
 def _refuse_planning_a_settled_day(date_str: str, settled: dict, data: dict) -> None:

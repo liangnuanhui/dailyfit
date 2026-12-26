@@ -51,6 +51,10 @@ def get_metrics(
     days: int = Query(default=90, ge=MIN_LIST_DAYS, le=MAX_LIST_DAYS),
     user_id: str = Depends(require_auth),
 ) -> dict[str, Any]:
+    return read_metrics(user_id, days)
+
+
+def read_metrics(user_id: str, days: int) -> dict[str, Any]:
     with contextlib.closing(db.connect(Path(models.DB_PATH))) as conn:
         return list_body_metrics(conn, user_id, days=days)
 
@@ -63,6 +67,10 @@ def put_metric(
     days: int = Query(default=90, ge=MIN_LIST_DAYS, le=MAX_LIST_DAYS),
     user_id: str = Depends(require_auth),
 ) -> dict[str, Any]:
+    return write_metric(user_id, date_str, body, days)
+
+
+def write_metric(user_id: str, date_str: str, body: BodyMetricIn, days: int) -> dict[str, Any]:
     with contextlib.closing(db.connect(Path(models.DB_PATH))) as conn:
         upsert_body_metric(
             conn,
@@ -82,6 +90,10 @@ def remove_metric(
     days: int = Query(default=90, ge=MIN_LIST_DAYS, le=MAX_LIST_DAYS),
     user_id: str = Depends(require_auth),
 ) -> dict[str, Any]:
+    return apply_metric_deletion(user_id, date_str, days)
+
+
+def apply_metric_deletion(user_id: str, date_str: str, days: int) -> dict[str, Any]:
     with contextlib.closing(db.connect(Path(models.DB_PATH))) as conn:
         delete_body_metric(conn, user_id, date_str)
         return list_body_metrics(conn, user_id, days=days)

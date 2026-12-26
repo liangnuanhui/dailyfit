@@ -57,6 +57,16 @@ def replace_day_extras(store: dict[str, Any], extras: list[dict[str, Any]] | Non
     return out
 
 
+def remove_day_extra(store: dict[str, Any], day: dict[str, Any], extra: dict[str, Any]) -> None:
+    """Remove one matching entry using the value displayed by the schedule."""
+    entries = day.get("extras") or []
+    for index, entry in enumerate(entries):
+        if ensure_extra_duration(hydrate_extra(store, entry)) == extra:
+            del entries[index]
+            return
+    raise ValueError("没有找到这条加练，请刷新当日安排后重试")
+
+
 def add_day_extra(store: dict[str, Any], date_str: str, extra: dict[str, Any] | None) -> dict[str, Any]:
     """Fetch metadata, reject the same video twice on one day, then append."""
     day = ensure_day(store, date_str)

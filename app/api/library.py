@@ -57,14 +57,15 @@ from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 
 from app import auth
+from app.agent_service import TrainingError
 from app.api.deps import require_auth, self_locked, token_from, unlocked
 from app.api.schemas import BiliImportIn, EnrichIn, ImportIn, ManualBiliVideo, ParseIn, SyncIn
 from app.keywords import extract_day_label, extract_keywords
 from app.models import load_store, save_store, store_lock
-from app.payloads import state_payload
+from app.payloads import authenticated_state
 from app.providers import (
     ParseError,
     bilibili,
@@ -78,7 +79,7 @@ from app.providers import (
     video_id_from_url,
     watch_url,
 )
-from app.schedule import playlist_sequence
+from app.schedule import hydrate_store_extras, playlist_sequence
 from app.sync_playlists import (
     SyncError,
     bili_auto_enabled,
@@ -107,14 +108,14 @@ _PREVIEW_TTL = 600
 _PREVIEW_CAPACITY = 128
 _PREVIEW_RATE = 6
 _preview_lock = Lock()
-_previews: dict[tuple[str, str], _Preview] = {}
+_previews: dict[tuple[str, str, str], _Preview] = {}
 _attempts: dict[str, list[float]] = {}
 _in_flight: set[str] = set()
 
 
 def _require_bili_auto(user_id: str) -> None:
     if not bili_auto_enabled(user_id, auth.owner_id()):
-        raise HTTPException(403, {"error": "此账号暂未开放 B 站自动导入，可以手动添加视频链接"})
+        raise TrainingError(403, "此账号暂未开放 B 站自动导入，可以手动添加视频链接")
 
 
 def _read_preview(url: str) -> dict:
@@ -139,7 +140,7 @@ def _library_preview(url: str, user_id: str) -> dict:
     _require_bili_auto(user_id)
     if len(url) > 4096:
         raise ValueError("分享链接太长，请直接粘贴视频或列表链接")
-    key = (user_id, url)
+    key = (user_id, "bili", url)
     with _preview_lock:
         now = monotonic()
         cached = _previews.get(key)
@@ -147,30 +148,59 @@ def _library_preview(url: str, user_id: str) -> dict:
             return {**cached.parsed, "previewToken": cached.token}
         recent = [t for t in _attempts.get(user_id, []) if t > now - 60]
         if user_id in _in_flight or len(recent) >= _PREVIEW_RATE:
-            raise HTTPException(429, {"error": "B 站查询过于频繁，请稍后重试或手动添加"})
+            raise TrainingError(429, "B 站查询过于频繁，请稍后重试或手动添加")
         _attempts[user_id] = [*recent, now]
         _in_flight.add(user_id)
     try:
         parsed = _read_preview(url)
         with _preview_lock:
-            if key not in _previews and len(_previews) >= _PREVIEW_CAPACITY:
-                del _previews[min(_previews, key=lambda k: _previews[k].expires)]
-            entry = _Preview(secrets.token_urlsafe(32), monotonic() + _PREVIEW_TTL, parsed)
-            _previews[key] = entry
-            return {**parsed, "previewToken": entry.token}
+            return _remember_preview(key, parsed)
     finally:
         with _preview_lock:
             _in_flight.discard(user_id)
 
 
-def _saved_preview(user_id: str, token: str | None) -> dict:
-    _require_bili_auto(user_id)
+def _remember_preview(key: tuple[str, str, str], parsed: dict) -> dict:
+    """Store a confirmation snapshot with the preview lock held."""
+    if key not in _previews and len(_previews) >= _PREVIEW_CAPACITY:
+        del _previews[min(_previews, key=lambda k: _previews[k].expires)]
+    entry = _Preview(secrets.token_urlsafe(32), monotonic() + _PREVIEW_TTL, parsed)
+    _previews[key] = entry
+    return {**parsed, "previewToken": entry.token}
+
+
+def _saved_preview(user_id: str, token: str | None, *, source: str = "bili") -> dict:
+    if source == "bili":
+        _require_bili_auto(user_id)
     with _preview_lock:
         now = monotonic()
-        for (owner, _), entry in _previews.items():
-            if owner == user_id and entry.expires > now and entry.token == token:
+        for (owner, kind, _), entry in _previews.items():
+            if owner == user_id and kind == source and entry.expires > now and entry.token == token:
                 return entry.parsed
-    raise HTTPException(400, {"error": "预览无效或已过期，请重新预览"})
+    raise TrainingError(400, "预览无效或已过期，请重新预览")
+
+
+def preview_library_link(body: ParseIn, user_id: str) -> dict:
+    parsed = parse_link(body, user_id)
+    if "previewToken" in parsed:
+        return parsed
+    with _preview_lock:
+        return _remember_preview((user_id, "generic", body.url.strip()), parsed)
+
+
+def import_library_preview(user_id: str, preview_token: str,
+                           video_ids: list[str] | None) -> tuple[dict, dict]:
+    parsed = _saved_preview(user_id, preview_token, source="generic")
+    videos = parsed["videos"]
+    if video_ids is not None:
+        selected = set(video_ids)
+        if not selected or len(selected) != len(video_ids) or not selected <= {v["id"] for v in videos}:
+            raise ValueError("请选择预览中的视频，每节只能选一次")
+        videos = [video for video in videos if video["id"] in selected]
+    playlist = None
+    if parsed.get("type") == "playlist":
+        playlist = {"id": parsed["playlistId"], "title": parsed["title"], "url": parsed["url"]}
+    return import_library(ImportIn(videos=videos, playlist=playlist, enrichDurations=False), user_id)
 
 
 @router.post("/api/parse")
@@ -183,7 +213,10 @@ def parse(body: ParseIn | None = None, user_id: str = Depends(require_auth)):
     这条）。这里的 `load_store()` 同样在锁外——老壳 `app/server.py:329` 对
     `UNLOCKED_API` 走的就是 `nullcontext()`。
     """
-    body = body or ParseIn()
+    return parse_link(body or ParseIn(), user_id)
+
+
+def parse_link(body: ParseIn, user_id: str) -> dict:
     url = (body.url or "").strip()
     if bilibili.matches(url):
         if body.intent == "library":
@@ -213,21 +246,13 @@ def library_import(
     user_id: str = Depends(require_auth),
     token: str | None = Depends(token_from),
 ):
-    """`app/server.py:340-341` → `_import`。两段式的入口，形状见 `_import`。"""
-    return _import(body or ImportIn(), user_id, token)
+    """Import into the authenticated user’s library."""
+    store, stats = import_library(body or ImportIn(), user_id)
+    return {**authenticated_state(store, user_id, token), "importStats": stats}
 
 
-def _import(body: ImportIn, user_id: str, token: str | None) -> dict[str, Any]:
-    """Self-locked: enrich first with no lock held, then write under one.
-
-    The enrich is the only slow part and it needs nothing from the store —
-    `videos` comes straight off the request body and `enrich_durations`
-    returns a brand-new list. So it runs first, outside the lock, and the
-    store is not even loaded until the write loop is ready to run.
-
-    （`app/server.py:506-523` 原样搬。**这个两段式必须保住**：合成一个函数、
-    或者把 `load_store()` 提到 enrich 之前，都等于把 P2b-0.5 白做。）
-    """
+def import_library(body: ImportIn, user_id: str) -> tuple[dict, dict]:
+    """Enrich off-lock and verify the affected rows before merging."""
     videos = [v.model_dump(exclude_unset=True) for v in body.videos]
     playlist = body.playlist.model_dump(exclude_unset=True) if body.playlist else {}
     for row in (playlist, *videos):
@@ -235,12 +260,23 @@ def _import(body: ImportIn, user_id: str, token: str | None) -> dict[str, Any]:
                 or str(row.get("playlistId") or "").startswith(("bili:", "custom:"))
                 or row.get("provider") == "bili" or bilibili.matches(row.get("url") or "")):
             raise ValueError("B 站视频请先预览或使用手动添加，再确认保存")
-    # default enrich all durations on import
-    if body.enrichDurations:
-        videos = enrich_durations(videos, limit=None)
+    if not body.enrichDurations:
+        with store_lock():
+            return _import_write(load_store(user_id), videos, playlist, user_id)
 
+    pid = playlist.get("id")
     with store_lock():
-        return _import_write(load_store(user_id), videos, playlist, user_id, token)
+        before = load_store(user_id)["library"]
+    videos = enrich_durations(videos, limit=None)
+    with store_lock():
+        store = load_store(user_id)
+        current = store["library"]
+        if pid in before["playlists"] and pid not in current["playlists"]:
+            raise TrainingError(409, "目标片单已删除，请重新预览")
+        if any(current["videos"].get(video.get("id")) != before["videos"].get(video.get("id"))
+               for video in videos):
+            raise TrainingError(409, "选择的视频已变更，请重新预览")
+        return _import_write(store, videos, playlist, user_id)
 
 
 def _manual_video(row: ManualBiliVideo) -> dict:
@@ -302,6 +338,11 @@ def _bili_selection(body: BiliImportIn, user_id: str) -> tuple[list[dict], dict]
 @self_locked
 def bili_import(body: BiliImportIn, user_id: str = Depends(require_auth),
                 token: str | None = Depends(token_from)):
+    store, stats = import_bili_library(body, user_id)
+    return {**authenticated_state(store, user_id, token), "importStats": stats}
+
+
+def import_bili_library(body: BiliImportIn, user_id: str) -> tuple[dict, dict]:
     videos, playlist = _bili_selection(body, user_id)
     with store_lock():
         store = load_store(user_id)
@@ -324,7 +365,7 @@ def bili_import(body: BiliImportIn, user_id: str = Depends(require_auth),
             # A video record is shared across playlists. Retain any existing association.
             videos = [{**v, "playlistId": (store["library"]["videos"].get(v["id"]) or {})
                        .get("playlistId") or pid} for v in videos]
-        return _import_write(store, videos, playlist, user_id, token,
+        return _import_write(store, videos, playlist, user_id,
                              manual_order=body.scope == "manual")
 
 
@@ -333,17 +374,12 @@ def _import_write(
     videos: list[dict[str, Any]],
     playlist: dict[str, Any],
     user_id: str,
-    token: str | None,
     *,
     manual_order: bool = False,
-) -> dict[str, Any]:
+) -> tuple[dict, dict]:
     """The read-modify-write half of an import. Call with the lock held.
 
-    The store is loaded here, after the enrich, not before it: however long
-    the network took, this is the store as it is right now.
-
-    （`app/server.py:525-607` 原样搬，多收一个 `user_id`（store 的作用域）和一个
-    `token`（填 `payload["auth"]`；老壳在这里读的是 `self._token()`）。）
+    The caller supplies a freshly loaded store, including edits made during enrichment.
 
     （P6）导入只做一件事：**放进片库**（P6 spec §6.4）。不再建轨道、不再有「接到哪条」。
     重新导入同一个片单：新增的视频接到末尾，已有的顺序、跟练开关、取消勾选都不动——
@@ -407,10 +443,9 @@ def _import_write(
         }
         ids.append(vid)
 
+    hydrate_store_extras(store)
     save_store(store, user_id)
-    payload = state_payload(store, user_id)
-    payload["auth"] = auth.auth_status(token)
-    payload["importStats"] = {
+    return store, {
         "count": len(ids),
         "withDuration": sum(
             1
@@ -418,7 +453,6 @@ def _import_write(
             if store["library"]["videos"].get(i, {}).get("durationSec") is not None
         ),
     }
-    return payload
 
 
 @router.post("/api/library/enrich-durations")
@@ -434,7 +468,11 @@ def enrich(body: EnrichIn | None = None,
     把锁外那份陈旧快照整个写回去，会抹掉上网这几分钟里别人做的每一次修改
     （spec §9 的 TOCTOU 硬规矩、`tests/test_lock_hoisting.py:213`）。
     """
-    body = body or EnrichIn()
+    store, stats = enrich_library(body or EnrichIn(), user_id)
+    return {**authenticated_state(store, user_id, token), "enrichStats": stats}
+
+
+def enrich_library(body: EnrichIn, user_id: str) -> tuple[dict, dict]:
     # 老壳的 `app/server.py:329-330`：自管锁的路由，这次 `load_store()` 是它
     # **唯一**一次持锁，而且在慢调用之前就放掉。
     with store_lock():
@@ -448,15 +486,22 @@ def enrich(body: EnrichIn | None = None,
     enriched = enrich_durations(batch, limit=None)
     with store_lock():
         store = load_store(user_id)
-        filled = merge_enriched_durations(store["library"]["videos"], enriched)
+        library = store["library"]["videos"]
+        original = {video["id"]: video for video in batch}
+        fresh = [
+            video for video in enriched
+            if video.get("id") in library
+            and video["id"] in original
+            and all(library[video["id"]].get(key) == original[video["id"]].get(key)
+                    for key in ("url", "durationSec"))
+        ]
+        merge_enriched_durations(library, fresh)
+        hydrate_store_extras(store)
         save_store(store, user_id)
-        payload = state_payload(store, user_id)
-    payload["auth"] = auth.auth_status(token)
-    payload["enrichStats"] = {
+    return store, {
         "requested": len(batch),
-        "withDuration": filled,
+        "withDuration": sum(video.get("durationSec") is not None for video in enriched),
     }
-    return payload
 
 
 @router.post("/api/library/sync")
@@ -489,18 +534,24 @@ def library_sync(body: SyncIn | None = None,
     失败（网络不通、配额用完）会往 `playlists[pid].lastSync` 写一行、往日志打一行，
     再抛 502。**不能静默跳过**（spec §3.5）。
     """
-    body = body or SyncIn()
+    store, plan = sync_library(body or SyncIn(), user_id, record_preview_failure=True)
+    return {**authenticated_state(store, user_id, token), "syncPlan": plan}
+
+
+def sync_library(body: SyncIn, user_id: str, *,
+                 record_preview_failure: bool = False) -> tuple[dict, dict]:
     pid = (body.playlistId or "").strip()
     if not pid:
-        raise HTTPException(400, {"error": "要同步哪个片单？"})
+        raise TrainingError(400, "要同步哪个片单？")
 
     # 锁外：先确认这个片单在片库里、拿到它的 URL。**这次 load_store 是唯一的一次
     # 持锁读，而且在慢调用之前就放掉**（和 `enrich` 那条一样）。
     with store_lock():
         store = load_store(user_id)
-    playlist = ((store.get("library") or {}).get("playlists") or {}).get(pid)
+    before = store["library"]
+    playlist = before["playlists"].get(pid)
     if playlist is None:
-        raise HTTPException(404, {"error": "片库里没有这个片单"})
+        raise TrainingError(404, "片库里没有这个片单")
     if pid.startswith("custom:"):
         raise ValueError("自建片单保留手动选择的视频，无需同步")
     bili_source = pid.startswith("bili:")
@@ -508,7 +559,7 @@ def library_sync(body: SyncIn | None = None,
         _require_bili_auto(user_id)
     url = playlist.get("url") or playlist_url(pid)
     if not url:
-        raise HTTPException(400, {"error": "这个片单没有可以再打开的链接，同步不了"})
+        raise TrainingError(400, "这个片单没有可以再打开的链接，同步不了")
 
     # 锁外的慢调用。
     try:
@@ -518,40 +569,58 @@ def library_sync(body: SyncIn | None = None,
     except ParseError as e:
         message = str(e) or "解析失败"
         log.warning("同步失败 %s: %s", pid, message)
-        with store_lock():
-            store = load_store(user_id)
-            row = record_failure(store, pid, message)
-            if row is not None:
-                save_store(store, user_id)
-        raise HTTPException(502, {"error": f"同步失败：{message}"}) from None
+        if not body.dryRun or record_preview_failure:
+            with store_lock():
+                store = load_store(user_id)
+                if _same_sync_source(store, pid, url) and record_failure(store, pid, message):
+                    save_store(store, user_id)
+        raise TrainingError(502, f"同步失败：{message}") from None
 
     with store_lock():
         store = load_store(user_id)
+        current = _same_sync_source(store, pid, url)
+        if current is None:
+            if pid not in store["library"]["playlists"]:
+                raise TrainingError(404, "片库里没有这个片单")
+            raise TrainingError(409, "片单来源已变更，请重新预览")
+        if not body.dryRun:
+            current_videos = store["library"]["videos"]
+            changed = any(
+                current_videos.get(video.get("id")) != before["videos"].get(video.get("id"))
+                for video in parsed.get("videos") or []
+            )
+            if current.get("videoIds") != playlist.get("videoIds") or changed:
+                raise TrainingError(409, "片单内容已变更，请重新预览")
         try:
             plan = plan_sync(store, pid, parsed)
         except SyncError as e:
             message = str(e)
             log.warning("同步失败 %s: %s", pid, message)
-            if record_failure(store, pid, message) is not None:
+            if (not body.dryRun or record_preview_failure) and record_failure(store, pid, message):
                 save_store(store, user_id)
-            raise HTTPException(502, {"error": f"同步失败：{message}"}) from None
+            raise TrainingError(502, f"同步失败：{message}") from None
 
         plan["dryRun"] = bool(body.dryRun)
         plan["message"] = describe(plan)
         plan["bulkRemovalLimit"] = bulk_removal_limit(
-            len(playlist.get("videoIds") or []))
+            len(current.get("videoIds") or []))
         if not body.dryRun:
             if plan["bulkRemoval"] and not body.allowBulkRemovals:
-                raise HTTPException(409, {
-                    "error": f"这次要移除 {len(plan['removed'])} 节，超过了一次"
+                raise TrainingError(409,
+                    f"这次要移除 {len(plan['removed'])} 节，超过了一次"
                              f" {plan['bulkRemovalLimit']} 节的上限。"
-                             "多半是 YouTube 那边出了岔子，先看看再决定。"})
+                             "多半是 YouTube 那边出了岔子，先看看再决定。")
             plan = {**plan, **sync_playlist(store, pid, parsed)}
             plan["dryRun"] = False
             plan["message"] = describe(plan)
+            hydrate_store_extras(store)
             save_store(store, user_id)
             log.info("同步 %s: %s", pid, plan["message"])
-        payload = state_payload(store, user_id)
-    payload["auth"] = auth.auth_status(token)
-    payload["syncPlan"] = plan
-    return payload
+    return store, plan
+
+
+def _same_sync_source(store: dict, pid: str, url: str) -> dict | None:
+    playlist = store["library"]["playlists"].get(pid)
+    if playlist is not None and (playlist.get("url") or playlist_url(pid)) == url:
+        return playlist
+    return None

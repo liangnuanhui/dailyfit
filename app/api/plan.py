@@ -23,15 +23,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 
-from app import auth
+from app.agent_service import TrainingError
 from app.api.deps import require_auth, store_guard, token_from
 from app.api.schemas import PlaylistPatch, SettingsPatch
 from app.metrics import normalize_modules
 from app.models import load_store, save_store
-from app.payloads import state_payload
-from app.schedule import playlist_courses, set_following
+from app.payloads import authenticated_state
+from app.schedule import hydrate_store_extras, playlist_courses, set_following
 from app.settle import settled_days_in_use, unsettle_all
 
 router = APIRouter(tags=["plan"], dependencies=[Depends(require_auth)])
@@ -41,11 +41,10 @@ router = APIRouter(tags=["plan"], dependencies=[Depends(require_auth)])
 MAX_DISPLAY_NAME = 40
 
 
-def _saved(store: dict[str, Any], user_id: str, token: str | None) -> dict[str, Any]:
+def _save_updated_store(store: dict[str, Any], user_id: str) -> dict[str, Any]:
+    hydrate_store_extras(store)
     save_store(store, user_id)
-    payload = state_payload(store, user_id)
-    payload["auth"] = auth.auth_status(token)
-    return payload
+    return store
 
 
 def start_date_lock(store: dict[str, Any]) -> str | None:
@@ -89,6 +88,11 @@ def patch_settings(
     今天还没打卡的话，今天的课会跟着变——没练的课不算历史（P5 §5.3）。
     """
     data = patch.model_dump(exclude_unset=True) if patch is not None else {}
+    return authenticated_state(apply_settings_patch(user_id, data), user_id, token)
+
+
+def apply_settings_patch(user_id: str, data: dict[str, Any]) -> dict[str, Any]:
+    """Apply the partial update with the store lock held."""
     store = load_store(user_id)
     settings = store.setdefault("settings", {})
 
@@ -97,7 +101,7 @@ def patch_settings(
             raise ValueError("开练日不能为空")
         reason = start_date_lock(store)
         if reason:
-            raise HTTPException(409, {"error": reason})
+            raise TrainingError(409, reason)
         # 走到这里说明固定下来的日子全是空壳；清掉它们，让下一次读取按新的开练日
         # 重新固定——否则新开练日之前 / 之后的固定记录会和推算的起点对不上。
         unsettle_all(store)
@@ -135,7 +139,7 @@ def patch_settings(
             strict=True,
         )
 
-    return _saved(store, user_id, token)
+    return _save_updated_store(store, user_id)
 
 
 @router.patch("/api/playlists/{pid}")
@@ -163,11 +167,16 @@ def patch_playlist(
     片单 id 形如 `yt:PL…`，前端用 `encodeURIComponent` 发过来。
     """
     data = patch.model_dump(exclude_unset=True) if patch is not None else {}
+    return authenticated_state(apply_playlist_patch(user_id, pid, data), user_id, token)
+
+
+def apply_playlist_patch(user_id: str, pid: str, data: dict[str, Any]) -> dict[str, Any]:
+    """Apply the partial update with the store lock held."""
     store = load_store(user_id)
     playlists = (store.get("library") or {}).get("playlists") or {}
     playlist = playlists.get(pid)
     if playlist is None:
-        raise HTTPException(404, {"error": "not found"})
+        raise TrainingError(404, "not found")
 
     if "excluded" in data:
         courses = playlist_courses(playlist)
@@ -207,4 +216,4 @@ def patch_playlist(
             raise ValueError("following 要么 true 要么 false")
         set_following(store, pid, bool(data["following"]))
 
-    return _saved(store, user_id, token)
+    return _save_updated_store(store, user_id)

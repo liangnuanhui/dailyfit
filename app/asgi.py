@@ -42,6 +42,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app import avatars, i18n
 from app.api.deps import unlocked
 from app.days_ops import DuplicateExtra
+from app.agent_service import TrainingError
 from app.models import UnknownUserError
 from app.providers import ParseError
 from app.settle import SettledDayError
@@ -124,6 +125,11 @@ async def _unknown_user(request: Request, exc: UnknownUserError) -> Response:
     下面那条 400 抢走。
     """
     return json_error(404, {"error": "not found"})
+
+
+@app.exception_handler(TrainingError)
+async def _training_error(request: Request, exc: TrainingError) -> Response:
+    return json_error(exc.status, {"error": str(exc)})
 
 
 @app.exception_handler(ParseError)

@@ -7,58 +7,37 @@ enforcement (`dailyfit:read` / `dailyfit:write`).
 
 from __future__ import annotations
 
-import contextlib
-import copy
 import json
-from datetime import date, datetime, timedelta
-from pathlib import Path
+from datetime import date
 from typing import Any
 
-from app import db, models
-from app.coach import generate_weekly_review
-from app.days_ops import (
-    DuplicateExtra,
-    clear_rest,
-    insert_day,
-    restore_auto,
-    set_course_count,
-    set_rest,
-    set_rest_reason,
-    swap_days,
+from pydantic import BaseModel, ConfigDict, Field
+
+from app import agent_service
+from app.api import days, library, metrics, plan, starters
+from app.api.schemas import (
+    BiliImportIn,
+    CompleteIn,
+    DayPatch,
+    EnrichIn,
+    InsertIn,
+    ParseIn,
+    PlaylistPatch,
+    SettingsPatch,
+    SwapIn,
+    SyncIn,
+    parse_iso_date,
 )
-from app.demo import import_starter_into_store, load_starter_playlists
-from app.exercises import recommend_for_muscles
+from app.days_ops import DuplicateExtra
+from app.demo import load_starter_playlists
 from app.mcp_oauth import SCOPE_WRITE
-from app.metrics import list_body_metrics, upsert_body_metric
-from app.models import ensure_day, load_store, save_store, store_lock
-from app.muscles import attach_schedule_muscles, review_muscles
+from app.metrics import MAX_LIST_DAYS, MIN_LIST_DAYS
+from app.models import load_store, store_lock
+from app.payloads import schedule_payload
 from app.plan import plan_of
-from app.schedule import build_schedule, playlist_courses, review_stats, row_mains, set_following
-from app.settle import PLAN_KEYS, SettledDayError, settle_past, settled_days_in_use, unsettle_all
-
-MAX_DISPLAY_NAME = 40
-
-
-def parse_iso_date(value: str) -> str:
-    text = (value or "").strip()
-    try:
-        return date.fromisoformat(text).isoformat()
-    except ValueError as exc:
-        raise ValueError(f"日期格式不对：{value}（应为 YYYY-MM-DD）") from exc
-
-
-def _refuse_planning_a_settled_day(date_str: str, settled: dict[str, Any], data: dict[str, Any]) -> None:
-    touched = [k for k in PLAN_KEYS if k in data]
-    if settled.get("kind") == "workout" and date_str == date.today().isoformat():
-        touched = [k for k in touched if k != "courseCount"]
-    if touched:
-        raise SettledDayError(f"{date_str} 已经过去了，不能再改成休息或并课")
-
-
-def start_date_lock(store: dict[str, Any]) -> str | None:
-    if settled_days_in_use(store):
-        return "已经过去的日子不会再变了，挪开练日会把它们打乱，所以现在改不了。"
-    return None
+from app.providers import ParseError
+from app.schedule import find_day, playlist_courses, playlist_sequence, row_mains
+from app.settle import SettledDayError
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
@@ -70,13 +49,12 @@ SERVER_INFO = {
 
 SERVER_INSTRUCTIONS = (
     "You are connected to the user's DailyFit home-workout planner via MCP. "
-    "Use read tools (get_today_workout, get_schedule, get_workout_summary, list_playlists, "
-    "list_starter_playlists, get_body_metrics, preview_rest_day) freely to answer questions. "
-    "Before calling write tools (complete_workout, update_day_plan, swap_days, insert_day, "
-    "update_playlist, update_schedule_settings, import_starter_playlist, log_body_metric), "
-    "briefly confirm the planned change with the user unless they explicitly asked you to apply it. "
-    "Historical settled dates are protected from schedule mutations; if a tool reports a settled-day "
-    "conflict, explain it to the user instead of retrying. Dates always use YYYY-MM-DD format."
+    "Use read tools to answer questions. Before calling a write tool, briefly confirm the "
+    "planned change unless the user explicitly asked you to apply it. "
+    "Preview library links and playlist sync before confirming the write. If a write times out, "
+    "read back the affected data before retrying. Do not replay writes over REST. "
+    "Historical settled dates are protected. Report conflicts rather than retrying. "
+    "Dates use YYYY-MM-DD format."
 )
 
 # ---------------------------------------------------------------------------
@@ -148,7 +126,7 @@ TOOLS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "days": {"type": "integer", "minimum": 7, "maximum": 365, "description": "查询最近天数（默认 30）"},
+                "days": {"type": "integer", "minimum": 7, "maximum": MAX_LIST_DAYS, "description": "查询最近天数（默认 30）"},
             },
             "additionalProperties": False,
         },
@@ -179,12 +157,12 @@ TOOLS: list[dict[str, Any]] = [
             },
             "additionalProperties": False,
         },
-        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
         "_write": True,
     },
     {
         "name": "update_day_plan",
-        "description": "修改某天的排课、休息状态、并课节数、备注、疲劳度（RPE 1-5）或打卡状态。",
+        "description": "修改排课、主课、加练、休息、备注、RPE 或打卡。extras 整体替换，[] 清空。addExtra 追加，removeExtra 移除一条。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -200,7 +178,7 @@ TOOLS: list[dict[str, Any]] = [
             "required": ["date"],
             "additionalProperties": False,
         },
-        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
+        "annotations": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False},
         "_write": True,
     },
     {
@@ -294,7 +272,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "log_body_metric",
-        "description": "记录或更新指定日期的体重（kg）、体脂率（%）与备注。",
+        "description": "保存指定日期的体测记录。至少填写体重或体脂率，未传的值沿用 REST PUT 语义清空。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -310,7 +288,86 @@ TOOLS: list[dict[str, Any]] = [
     },
 ]
 
+class _ToolInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class PlaylistReference(_ToolInput):
+    playlistId: str = Field(min_length=1)
+
+
+class PreviewLibraryLink(_ToolInput):
+    url: str = Field(min_length=1, max_length=4096)
+    enrichDurations: bool = True
+
+
+class LibraryConfirmation(_ToolInput):
+    previewToken: str = Field(min_length=1, max_length=128)
+    videoIds: list[str] | None = None
+
+
+class SyncConfirmation(PlaylistReference):
+    allowBulkRemovals: bool = False
+
+
+class MetricDate(_ToolInput):
+    date: str
+    days: int = Field(default=30, ge=MIN_LIST_DAYS, le=MAX_LIST_DAYS)
+
+
+def _tool(name: str, description: str, inputs: type[BaseModel], *,
+          write: bool = False, destructive: bool = False, idempotent: bool = True) -> dict[str, Any]:
+    return {
+        "name": name,
+        "description": description,
+        "inputSchema": inputs.model_json_schema(),
+        "annotations": {
+            "readOnlyHint": not write,
+            "destructiveHint": destructive,
+            "idempotentHint": idempotent,
+        },
+        "_write": write,
+    }
+
+
+TOOLS.extend([
+    _tool("get_playlist_videos", "按片库顺序列出片单课程、视频 ID 和排除状态。", PlaylistReference),
+    _tool("preview_library_link",
+          "预览视频或片单链接。返回用于确认导入的短期 previewToken。", PreviewLibraryLink),
+    _tool("import_library_preview",
+          "确认导入常规视频或片单预览。可传 videoIds 仅导入选中的视频。", LibraryConfirmation,
+          write=True, idempotent=False),
+    _tool("import_bili_preview",
+          "确认导入 B 站单集、合集或子集，也支持手动添加。previewToken 是预览凭证。",
+          BiliImportIn, write=True, idempotent=False),
+    _tool("preview_playlist_sync", "试算片单同步的增删改内容，不保存同步记录。", PlaylistReference),
+    _tool("sync_playlist", "确认同步片单，可能移除来源已删除的课程。请先调用 preview_playlist_sync。",
+          SyncConfirmation, write=True, destructive=True, idempotent=False),
+    _tool("enrich_library_durations", "补全指定视频的时长。省略 videoIds 时处理全片库。",
+          EnrichIn, write=True),
+    _tool("delete_body_metric", "删除指定日期的整条体测记录。", MetricDate,
+          write=True, destructive=True),
+])
+
 _TOOL_BY_NAME = {t["name"]: t for t in TOOLS}
+
+_day_schema = DayPatch.model_json_schema()
+_day_tool_schema = _TOOL_BY_NAME["update_day_plan"]["inputSchema"]
+_day_tool_schema["$defs"] = _day_schema["$defs"]
+_day_tool_schema["properties"].update({
+    name: _day_schema["properties"][name] for name in (
+        "extras", "addExtra", "removeExtra", "mainOverrideVideoId", "overrideVideo", "trainWithPreviousDay",
+    )
+})
+_day_tool_schema["properties"]["extras"]["description"] = "整体替换，[] 或 null 清空"
+_day_tool_schema["properties"]["removeExtra"]["description"] = "传入从日行 extras 读取的完整条目"
+_metric_schema = metrics.BodyMetricIn.model_json_schema()["properties"]
+_TOOL_BY_NAME["log_body_metric"]["inputSchema"]["properties"].update(_metric_schema)
+_TOOL_BY_NAME["log_body_metric"]["inputSchema"]["properties"]["days"] = (
+    MetricDate.model_json_schema()["properties"]["days"]
+)
+_TOOL_BY_NAME["log_body_metric"]["annotations"]["idempotentHint"] = False
+
 
 
 def _public_tool_schema(tool: dict[str, Any]) -> dict[str, Any]:
@@ -322,7 +379,8 @@ def _public_tool_schema(tool: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def _compact_schedule_row(row: dict[str, Any]) -> dict[str, Any]:
+def _compact_schedule_row(row: dict[str, Any], record: dict[str, Any] | None = None) -> dict[str, Any]:
+    record = record or {}
     courses = []
     for entry in row_mains(row):
         video = entry.get("video")
@@ -341,12 +399,71 @@ def _compact_schedule_row(row: dict[str, Any]) -> dict[str, Any]:
         "kind": row.get("kind"),
         "displayLabel": row.get("displayLabel"),
         "completed": bool(row.get("completed")),
-        "settled": bool(row.get("settled")),
+        "settled": bool(row.get("settled") or (plan_of(record) or {}).get("settled")),
+        "completedAt": record.get("completedAt", row.get("completedAt")),
+        "extrasOnly": bool(row.get("extrasOnly")),
+        "overridden": bool(row.get("overridden")),
+        "status": row.get("status"),
+        "turns": row.get("turns"),
+        "dateLabel": row.get("dateLabel"),
         "restReason": row.get("restReason"),
         "note": row.get("note"),
-        "rpe": row.get("rpe"),
+        "rpe": record.get("rpe", row.get("rpe")),
         "muscles": row.get("muscles") or [],
         "courses": courses,
+        "extras": row.get("extras") or [],
+    }
+
+
+def _day_view(store: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
+    return _compact_schedule_row(row, (store.get("days") or {}).get(row["date"]))
+
+
+def _playlist_view(pid: str, playlist: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": pid,
+        "title": playlist.get("title") or pid,
+        "displayName": playlist.get("displayName") or "",
+        "following": bool(playlist.get("following")),
+    }
+
+
+def _list_playlists(store: dict[str, Any]) -> dict[str, Any]:
+    settings = store.get("settings") or {}
+    items = []
+    for pid, playlist in store["library"]["playlists"].items():
+        courses = playlist_courses(playlist)
+        excluded = playlist.get("excluded") or []
+        items.append({
+            **_playlist_view(pid, playlist),
+            "courseCount": len(courses),
+            "activeCourseCount": len(playlist_sequence(store, pid)),
+            "excluded": excluded,
+        })
+    return {
+        "scheduleMode": settings.get("scheduleMode") or "rotate",
+        "startDate": settings.get("startDate"),
+        "playlistOrder": settings.get("playlistOrder") or [],
+        "playlists": items,
+    }
+
+
+def _playlist_videos(store: dict[str, Any], pid: str) -> dict[str, Any]:
+    playlists = store["library"]["playlists"]
+    if pid not in playlists:
+        raise agent_service.TrainingError(404, "not found")
+    playlist = playlists[pid]
+    videos = store["library"]["videos"]
+    excluded = set(playlist.get("excluded") or [])
+    return {
+        "playlist": _playlist_view(pid, playlist),
+        "videos": [{
+            "videoId": vid,
+            "title": (videos.get(vid) or {}).get("title"),
+            "url": (videos.get(vid) or {}).get("url"),
+            "durationSec": (videos.get(vid) or {}).get("durationSec"),
+            "excluded": vid in excluded,
+        } for vid in playlist_sequence(store, pid, include_excluded=True)],
     }
 
 
@@ -355,324 +472,141 @@ def _execute_tool(name: str, args: dict[str, Any], auth_ctx: dict[str, Any]) -> 
     today = date.today()
     today_iso = today.isoformat()
 
-    if name == "get_today_workout":
+    if name in ("get_today_workout", "get_schedule", "get_workout_summary", "preview_rest_day",
+                "list_playlists", "get_playlist_videos"):
         with store_lock():
-            store = load_store(user_id=user_id)
-        sched = build_schedule(store)
-        attach_schedule_muscles(sched, (store.get("library") or {}).get("videos"))
-        today_row = next((r for r in sched if r.get("date") == today_iso), None)
-        muscles = (today_row or {}).get("muscles") or []
-        recs = recommend_for_muscles(muscles)
-        return {
-            "today": today_iso,
-            "todayRow": _compact_schedule_row(today_row) if today_row else None,
-            "muscles": muscles,
-            "warmup": recs["warmup"],
-            "cooldown": recs["cooldown"],
-        }
-
-    if name == "get_schedule":
-        start_raw = args.get("startDate") or today_iso
-        start_iso = parse_iso_date(str(start_raw))
-        count = int(args.get("days") or 14)
-        count = max(1, min(60, count))
-        end_iso = (date.fromisoformat(start_iso) + timedelta(days=count - 1)).isoformat()
-        with store_lock():
-            store = load_store(user_id=user_id)
-        sched = build_schedule(store)
-        attach_schedule_muscles(sched, (store.get("library") or {}).get("videos"))
-        rows = [_compact_schedule_row(r) for r in sched if start_iso <= (r.get("date") or "") <= end_iso]
-        return {
-            "today": today_iso,
-            "startDate": start_iso,
-            "endDate": end_iso,
-            "days": rows,
-        }
-
-    if name == "get_workout_summary":
-        with store_lock():
-            store = load_store(user_id=user_id)
-        sched = build_schedule(store)
-        attach_schedule_muscles(sched, (store.get("library") or {}).get("videos"))
-        with contextlib.closing(db.connect(Path(models.DB_PATH))) as conn:
-            bm = list_body_metrics(conn, user_id, days=30)
-        return {
-            "today": today_iso,
-            "reviewStats": review_stats(store, sched, today=today),
-            "reviewMuscles": review_muscles(store, sched, today=today),
-            "weeklyCoach": generate_weekly_review(
-                store,
-                sched,
-                today=today,
-                body_metrics_summary=bm.get("summary"),
-                allow_llm=False,
-            ),
-        }
-
-    if name == "list_playlists":
-        with store_lock():
-            store = load_store(user_id=user_id)
-        settings = store.get("settings") or {}
-        playlists = (store.get("library") or {}).get("playlists") or {}
-        items = []
-        for pid, pl in playlists.items():
-            courses = playlist_courses(pl)
-            excluded = pl.get("excluded") or []
-            items.append({
-                "id": pid,
-                "title": pl.get("title") or pid,
-                "displayName": pl.get("displayName") or "",
-                "following": bool(pl.get("following")),
-                "courseCount": len(courses),
-                "activeCourseCount": max(0, len(courses) - len(excluded)),
-                "excluded": excluded,
-            })
-        return {
-            "scheduleMode": settings.get("scheduleMode") or "rotate",
-            "startDate": settings.get("startDate"),
-            "playlistOrder": settings.get("playlistOrder") or [],
-            "playlists": items,
-        }
+            store = load_store(user_id)
+        if name == "get_today_workout":
+            result = agent_service.today_workout(store, today)
+            if result["todayRow"] is not None:
+                result["todayRow"] = _day_view(store, result["todayRow"])
+            return result
+        if name == "get_schedule":
+            start = parse_iso_date(args.get("startDate") or today_iso)
+            count = max(1, min(60, int(args.get("days") or 14)))
+            last_ordinal = min(date.max.toordinal(), date.fromisoformat(start).toordinal() + count - 1)
+            end = date.fromordinal(last_ordinal).isoformat()
+            rows = [_day_view(store, row) for row in schedule_payload(store) if start <= row["date"] <= end]
+            return {"today": today_iso, "startDate": start, "endDate": end, "days": rows}
+        if name == "get_workout_summary":
+            return agent_service.workout_summary(store, user_id, today)
+        if name == "preview_rest_day":
+            return agent_service.preview_rest_day(store, parse_iso_date(args["date"]))
+        if name == "list_playlists":
+            return _list_playlists(store)
+        return _playlist_videos(store, PlaylistReference.model_validate(args).playlistId)
 
     if name == "list_starter_playlists":
         return {"starters": load_starter_playlists()}
 
     if name == "get_body_metrics":
-        days = int(args.get("days") or 30)
-        days = max(7, min(365, days))
-        with contextlib.closing(db.connect(Path(models.DB_PATH))) as conn:
-            return list_body_metrics(conn, user_id, days=days)
-
-    if name == "preview_rest_day":
-        target = parse_iso_date(str(args["date"]))
+        count = max(MIN_LIST_DAYS, min(MAX_LIST_DAYS, int(args.get("days") or 30)))
         with store_lock():
-            store = load_store(user_id=user_id)
-        sim = copy.deepcopy(store)
-        days_map = sim.setdefault("days", {})
-        rec = dict(days_map.get(target) or {})
-        rec["plan"] = {"kind": "rest", "manual": True, "settled": False, "restReason": "休息"}
-        rec["completed"] = False
-        days_map[target] = rec
-        sched = build_schedule(sim)
-        upcoming = [r for r in sched if (r.get("date") or "") >= target][:7]
-        return {
-            "dryRun": True,
-            "date": target,
-            "affectedDays": [
-                {
-                    "date": r.get("date"),
-                    "kind": r.get("kind"),
-                    "displayLabel": r.get("displayLabel"),
-                }
-                for r in upcoming
-            ],
-        }
+            return metrics.read_metrics(user_id, count)
 
-    if name == "complete_workout":
-        target = parse_iso_date(str(args.get("date") or today_iso))
-        with store_lock():
-            store = load_store(user_id=user_id)
-            day = ensure_day(store, target)
-            day["completed"] = True
-            day["completedAt"] = datetime.now().isoformat(timespec="seconds")
-            settle_past(store)
-            save_store(store, user_id)
-            sched = build_schedule(store)
-        row = next((r for r in sched if r.get("date") == target), None)
-        return {
-            "ok": True,
-            "date": target,
-            "completed": True,
-            "day": _compact_schedule_row(row) if row else None,
-        }
-
-    if name == "update_day_plan":
-        target = parse_iso_date(str(args["date"]))
-        data = {k: v for k, v in args.items() if k != "date"}
-        with store_lock():
-            store = load_store(user_id=user_id)
-            settled = plan_of((store.get("days") or {}).get(target))
-            if settled is not None and not settled.get("settled"):
-                settled = None
-            if settled is not None:
-                _refuse_planning_a_settled_day(target, settled, data)
-            day = ensure_day(store, target)
-            if data.get("restoreAuto"):
-                restore_auto(store, target)
-            if "status" in data:
-                if data["status"] == "rest":
-                    set_rest(store, target, data.get("restReason"))
-                elif data["status"] == "planned":
-                    clear_rest(store, target)
-            if "restReason" in data and data.get("status") != "rest":
-                set_rest_reason(store, target, data["restReason"] or "")
-            if "courseCount" in data:
-                count = int(data["courseCount"])
-                if count < 1 or count > 10:
-                    raise ValueError("courseCount 必须在 1 到 10 之间")
-                set_course_count(store, target, count)
-            if "note" in data:
-                day["note"] = str(data["note"] or "")
-            if "completed" in data:
-                day["completed"] = bool(data["completed"])
-                day["completedAt"] = (
-                    datetime.now().isoformat(timespec="seconds") if day["completed"] else None
-                )
-            if "rpe" in data:
-                if data["rpe"] is None:
-                    day.pop("rpe", None)
-                else:
-                    rpe = int(data["rpe"])
-                    if rpe < 1 or rpe > 5:
-                        raise ValueError("rpe 必须在 1 到 5 之间")
-                    day["rpe"] = rpe
-            if target == today_iso:
-                settle_past(store)
-            save_store(store, user_id)
-            sched = build_schedule(store)
-        row = next((r for r in sched if r.get("date") == target), None)
-        return {"ok": True, "date": target, "day": _compact_schedule_row(row) if row else None}
+    if name in ("complete_workout", "update_day_plan"):
+        patch = dict(args)
+        if name == "complete_workout":
+            target = CompleteIn(date=patch.pop("date", None) or today_iso).date
+            if patch:
+                raise ValueError("打卡只接受 date")
+            with store_lock():
+                store = days.apply_complete(user_id, target)
+        else:
+            target = parse_iso_date(patch.pop("date"))
+            data = DayPatch.model_validate(patch).model_dump(exclude_unset=True)
+            with store_lock():
+                store = days.apply_day_patch(user_id, target, data)
+        row = find_day(schedule_payload(store), target)
+        result = {"ok": True, "date": target, "day": _day_view(store, row) if row else None}
+        if name == "complete_workout":
+            result["completed"] = True
+        return result
 
     if name == "swap_days":
-        a = parse_iso_date(str(args["dateA"]))
-        b = parse_iso_date(str(args["dateB"]))
+        body = SwapIn.model_validate(args)
+        targets = [body.dateA, body.dateB]
         with store_lock():
-            store = load_store(user_id=user_id)
-            swap_days(store, a, b)
-            save_store(store, user_id)
-            sched = build_schedule(store)
-        rows = [_compact_schedule_row(r) for r in sched if r.get("date") in (a, b)]
-        return {"ok": True, "swapped": [a, b], "days": rows}
+            store = days.apply_swap(user_id, *targets)
+        rows = [_day_view(store, row) for row in schedule_payload(store) if row["date"] in targets]
+        return {"ok": True, "swapped": targets, "days": rows}
 
     if name == "insert_day":
-        src = parse_iso_date(str(args["fromDate"]))
-        dst = parse_iso_date(str(args["toDate"]))
+        body = InsertIn.model_validate({
+            ("from" if key == "fromDate" else "to" if key == "toDate" else key): value
+            for key, value in args.items()
+        })
         with store_lock():
-            store = load_store(user_id=user_id)
-            insert_day(store, src, dst)
-            save_store(store, user_id)
-            sched = build_schedule(store)
-        lo, hi = (src, dst) if src <= dst else (dst, src)
-        rows = [_compact_schedule_row(r) for r in sched if lo <= (r.get("date") or "") <= hi]
-        return {"ok": True, "fromDate": src, "toDate": dst, "affectedDays": rows}
+            store = days.apply_insert(user_id, body.from_, body.to)
+        lo, hi = sorted((body.from_, body.to))
+        rows = [_day_view(store, row) for row in schedule_payload(store) if lo <= row["date"] <= hi]
+        return {"ok": True, "fromDate": body.from_, "toDate": body.to, "affectedDays": rows}
 
     if name == "update_playlist":
-        pid = str(args["playlistId"])
+        patch = dict(args)
+        pid = str(patch.pop("playlistId"))
+        data = PlaylistPatch.model_validate(patch).model_dump(exclude_unset=True)
         with store_lock():
-            store = load_store(user_id=user_id)
-            playlists = (store.get("library") or {}).get("playlists") or {}
-            pl = playlists.get(pid)
-            if pl is None:
-                raise ValueError(f"未找到片单：{pid}")
-            if "excluded" in args:
-                courses = playlist_courses(pl)
-                excluded = list(dict.fromkeys(args["excluded"] or []))
-                unknown = [v for v in excluded if v not in courses]
-                if unknown:
-                    raise ValueError(f"这些课不在这个片单里：{'、'.join(unknown[:5])}")
-                if courses and len(excluded) >= len(courses):
-                    raise ValueError("至少要留一节课")
-                pl["excluded"] = excluded
-            if "displayName" in args:
-                dn = str(args["displayName"] or "").strip()
-                if len(dn) > MAX_DISPLAY_NAME:
-                    raise ValueError(f"名字最多 {MAX_DISPLAY_NAME} 个字")
-                pl["displayName"] = dn
-            if "order" in args:
-                courses = playlist_courses(pl)
-                order = list(args["order"] or [])
-                unknown = [v for v in order if v not in courses]
-                if unknown:
-                    raise ValueError(f"这些课不在这个片单里：{'、'.join(unknown[:5])}")
-                if order:
-                    pl["order"] = order
-                else:
-                    pl.pop("order", None)
-            if "following" in args:
-                set_following(store, pid, bool(args["following"]))
-            save_store(store, user_id)
-            settings = store.get("settings") or {}
-            return {
-                "ok": True,
-                "playlist": {
-                    "id": pid,
-                    "title": pl.get("title") or pid,
-                    "displayName": pl.get("displayName") or "",
-                    "following": bool(pl.get("following")),
-                },
-                "playlistOrder": settings.get("playlistOrder") or [],
-            }
+            store = plan.apply_playlist_patch(user_id, pid, data)
+        return {
+            "ok": True,
+            "playlist": _playlist_view(pid, store["library"]["playlists"][pid]),
+            "playlistOrder": store["settings"].get("playlistOrder") or [],
+        }
 
     if name == "update_schedule_settings":
+        data = SettingsPatch.model_validate(args).model_dump(exclude_unset=True)
         with store_lock():
-            store = load_store(user_id=user_id)
-            settings = store.setdefault("settings", {})
-            if "startDate" in args and args["startDate"]:
-                sd = parse_iso_date(str(args["startDate"]))
-                reason = start_date_lock(store)
-                if reason:
-                    raise SettledDayError(reason)
-                unsettle_all(store)
-                settings["startDate"] = sd
-            if "playlistOrder" in args:
-                order = list(args["playlistOrder"] or [])
-                playlists = (store.get("library") or {}).get("playlists") or {}
-                for pid in order:
-                    if pid not in playlists:
-                        raise ValueError(f"片库里没有这个片单: {pid}")
-                    if not playlists[pid].get("following"):
-                        raise ValueError(f"片单 {pid} 尚未开启跟练")
-                missing = [
-                    pid for pid, pl in playlists.items()
-                    if pl.get("following") and pid not in order
-                ]
-                if missing:
-                    raise ValueError(f"已开启跟练的片单 {missing[0]} 必须保留在排列中")
-                settings["playlistOrder"] = order
-            if "scheduleMode" in args and args["scheduleMode"]:
-                mode = str(args["scheduleMode"])
-                if mode not in ("rotate", "sequential"):
-                    raise ValueError("scheduleMode 仅支持 rotate 或 sequential")
-                settings["scheduleMode"] = mode
-            save_store(store, user_id)
-            return {
-                "ok": True,
-                "settings": {
-                    "startDate": settings.get("startDate"),
-                    "scheduleMode": settings.get("scheduleMode"),
-                    "playlistOrder": settings.get("playlistOrder") or [],
-                },
-            }
+            store = plan.apply_settings_patch(user_id, data)
+        settings = store["settings"]
+        return {"ok": True, "settings": {
+            "startDate": settings.get("startDate"),
+            "scheduleMode": settings.get("scheduleMode"),
+            "playlistOrder": settings.get("playlistOrder") or [],
+        }}
 
     if name == "import_starter_playlist":
-        starter_id = str(args["starterId"])
         with store_lock():
-            store = load_store(user_id=user_id)
-            try:
-                summary = import_starter_into_store(store, starter_id, follow=True)
-            except KeyError:
-                raise ValueError(f"未找到精选入门片单：{starter_id}") from None
-            save_store(store, user_id)
+            _, summary = starters.apply_starter_import(user_id, str(args["starterId"]))
         return {"ok": True, "imported": summary}
 
     if name == "log_body_metric":
-        target = parse_iso_date(str(args.get("date") or today_iso))
-        weight = args.get("weightKg")
-        body_fat = args.get("bodyFat")
-        note = args.get("note")
-        if weight is None and body_fat is None:
-            raise ValueError("weightKg 和 bodyFat 不能同时为空")
+        values = dict(args)
+        target = parse_iso_date(values.pop("date", None) or today_iso)
+        window = MetricDate(date=target, days=values.pop("days", 30))
+        body = metrics.BodyMetricIn.model_validate(values)
         with store_lock():
-            with contextlib.closing(db.connect(Path(models.DB_PATH))) as conn:
-                upsert_body_metric(
-                    conn,
-                    user_id,
-                    target,
-                    weight_kg=float(weight) if weight is not None else None,
-                    body_fat=float(body_fat) if body_fat is not None else None,
-                    note=str(note) if note is not None else None,
-                )
-                return {"ok": True, "date": target, **list_body_metrics(conn, user_id, days=30)}
+            return {"ok": True, "date": target, **metrics.write_metric(user_id, target, body, window.days)}
+
+    if name == "delete_body_metric":
+        body = MetricDate.model_validate(args)
+        target = parse_iso_date(body.date)
+        with store_lock():
+            return {"ok": True, "date": target, **metrics.apply_metric_deletion(user_id, target, body.days)}
+
+    if name == "preview_library_link":
+        body = PreviewLibraryLink.model_validate(args)
+        return library.preview_library_link(ParseIn(**body.model_dump(), intent="library"), user_id)
+
+    if name == "import_library_preview":
+        body = LibraryConfirmation.model_validate(args)
+        _, stats = library.import_library_preview(user_id, body.previewToken, body.videoIds)
+        return {"ok": True, "importStats": stats}
+
+    if name == "import_bili_preview":
+        _, stats = library.import_bili_library(BiliImportIn.model_validate(args), user_id)
+        return {"ok": True, "importStats": stats}
+
+    if name in ("preview_playlist_sync", "sync_playlist"):
+        dry_run = name == "preview_playlist_sync"
+        inputs = PlaylistReference if dry_run else SyncConfirmation
+        body = SyncIn(**inputs.model_validate(args).model_dump(), dryRun=dry_run)
+        _, sync_plan = library.sync_library(body, user_id)
+        return {"dryRun": dry_run, "syncPlan": sync_plan}
+
+    if name == "enrich_library_durations":
+        _, stats = library.enrich_library(EnrichIn.model_validate(args), user_id)
+        return {"ok": True, "enrichStats": stats}
 
     raise ValueError(f"未知工具：{name}")
 
@@ -691,6 +625,13 @@ def _jsonrpc_error(req_id: Any, code: int, message: str, data: Any = None) -> di
 
 def _jsonrpc_result(req_id: Any, result: Any) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": req_id, "result": result}
+
+
+def _tool_error(req_id: Any, status: int, message: str) -> dict[str, Any]:
+    return _jsonrpc_result(req_id, {
+        "content": [{"type": "text", "text": json.dumps({"error": message, "status": status}, ensure_ascii=False)}],
+        "isError": True,
+    })
 
 
 def handle_jsonrpc_message(message: Any, auth_ctx: dict[str, Any]) -> dict[str, Any] | None:
@@ -748,21 +689,7 @@ def handle_jsonrpc_message(message: Any, auth_ctx: dict[str, Any]) -> dict[str, 
 
         tool_def = _TOOL_BY_NAME[tool_name]
         if tool_def.get("_write") and SCOPE_WRITE not in (auth_ctx.get("scopes") or []):
-            return _jsonrpc_result(
-                req_id,
-                {
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": json.dumps(
-                                {"error": "当前授权为只读权限，无法修改训练数据。请在重新授权时勾选读写权限。"},
-                                ensure_ascii=False,
-                            ),
-                        }
-                    ],
-                    "isError": True,
-                },
-            )
+            return _tool_error(req_id, 403, "当前授权为只读权限，无法修改训练数据。请在重新授权时勾选读写权限。")
 
         try:
             data = _execute_tool(tool_name, tool_args, auth_ctx)
@@ -776,16 +703,12 @@ def handle_jsonrpc_message(message: Any, auth_ctx: dict[str, Any]) -> dict[str, 
                     "isError": False,
                 },
             )
-        except (ValueError, KeyError, SettledDayError, DuplicateExtra) as exc:
-            return _jsonrpc_result(
-                req_id,
-                {
-                    "content": [
-                        {"type": "text", "text": json.dumps({"error": str(exc)}, ensure_ascii=False)},
-                    ],
-                    "isError": True,
-                },
-            )
+        except agent_service.TrainingError as exc:
+            return _tool_error(req_id, exc.status, str(exc))
+        except (SettledDayError, DuplicateExtra) as exc:
+            return _tool_error(req_id, 409, str(exc))
+        except (ValueError, KeyError, ParseError) as exc:
+            return _tool_error(req_id, 400, str(exc))
 
     if is_notification:
         return None

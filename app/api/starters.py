@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 
-from app import auth, i18n
+from app import i18n
+from app.agent_service import TrainingError
 from app.api.deps import require_auth, store_guard, token_from, unlocked
 from app.demo import (
     build_demo_state,
@@ -14,7 +15,8 @@ from app.demo import (
     load_starter_playlists,
 )
 from app.models import load_store, save_store
-from app.payloads import state_payload
+from app.payloads import authenticated_state
+from app.schedule import hydrate_store_extras
 
 public_router = APIRouter(tags=["demo-starters"])
 authed_router = APIRouter(tags=["demo-starters"], dependencies=[Depends(require_auth)])
@@ -45,13 +47,19 @@ def import_starter(
     token: str | None = Depends(token_from),
 ) -> dict[str, Any]:
     """一键将精选入门片单导入当前登录用户的片库并开启跟练。"""
+    store, summary = apply_starter_import(user_id, starter_id)
+    payload = authenticated_state(store, user_id, token)
+    payload["importedStarterId"] = summary["starterId"]
+    return payload
+
+
+def apply_starter_import(user_id: str, starter_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Import the starter and enable following with the store lock held."""
     store = load_store(user_id)
     try:
         summary = import_starter_into_store(store, starter_id, follow=True)
     except KeyError:
-        raise HTTPException(404, {"error": "未找到该入门片单"}) from None
+        raise TrainingError(404, "未找到该入门片单") from None
+    hydrate_store_extras(store)
     save_store(store, user_id)
-    payload = state_payload(store, user_id)
-    payload["auth"] = auth.auth_status(token)
-    payload["importedStarterId"] = summary["starterId"]
-    return payload
+    return store, summary

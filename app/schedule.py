@@ -69,7 +69,7 @@ def hydrate_extra(store: dict[str, Any], extra: dict[str, Any] | None) -> dict[s
 
 
 def extras_view(store: dict[str, Any], extras: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
-    return [hydrate_extra(store, ex) for ex in extras or []]
+    return [ensure_extra_duration(hydrate_extra(store, ex)) for ex in extras or []]
 
 
 def extra_needs_fetch(extra: dict[str, Any] | None) -> bool:
