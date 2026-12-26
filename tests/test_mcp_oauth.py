@@ -193,6 +193,22 @@ def test_oauth_dcr_pkce_refresh_and_revoke_flow():
             models.DB_PATH, models.STORE_PATH = old_db, old_store
 
 
+def test_mcp_schedule_preserves_merged_and_legacy_main_videos():
+    first = {"id": "yt:one", "title": "Strength"}
+    second = {"id": "bili:two", "title": "Mobility"}
+    row = {"main": first, "playlistId": "p1", "playlistName": "First"}
+    legacy = mcp_server._compact_schedule_row(row)["courses"]
+    assert len(legacy) == 1 and legacy[0]["playlistTitle"] == "First"
+    row["mains"] = [
+        {"video": first, "playlistId": "p1", "playlistName": "First"},
+        {"video": second, "playlistId": "p2", "playlistName": "Second"},
+    ]
+    merged = mcp_server._compact_schedule_row(row)["courses"]
+    assert [(c["videoId"], c["playlistId"]) for c in merged] == [("yt:one", "p1"), ("bili:two", "p2")]
+    rest = {"kind": "rest", "mains": [], "extras": [first]}
+    assert mcp_server._compact_schedule_row(rest)["courses"] == []
+
+
 def test_mcp_jsonrpc_tools_and_scope_enforcement():
     with tempfile.TemporaryDirectory() as td:
         old_db, old_store = models.DB_PATH, models.STORE_PATH
@@ -243,6 +259,21 @@ def test_mcp_jsonrpc_tools_and_scope_enforcement():
             assert today_res["isError"] is False
             payload = json.loads(today_res["content"][0]["text"])
             assert payload["today"] == date.today().isoformat()
+            courses = payload["todayRow"]["courses"]
+            assert courses == [{
+                "videoId": "yt:v1",
+                "title": "Day 1 Upper Body",
+                "url": f"{TEST_BASE}/v1",
+                "playlistId": "yt:PL1",
+                "playlistTitle": "Starter Strength",
+                "durationSec": 900,
+            }]
+            schedule = mcp_server.handle_jsonrpc_message(
+                {"jsonrpc": "2.0", "id": 6, "method": "tools/call",
+                 "params": {"name": "get_schedule", "arguments": {"days": 1}}},
+                ro_ctx,
+            )["result"]
+            assert json.loads(schedule["content"][0]["text"])["days"][0]["courses"] == courses
 
             # write tool blocked for read-only token
             blocked = mcp_server.handle_jsonrpc_message(

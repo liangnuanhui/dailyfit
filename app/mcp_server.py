@@ -33,7 +33,7 @@ from app.metrics import list_body_metrics, upsert_body_metric
 from app.models import ensure_day, load_store, save_store, store_lock
 from app.muscles import attach_schedule_muscles, review_muscles
 from app.plan import plan_of
-from app.schedule import build_schedule, playlist_courses, review_stats, set_following
+from app.schedule import build_schedule, playlist_courses, review_stats, row_mains, set_following
 from app.settle import PLAN_KEYS, SettledDayError, settle_past, settled_days_in_use, unsettle_all
 
 MAX_DISPLAY_NAME = 40
@@ -323,6 +323,19 @@ def _public_tool_schema(tool: dict[str, Any]) -> dict[str, Any]:
 
 
 def _compact_schedule_row(row: dict[str, Any]) -> dict[str, Any]:
+    courses = []
+    for entry in row_mains(row):
+        video = entry.get("video")
+        if not video:
+            continue
+        courses.append({
+            "videoId": video.get("id"),
+            "title": video.get("title"),
+            "url": video.get("url"),
+            "playlistId": entry.get("playlistId", row.get("playlistId")),
+            "playlistTitle": entry.get("playlistName", row.get("playlistName")),
+            "durationSec": video.get("durationSec"),
+        })
     return {
         "date": row.get("date"),
         "kind": row.get("kind"),
@@ -333,16 +346,7 @@ def _compact_schedule_row(row: dict[str, Any]) -> dict[str, Any]:
         "note": row.get("note"),
         "rpe": row.get("rpe"),
         "muscles": row.get("muscles") or [],
-        "courses": [
-            {
-                "videoId": c.get("videoId"),
-                "title": c.get("title"),
-                "playlistId": c.get("playlistId"),
-                "playlistTitle": c.get("playlistTitle"),
-                "durationSec": c.get("durationSec"),
-            }
-            for c in (row.get("courses") or [])
-        ],
+        "courses": courses,
     }
 
 
