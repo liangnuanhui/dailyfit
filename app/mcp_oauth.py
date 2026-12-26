@@ -1097,7 +1097,7 @@ def render_login_page(
     locale: str,
     client_name: str,
     redirect_uri: str,
-    providers: list[str],
+    providers: list[dict[str, str]],
     password_enabled: bool,
     owner_login_enabled: bool,
 ) -> str:
@@ -1117,12 +1117,11 @@ def render_login_page(
         "wechat": ("使用微信扫码登录", "Continue with WeChat"),
     }
     oauth_buttons = []
-    for p in providers:
-        if p in provider_labels:
-            label = provider_labels[p][0 if is_zh else 1]
-            oauth_buttons.append(
-                f'<a class="btn" href="/api/auth/oauth/{html.escape(p)}">{html.escape(label)}</a>'
-            )
+    for provider in providers:
+        labels = provider_labels.get(provider["id"])
+        label = labels[0 if is_zh else 1] if labels else provider["label"]
+        href = html.escape(provider["href"])
+        oauth_buttons.append(f'<a class="btn" href="{href}">{html.escape(label)}</a>')
 
     oauth_html = f'<div class="oauth-stack">{"".join(oauth_buttons)}</div>' if oauth_buttons else ""
 

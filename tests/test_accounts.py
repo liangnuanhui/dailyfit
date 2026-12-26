@@ -3,10 +3,12 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from unittest.mock import patch
+from urllib.parse import urlencode
 
 from app import accounts, auth, db, models, oauth, oauth_xiaohongshu, sms_auth
 from tests.boot import Boot
 from tests.test_google_oauth import _google_env, _fake_token
+from tests.test_mcp_oauth import _pkce_pair
 
 PASSWORD = "慢慢跑步_123"
 NEW = "another_good_password"
@@ -51,6 +53,35 @@ def google(srv, sub="user", cookie="", email="test@example.org", conflict=False)
     if cookie:
         assert h["location"] == ("/#bind-conflict" if conflict else "/#account")
     return h.get("set-cookie", "").split(";")[0]
+
+
+def test_switch_account_returns_to_muse_consent():
+    with server() as srv:
+        password(srv, "register", "SecondUser")
+        first = password(srv, "register", "FirstUser")
+        callback = "https://agent.meta.ai/api/hatch/oauth/callback"
+        status_code, client = srv.post("/oauth/register", {
+            "client_name": "Muse", "redirect_uris": [callback],
+        })
+        assert status_code == 201
+        _, challenge = _pkce_pair()
+        path = "/oauth/authorize?" + urlencode({
+            "client_id": client["client_id"], "redirect_uri": callback,
+            "response_type": "code", "state": "browser.example",
+            "code_challenge": challenge, "code_challenge_method": "S256",
+            "scope": "dailyfit:read dailyfit:write",
+        })
+        code, _, consent = srv.raw("GET", path, headers={"Cookie": first})
+        assert code == 200 and b"FirstUser" in consent and b"switch-account-btn" in consent
+        assert srv.raw("POST", "/api/auth/logout", headers={"Cookie": first})[0] == 200
+        code, headers, login = srv.raw("GET", path, headers={"Cookie": first})
+        assert code == 200 and b'href="/api/auth/oauth/google"' in login
+        assert b'mcp-login-form' in login and b"FirstUser" not in login
+        assert path in {k.lower(): v for k, v in headers.items()}["set-cookie"]
+        second = password(srv, "login", "SecondUser")
+        code, _, consent = srv.raw("GET", path, headers={"Cookie": second})
+        assert code == 200 and b"SecondUser" in consent and b"FirstUser" not in consent
+        assert b'name="state" value="browser.example"' in consent
 
 
 def test_invalid_usernames():
