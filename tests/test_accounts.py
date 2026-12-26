@@ -74,12 +74,19 @@ def test_switch_account_returns_to_muse_consent():
         code, _, consent = srv.raw("GET", path, headers={"Cookie": first})
         assert code == 200 and b"FirstUser" in consent and b"switch-account-btn" in consent
         assert srv.raw("POST", "/api/auth/logout", headers={"Cookie": first})[0] == 200
-        code, headers, login = srv.raw("GET", path, headers={"Cookie": first})
-        assert code == 200 and b'href="/api/auth/oauth/google"' in login
-        assert b'mcp-login-form' in login and b"FirstUser" not in login
-        assert path in {k.lower(): v for k, v in headers.items()}["set-cookie"]
+        code, headers, _ = srv.raw("GET", path, headers={"Cookie": first, "Accept-Language": "zh"})
+        headers = {k.lower(): v for k, v in headers.items()}
+        assert code == 303 and headers["location"] == "/zh/"
+        assert path in headers["set-cookie"] and "HttpOnly" in headers["set-cookie"]
+        next_cookie = headers["set-cookie"].split(";", 1)[0]
+        code, _, login = srv.raw("GET", headers["location"])
+        assert code == 200 and b'id="login-gate"' in login
+        assert "authorizationNext" not in status(srv, next_cookie)
         second = password(srv, "login", "SecondUser")
-        code, _, consent = srv.raw("GET", path, headers={"Cookie": second})
+        cookie = f"{second}; {next_cookie}"
+        assert status(srv, cookie)["authorizationNext"] == path
+        assert "authorizationNext" not in status(srv, f"{second}; fb_post_login_next=//example.org/")
+        code, _, consent = srv.raw("GET", path, headers={"Cookie": cookie})
         assert code == 200 and b"SecondUser" in consent and b"FirstUser" not in consent
         assert b'name="state" value="browser.example"' in consent
 

@@ -1299,6 +1299,10 @@
   async function checkAuthAndLoad() {
     try {
       state.auth = await api("/api/auth/status");
+      if (state.auth.authenticated && state.auth.authorizationNext) {
+        window.location.replace(state.auth.authorizationNext);
+        return;
+      }
       renderCredentials(state.auth);
       $("#login-gate").classList.remove("pending");
       if (isDemoEntryUrl()) {

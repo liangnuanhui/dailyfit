@@ -13,7 +13,7 @@ from urllib.parse import parse_qs
 from fastapi import APIRouter, Depends, HTTPException, Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from app import accounts, auth, db, i18n, mcp_oauth, mcp_server, models, oauth, webhooks
+from app import accounts, auth, db, i18n, mcp_oauth, mcp_server, models, webhooks
 from app.api.deps import bearer_token_from, require_auth, self_locked, store_guard, token_from, unlocked
 
 router = APIRouter(tags=["mcp"])
@@ -208,35 +208,37 @@ def oauth_authorize_get(
             )
         except mcp_oauth.OAuthProtocolError as exc:
             err_title = "授权请求无效" if is_zh else "Invalid Authorization Request"
-            return HTMLResponse(
+            response = HTMLResponse(
                 mcp_oauth.render_error_page(locale=locale, title=err_title, message=exc.description),
                 status_code=400,
                 headers=_NO_STORE,
             )
+            if mcp_oauth.POST_LOGIN_NEXT_COOKIE in request.cookies:
+                response.delete_cookie(mcp_oauth.POST_LOGIN_NEXT_COOKIE, path="/")
+            return response
 
         user_id = auth.session_user(token)
         if not user_id:
             next_path = request.url.path
             if request.url.query:
                 next_path = f"{next_path}?{request.url.query}"
-            html_body = mcp_oauth.render_login_page(
-                locale=locale,
-                client_name=client["client_name"],
-                redirect_uri=redirect_uri,
-                providers=oauth.enabled_providers(),
-                password_enabled=auth.password_login_enabled(),
-                owner_login_enabled=auth.owner_login_enabled(),
-            )
-            resp = HTMLResponse(html_body, status_code=200, headers=_NO_STORE)
-            if mcp_oauth.is_safe_post_login_next(next_path):
-                resp.set_cookie(
-                    mcp_oauth.POST_LOGIN_NEXT_COOKIE,
-                    next_path,
-                    httponly=True,
-                    samesite="lax",
-                    max_age=600,
-                    path="/",
+            if not mcp_oauth.is_safe_post_login_next(next_path):
+                title = "授权请求无效" if is_zh else "Invalid Authorization Request"
+                message = "请从 AI 助手重新发起连接。" if is_zh else "Start the connection again from your AI assistant."
+                return HTMLResponse(
+                    mcp_oauth.render_error_page(locale=locale, title=title, message=message),
+                    status_code=400,
+                    headers=_NO_STORE,
                 )
+            resp = RedirectResponse(f"/{locale}/", status_code=303, headers=_NO_STORE)
+            resp.set_cookie(
+                mcp_oauth.POST_LOGIN_NEXT_COOKIE,
+                next_path,
+                httponly=True,
+                samesite="lax",
+                max_age=600,
+                path="/",
+            )
             return resp
 
         account_label = _account_display_label(conn, user_id)
@@ -260,6 +262,8 @@ def oauth_authorize_get(
         },
     )
     resp = HTMLResponse(html_body, status_code=200, headers=_NO_STORE)
+    if mcp_oauth.POST_LOGIN_NEXT_COOKIE in request.cookies:
+        resp.delete_cookie(mcp_oauth.POST_LOGIN_NEXT_COOKIE, path="/")
     resp.set_cookie(
         mcp_oauth.CSRF_COOKIE_NAME,
         csrf_token,

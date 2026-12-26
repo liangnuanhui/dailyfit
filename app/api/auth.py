@@ -101,6 +101,10 @@ def auth_status(request: Request, token: str | None = Depends(token_from)):
     if uid:
         identities = _masked_identities(uid, token)
     extra = {}
+    if uid:
+        next_path = _post_login_next(request)
+        if next_path:
+            extra["authorizationNext"] = next_path
     if token and analytics.is_owner(uid):
         extra["isOwner"] = True
     if auth.password_login_enabled():
