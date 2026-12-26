@@ -42,6 +42,7 @@ from app.plan import is_recorded, plan_of
 from app.schedule import build_schedule
 from tests.boot import Boot, patched
 from tests.test_api_routes import _registered
+from tests.test_mcp_oauth import TEST_REDIRECT
 from tests.test_settle_past import real_shaped
 
 TODAY = date.today()
@@ -282,7 +283,7 @@ LEAK_TABLE: dict[tuple[str, str], list[Probe]] = {
         Probe("OIDC 发现元数据", "GET", "/.well-known/openid-configuration")],
     ("POST", "/oauth/register"): [
         Probe("OAuth 动态客户端注册", "POST", "/oauth/register",
-              {"client_name": "Probe MCP", "redirect_uris": ["https://example.com/cb"]},
+              {"client_name": "Probe MCP", "redirect_uris": [TEST_REDIRECT]},
               status=201)],
     ("GET", "/oauth/authorize"): [
         Probe("OAuth 授权页缺少参数", "GET", "/oauth/authorize", status=400)],
